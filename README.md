@@ -21,6 +21,8 @@ python3 aiworkspace.py check "$workspace"
 
 Open the workspace in Drive to verify synchronization. Then follow the [Drive and GitHub walkthrough](docs/QUICKSTART.md) to create a test change and continue it in a second chat.
 
+For a clean installation on a new computer, account, or assistant, use the [external acceptance checklist](docs/EXTERNAL-ACCEPTANCE.md).
+
 ## What AIWorkspace does
 
 - Creates a workspace and English project, task, handoff, and assistant instructions.
