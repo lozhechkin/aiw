@@ -160,16 +160,18 @@ def setup(root, slug, github=None, destination=None):
         if destination.exists() or destination.is_symlink():
             require_directory(destination)
             checkout = subprocess.run(
-                ["git", "-C", str(destination), "rev-parse", "--show-toplevel"],
+                ["git", "-C", str(destination), "rev-parse", "--show-toplevel", "--verify", "HEAD^{commit}"],
                 capture_output=True, text=True,
             )
             remote = subprocess.run(
                 ["git", "-C", str(destination), "config", "--local", "--get-all", "remote.origin.url"],
                 capture_output=True, text=True,
             )
-            if (checkout.returncode or Path(checkout.stdout.strip()).resolve() != destination.resolve()
+            checkout_info = checkout.stdout.splitlines()
+            if (checkout.returncode or len(checkout_info) != 2
+                    or Path(checkout_info[0]).resolve() != destination.resolve()
                     or remote.returncode or remote.stdout.splitlines() != [github]):
-                raise ValueError("Existing checkout must be a Git root with the expected origin.")
+                raise ValueError("Existing checkout must be a Git root with a commit and the expected origin.")
             existing_checkout = True
     if not root.is_symlink() and (not root.exists() or (root.is_dir() and not any(root.iterdir()))):
         init(root)
@@ -177,8 +179,14 @@ def setup(root, slug, github=None, destination=None):
     project = projects_directory(root) / slug
     if not project.exists():
         new_project(root, slug, github)
-    elif github is not None and repository_url(project) != github:
-        raise ValueError("Project already links to a different GitHub repository.")
+    elif github is not None:
+        link = project / "REPOSITORY"
+        if link.exists() or link.is_symlink():
+            if repository_url(project) != github:
+                raise ValueError("Project already links to a different GitHub repository.")
+        else:
+            with link.open("x", encoding="utf-8") as handle:
+                handle.write(github + "\n")
     if destination is not None:
         if existing_checkout:
             print(f"Existing checkout verified: {destination}")

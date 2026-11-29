@@ -31,7 +31,7 @@ Open the workspace in Drive to verify synchronization. Then follow the [Drive an
 
 Drive synchronization is managed by Google Drive for desktop. GitHub pull requests are opened in GitHub or with your authenticated GitHub CLI. See [integrations](docs/INTEGRATIONS.md) for optional native Docs and PR reporting. Scheduled automation and richer integrations are described in the [roadmap](docs/ROADMAP.md).
 
-A local-only pilot remains available. Choose a local root and omit `--github` and `--checkout`. Rerunning `setup` preserves existing project files and checks their repository link. With `--checkout`, it reuses an existing checkout only when its Git root and original origin URL match. You can also run `doctor --root <workspace>` to diagnose an existing layout.
+A local-only pilot remains available. Choose a local root and omit `--github` and `--checkout`. Rerunning `setup` preserves existing project files. To link a local project to GitHub later, rerun `setup` with `--github`. With `--checkout`, an existing checkout must have a commit, the expected Git root, and the original origin URL. You can also run `doctor --root <workspace>` to diagnose an existing layout.
 
 [Architecture](docs/ARCHITECTURE.md) · [Release notes](CHANGELOG.md)
 

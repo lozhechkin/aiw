@@ -34,6 +34,18 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(self.call("setup", self.root, "demo", "--github", url + "2").returncode, 1)
         self.assertEqual(brief.read_text(), "Keep my edits")
 
+    def test_setup_links_existing_local_project_without_changing_files(self):
+        url = "https://github.com/example/pilot"
+        self.assertEqual(self.call("setup", self.root, "demo").returncode, 0)
+        project = self.root / "10 Projects" / "demo"
+        brief = project / "PROJECT.md"
+        brief.write_text("Keep my edits")
+        for _ in range(2):
+            result = self.call("setup", self.root, "demo", "--github", url)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((project / "REPOSITORY").read_text(), url + "\n")
+        self.assertEqual(brief.read_text(), "Keep my edits")
+
     def test_doctor_checks_parent_without_creating_it(self):
         self.assertEqual(self.call("doctor", "--workspace-parent", self.temp).returncode, 0)
         self.assertEqual(self.call("doctor", "--workspace-parent", self.root).returncode, 1)
@@ -110,6 +122,13 @@ class WorkspaceTest(unittest.TestCase):
         self.assertFalse(self.root.exists())
         subprocess.run(["git", "init", str(checkout)], check=True, capture_output=True)
         subprocess.run(["git", "-C", str(checkout), "remote", "add", "origin", url], check=True)
+        self.assertEqual(self.call(*args).returncode, 1)
+        self.assertFalse(self.root.exists())
+        subprocess.run(
+            ["git", "-C", str(checkout), "-c", "user.name=Test", "-c", "user.email=test@example.com",
+             "commit", "--allow-empty", "-m", "Initial commit"],
+            check=True, capture_output=True,
+        )
         for _ in range(2):
             result = self.call(*args)
             self.assertEqual(result.returncode, 0, result.stderr)
