@@ -1,6 +1,6 @@
 # AIWA — AI Workspace
 
-AIWA (Айва) is an AI workspace you can return to from another chat or device. Your project files hold the decisions, tasks, and evidence an assistant needs to pick up where you left off. Google Drive syncs the documents. GitHub keeps the code and its history. Earlier releases use the name AIWorkspace.
+AIWA stands for **Artificial Intelligence Workspace Assistant** (Айва in Russian). It helps you pick up work in your AI workspace from another chat or device. Your project files hold the decisions, tasks, and evidence an assistant needs to continue. Google Drive syncs the documents. GitHub keeps the code and its history. Earlier releases use the name AIWorkspace.
 
 ## Quick start with Drive and GitHub
 
