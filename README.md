@@ -1,6 +1,6 @@
-# AIWorkspace
+# AIWA — AI Workspace
 
-AIWorkspace keeps project context in files so work can continue across AI assistants, chats, and devices. In this release, project documents can sync through Google Drive and code stays in a separate GitHub repository. The project folder contains the link between them.
+AIWA (Айва) is an AI workspace you can return to from another chat or device. Your project files hold the decisions, tasks, and evidence an assistant needs to pick up where you left off. Google Drive syncs the documents. GitHub keeps the code and its history. Earlier releases use the name AIWorkspace.
 
 ## Quick start with Drive and GitHub
 
@@ -23,7 +23,11 @@ Open the workspace in Drive to verify synchronization. Then follow the [Drive an
 
 For a clean installation on a new computer, account, or assistant, use the [external acceptance checklist](docs/EXTERNAL-ACCEPTANCE.md).
 
-## What AIWorkspace does
+## Working in a chat
+
+Give your assistant the workspace's `AGENTS.md` and your project folder. Use `aiwa-start` to pick up the last task or `aiwa-close` to verify the result and save a handoff. In Russian, you can say «Айва, закрыть» or type `айва-закрыть`. The earlier `aiw-close` spelling works in the same instructions. If you already have a workspace, you can add the [session commands](templates/AGENTS.md#session-commands) to your existing `AGENTS.md`.
+
+## What AIWA does
 
 - Creates a workspace and English project, task, handoff, and assistant instructions.
 - Links a project to a GitHub repository and clones it outside the workspace.
