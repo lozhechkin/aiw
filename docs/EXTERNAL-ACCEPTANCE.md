@@ -6,7 +6,16 @@ Use a computer and accounts controlled by the tester. Use a new workspace folder
 
 1. Check `python3 --version` (3.9 or later) and `git --version`.
 2. Sign in to Google Drive for desktop and locate a synced folder. Sign in to GitHub and create the test repository. Approve Git authentication on this computer if required.
-3. Clone the public AIWorkspace release and check out its release tag. Follow the commands in [the README](../README.md#quick-start-with-drive-and-github). Save the release tag, commit SHA, Python and Git versions, OS, and the outputs of `doctor` and `check`.
+3. Open Git Bash or a Bash terminal and clone the public release into a new temporary directory:
+
+   ```bash
+   aiw_release_dir="$(mktemp -d)" &&
+     git clone --depth 1 --branch v0.2.0 https://github.com/lozhechkin/aiw.git "$aiw_release_dir" &&
+     cd "$aiw_release_dir" &&
+     git rev-parse HEAD
+   ```
+
+   For v0.2.0, verify that the printed SHA is `99561a66a7221980fbc6d2384dfa26516e96c3df`. In the same terminal, run the [README setup commands](../README.md#quick-start-with-drive-and-github) with your own synced folder and disposable repository. Save the tag, SHA, Python and Git versions, OS, and the outputs of `doctor` and `check`.
 4. Rerun the same `setup` command. Verify that the existing project and checkout are reused and that a marker you added to `HANDOFF.md` is still there.
 
 ## 2. New account
