@@ -14,7 +14,7 @@ From the clone, create a branch and add a small non-sensitive test file. Run thi
 cd "$checkout"
 git switch -c pilot/first-task
 printf '%s\n' 'AIWorkspace handoff pilot' > pilot-note.txt
-git diff --no-index -- /dev/null pilot-note.txt
+git diff --no-index -- /dev/null pilot-note.txt || test "$?" -eq 1
 ```
 
 Once reviewed, commit and push that branch:
