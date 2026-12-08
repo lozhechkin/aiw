@@ -8,7 +8,7 @@
 
 ## Optional project messages
 
-When the owner has configured a GitHub handoff inbox in the selected project's PROJECT.md, check that repository at project start and between tasks. Match the approved sender, receiver and branch before reading a request. Use the PR URL and full head SHA as the delivery ID, read existing acknowledgements and results before acting, and return the verified result to the same PR. Follow the project’s documented handoff procedure. Without an owner-configured inbox, continue from the project files.
+When the owner has configured a GitHub handoff inbox in the selected project's PROJECT.md, check that repository at project start and between tasks. Match the approved sender, receiver and branch before reading a request. Use the PR URL and full head SHA as the delivery ID, read existing acknowledgements and results before acting, and return the verified result to the same PR. Use the [handoff procedure](https://github.com/lozhechkin/aiw/blob/main/docs/ASSISTANTS.md#pick-up-a-handoff-from-another-assistant) at the revision approved for the project. Without an owner-configured inbox, continue from the project files.
 
 ## Session commands
 
