@@ -38,7 +38,7 @@ Before starting a new milestone, archive the current verified `HANDOFF.md` into 
 python3 aiworkspace.py archive-handoff "$workspace" demo
 ```
 
-The command refuses to archive an empty template handoff, avoids duplicate copies when re-run on unchanged content, and reads the archived file back.
+The command refuses to archive an empty template handoff, avoids duplicate copies when re-run on unchanged content, and reads the archived file back. Running `review-handoff` also preserves an existing meaningful `HANDOFF.md` in `90 Archive/<slug>/` before recording the pull request review handoff, skips creating an extra archive when the same review handoff is already current, and leaves the original `HANDOFF.md` intact if archiving fails.
 
 ## Pick up a handoff from another assistant
 
