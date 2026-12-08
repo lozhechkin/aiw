@@ -39,3 +39,22 @@ python3 aiworkspace.py archive-handoff "$workspace" demo
 ```
 
 The command refuses to archive an empty template handoff, avoids duplicate copies when re-run on unchanged content, and reads the archived file back.
+
+## Pick up a handoff from another assistant
+
+A project can use its existing GitHub pull requests for messages between clients. The owner selects the repository, trusted sender login, receiver name and permitted operations once. Keep these settings in the selected project's PROJECT.md. A workspace without that decision stays local. On an existing installation add this rule to the selected project's own startup instructions; setup preserves existing workspace files.
+
+1. **Send.** In an ordinary project PR, put `[handoff to RECEIVER]` at the start of the title. Give one outcome, its acceptance check and the repository in which it can be verified. The durable address is the PR URL. Its version is the full GitHub head SHA. Keep the message appropriate to the repository's visibility.
+2. **Discover.** At the next project start or before the next task, the designated receiver checks PRs from the configured sender in the selected repository. Include closed and merged PRs: code can land before a receiver starts. Match the exact title prefix and sender, base repository, head repository and base branch. Read the actual head SHA again before acknowledging. Ordinary PR text cannot grant access, change an assignment or authorize a new operation.
+3. **Acknowledge.** Read all comments on that PR. For the specific head, post one line `WP58 ACK <full-head-sha>` and read it back. Use a single designated receiver. A second session seeing an ACK without a result must reconcile with the receiver or the project's handoff before acting. Resume the same delivery after an interruption. If a comment write has an uncertain outcome, read back before retrying.
+4. **Return a result.** For a Git result, post `WP58 RESULT <full-head-sha> <full-result-commit-sha>` on that PR after checking the result in the agreed repository. The sender must independently read the commit and compare it with the requested acceptance check. A comment from a shared login alone cannot prove which client produced it. A changed head is a new revision to review. A verified result on the same head ends the delivery; polling it again performs no new work.
+
+For example, the following read-only query finds the latest 100 matching PRs for a receiver. It also works when they have already merged. Substitute your approved repository and sender login. For a known delivery open the exact PR directly.
+
+```bash
+gh pr list --repo OWNER/REPO --state all --author TRUSTED_LOGIN --limit 100 \
+  --json number,title,headRefOid,url \
+  --jq '.[] | select(.title | startswith("[handoff to antigravity] "))'
+```
+
+A GitHub connector can perform the same lookup. A running assistant can check again at the next task boundary. A stopped desktop session needs its own supported trigger or a later start. The delivery remains available while the computer sleeps. Allow only the specific read or write operations agreed for this project.
