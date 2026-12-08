@@ -40,3 +40,35 @@ Open `10 Projects/demo` in Drive or from the synced folder. Give the first assis
 Open another chat. Give it the same project folder and authorized access to the PR or an exported diff. Ask it to identify the offered change and report one check it can perform. The pilot passes when the new chat can name the PR, the expected version, and the open question from the files, without a recap of the first chat.
 
 If Drive shows old content, wait for sync and compare the handoff in both clients. If the assistant cannot read the PR, use the authorized GitHub connection or provide the non-sensitive diff as an attachment.
+
+## Continue a task in a new Antigravity chat
+
+In Antigravity, opening the workspace folder loads `AGENTS.md` automatically. If no workspace folder is selected, give the full workspace path in your message (for example, `/path/to/synced-drive/AIWorkspace`) and approve file access for that folder if Antigravity asks.
+
+1. Create a synthetic probe ID inside the `demo` project without pasting its value into either chat:
+
+   ```bash
+   python3 -c 'import uuid; print(uuid.uuid4())' > "$workspace/10 Projects/demo/probe-id.txt"
+   ```
+
+2. In the first Antigravity chat, select the workspace folder or pass its full path, and ask AIWA to save both the synthetic ID and a small result in the project files:
+
+   ```text
+   Workspace: /path/to/synced-drive/AIWorkspace
+   Project: demo
+
+   Follow AGENTS.md in the workspace. Read 10 Projects/demo/probe-id.txt, count the distinct words in "rain wind rain", and run aiwa-close to record the probe ID and the count in TASKS.md and HANDOFF.md.
+   ```
+
+   Confirm that the assistant reports updated `10 Projects/demo/TASKS.md` and `10 Projects/demo/HANDOFF.md`, and check that `python3 aiworkspace.py check "$workspace"` still passes.
+
+3. Start **New Conversation** in Antigravity. Do not forward or summarize the first chat's reply. Select the same workspace folder—or pass the full path again—and ask the new chat to pick up the project:
+
+   ```text
+   Workspace: /path/to/synced-drive/AIWorkspace
+   Project: demo
+
+   Follow AGENTS.md in the workspace and run aiwa-start. Report the probe ID, the last verified result, and the next task.
+   ```
+
+   The check passes when the second chat reads `PROJECT.md`, `TASKS.md`, and `HANDOFF.md` and reports the exact UUID from `probe-id.txt`, the count `2`, and the next action without any copied message from the first chat.
