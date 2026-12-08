@@ -293,29 +293,37 @@ def pull_request_report(repository, number):
 
 
 def repository_pull_requests(repository):
+    limit = 100
+    while True:
+        try:
+            result = subprocess.run(
+                ["gh", "pr", "list", "--repo", "github.com/" + repository, "--state", "open", "--limit", str(limit), "--json", PR_QUEUE_FIELDS],
+                capture_output=True, text=True, timeout=30,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return {
+                "repository": repository,
+                "ok": False,
+                "error": "GitHub CLI is unavailable or timed out.",
+                "pullRequests": [],
+            }
+        if result.returncode:
+            return {
+                "repository": repository,
+                "ok": False,
+                "error": _classify_gh_error(result.stderr, "list open PRs in", repository),
+                "pullRequests": [],
+            }
+        try:
+            raw_items = json.loads(result.stdout)
+            if not isinstance(raw_items, list):
+                raise ValueError()
+        except (ValueError, TypeError):
+                return {"repository": repository, "ok": False, "error": "Invalid PR list.", "pullRequests": []}
+        if len(raw_items) < limit:
+            break
+        limit *= 2
     try:
-        result = subprocess.run(
-            ["gh", "pr", "list", "--repo", "github.com/" + repository, "--state", "open", "--json", PR_QUEUE_FIELDS],
-            capture_output=True, text=True, timeout=30,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return {
-            "repository": repository,
-            "ok": False,
-            "error": "GitHub CLI is unavailable or timed out.",
-            "pullRequests": [],
-        }
-    if result.returncode:
-        return {
-            "repository": repository,
-            "ok": False,
-            "error": _classify_gh_error(result.stderr, "list open PRs in", repository),
-            "pullRequests": [],
-        }
-    try:
-        raw_items = json.loads(result.stdout)
-        if not isinstance(raw_items, list):
-            raise ValueError()
         items = sorted(
             (_validate_pr_item(entry) for entry in raw_items),
             key=lambda entry: entry["number"],

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Create and check a local, file-based workspace for AI-assisted projects."""
 
+from contextlib import contextmanager
+import tempfile
 import argparse
 import datetime
 import json
@@ -134,7 +136,7 @@ def read_project_config(project):
         raise ValueError(f"Unsupported project configuration schema: {config_file}")
     if data.get("slug") != project.name:
         raise ValueError(f"Project configuration slug mismatch in {config_file}")
-    repo = data.get("repository")
+    repo = data.setdefault("repository", None)
     if repo is not None:
         if not isinstance(repo, str):
             raise ValueError(f"Invalid repository value in {config_file}")
@@ -240,6 +242,22 @@ def _read_checkout_registry(strict=False):
         return {}
 
 
+@contextmanager
+def checkout_registry_lock(path):
+    lock_path = path.with_suffix(".lock")
+    if lock_path.is_symlink():
+        raise ValueError(f"Invalid checkout registry lock: {lock_path}")
+    with lock_path.open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def record_checkout(root, slug, destination):
     if destination.resolve().is_relative_to(root.resolve()):
         raise ValueError("Keep Git clones outside the synced workspace.")
@@ -249,15 +267,22 @@ def record_checkout(root, slug, destination):
             raise ValueError(f"Checkout registry cannot use a symlink: {reg_path}")
         if reg_path.resolve().is_relative_to(root.resolve()):
             raise ValueError("Keep local state outside the synced workspace.")
-        entries = _read_checkout_registry(strict=explicit)
         reg_path.parent.mkdir(parents=True, exist_ok=True)
         require_directory(reg_path.parent)
-        entries[_checkout_key(root, slug)] = str(destination.resolve())
-        payload = json.dumps({
-            "schemaVersion": CHECKOUTS_SCHEMA_VERSION,
-            "checkouts": dict(sorted(entries.items())),
-        }, indent=2) + "\n"
-        write_verified_text(reg_path, payload, overwrite=True)
+        with checkout_registry_lock(reg_path):
+            entries = _read_checkout_registry(strict=True)
+            entries[_checkout_key(root, slug)] = str(destination.resolve())
+            payload = json.dumps({
+                "schemaVersion": CHECKOUTS_SCHEMA_VERSION,
+                "checkouts": dict(sorted(entries.items())),
+            }, indent=2) + "\n"
+            with tempfile.NamedTemporaryFile(dir=reg_path.parent, delete=False) as tmp:
+                temp_path = Path(tmp.name)
+            try:
+                write_verified_text(temp_path, payload, overwrite=True)
+                temp_path.replace(reg_path)
+            finally:
+                temp_path.unlink(missing_ok=True)
     except OSError:
         if explicit:
             raise
@@ -639,9 +664,9 @@ def setup(root, slug, github=None, destination=None, claude_md=False):
             existing_checkout = True
     if not root.is_symlink() and (not root.exists() or (root.is_dir() and not any(root.iterdir()))):
         init(root, claude_md=claude_md)
-    elif claude_md and root.is_dir() and not root.is_symlink():
-        ensure_claude_md(root)
     check(root)
+    if claude_md:
+        ensure_claude_md(root)
     project = projects_directory(root) / slug
     if not project.exists():
         new_project(root, slug, github)
@@ -754,6 +779,7 @@ def review_handoff(root, slug, number, repository=None, question=None):
     head = report["headRefOid"]
     state = report.get("state", "UNKNOWN")
     draft_label = "draft" if report.get("isDraft") else "ready"
+    open_items = []
     if report["checksReported"]:
         parts = []
         for item in report["statusCheckRollup"]:
@@ -761,10 +787,13 @@ def review_handoff(root, slug, number, repository=None, question=None):
                 name = item.get("name") or item.get("context") or "check"
                 outcome = item.get("conclusion") or item.get("state") or item.get("status") or "reported"
                 parts.append(f"{name}={outcome}")
+                if outcome not in {"SUCCESS", "NEUTRAL", "SKIPPED"}:
+                    open_items.append(f"CI: {name}={outcome}.")
+            else:
+                open_items.append("Unverified: unknown CI check format.")
         check_summary = ", ".join(parts) if parts else "checks reported"
     else:
         check_summary = "no CI checks reported (unverified)"
-    open_items = []
     if question and question.strip():
         open_items.append(question.strip())
     if not report["checksReported"]:
