@@ -12,14 +12,21 @@ gcloud auth application-default login \
   --scopes="https://www.googleapis.com/auth/documents"
 ```
 
-Use a disposable document with a single tab and text-only paragraphs. The Docs scope can apply to other documents your account can edit, so only use it where your authorization allows. Keep credentials outside the workspace. Assign the token without printing it or adding it to the command history:
+Use a disposable document. The Docs scope can apply to other documents your account can edit, so only use it where your authorization allows. Keep credentials outside the workspace. Assign the token without printing it or adding it to the command history:
 
 ```bash
 export AIWORKSPACE_GOOGLE_ACCESS_TOKEN="$(gcloud auth application-default print-access-token)"
 python3 aiworkspace.py docs-read DOCUMENT_ID
 ```
 
-The output includes the document text and an opaque revision. Use protected local output or a test document. Copy only the revision into the next command:
+The output includes the extracted document text (across paragraphs, tables, and table-of-contents blocks) and an opaque revision. For documents with multiple or nested tabs, list all tabs with `--all-tabs` or target a specific tab with `--tab TAB_ID`:
+
+```bash
+python3 aiworkspace.py docs-read DOCUMENT_ID --all-tabs
+python3 aiworkspace.py docs-read DOCUMENT_ID --tab TAB_ID
+```
+
+Use protected local output or a test document. Copy only the revision into the next command:
 
 ```bash
 printf '%s\n' 'Next action: review the draft.' |
@@ -27,9 +34,18 @@ printf '%s\n' 'Next action: review the draft.' |
 unset AIWORKSPACE_GOOGLE_ACCESS_TOKEN
 ```
 
-The append requires the same revision at the server and verifies the resulting text by reading it back. If the revision changed, reread before deciding what to append. If a write succeeded and readback cannot confirm it, inspect the document before retrying. Tables, inline objects, and multiple tabs are outside this initial command. The CLI does not change sharing or create OAuth permissions.
+Pass `--tab TAB_ID` to `docs-append` when the document has more than one tab. The append inserts plain text at the end of the target tab with `requiredRevisionId`, preserves existing rich elements (tables, inline objects, links, horizontal rules), and verifies on readback that both the rich element structure and the resulting text match. HTTP 401, 403, and 404 responses surface explicit permission or not-found errors. The CLI does not change sharing or create OAuth permissions.
 
-## GitHub pull request status
+## Local Google Drive discovery
+
+To list locally mounted Google Drive for desktop roots (and surface permission errors on inaccessible mount points without writing):
+
+```bash
+python3 aiworkspace.py discover-drive
+python3 aiworkspace.py doctor --discover-drive
+```
+
+## GitHub pull request status and cross-repository queue
 
 Authenticate GitHub CLI with an account allowed to read the repository. Then run:
 
@@ -38,4 +54,13 @@ gh auth status
 python3 aiworkspace.py pr-status owner/repository 42
 ```
 
-The report includes the head SHA, draft and mergeability fields, and the checks returned for that PR by GitHub CLI. Empty checks mean no checks were reported. To inspect a different head, read the PR again and compare SHA values. The command does not start, rerun, merge, or close anything.
+The report includes the head SHA, draft and mergeability fields, and the checks returned for that PR by GitHub CLI. Empty checks mean no checks were reported.
+
+To inspect open pull requests across every GitHub repository linked in `10 Projects/*` (or explicit `--repo` targets) in one read-only report:
+
+```bash
+python3 aiworkspace.py pr-queue "$workspace"
+python3 aiworkspace.py pr-queue --repo owner/repository
+```
+
+Each PR entry records its exact 40-character `headRefOid` and `checksReported` status. If GitHub CLI lacks read access to one repository, `pr-queue` keeps the remaining repositories in the JSON output, marks `"complete": false`, records the permission error on the affected repository, and exits with status `1`. None of the GitHub commands start, rerun, merge, or close anything.

@@ -1,9 +1,12 @@
+import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import integrations
@@ -14,6 +17,34 @@ def document(text, revision):
         "tabProperties": {"tabId": "tab"},
         "documentTab": {"body": {"content": [
             {"paragraph": {"elements": [{"textRun": {"content": text}}]}},
+        ]}},
+    }]}
+
+
+def rich_document(trailing_text, revision, include_image=True):
+    inline_elements = [{"textRun": {"content": "Diagram: "}}]
+    if include_image:
+        inline_elements.append({"inlineObjectElement": {"inlineObjectId": "kix.img1"}})
+    inline_elements.extend([
+        {"richLink": {"richLinkProperties": {"uri": "https://github.com/example/pilot"}}},
+        {"textRun": {"content": "\n"}},
+    ])
+    return {"revisionId": revision, "tabs": [{
+        "tabProperties": {"tabId": "tab", "title": "Overview"},
+        "documentTab": {"body": {"content": [
+            {"sectionBreak": {}},
+            {"paragraph": {"elements": [{"textRun": {"content": "Header\n"}}]}},
+            {"table": {"tableRows": [{
+                "tableCells": [
+                    {"content": [{"paragraph": {"elements": [{"textRun": {"content": "Task\n"}}]}}]},
+                    {"content": [{"paragraph": {"elements": [{"textRun": {"content": "Done\n"}}]}}]},
+                ],
+            }]}},
+            {"tableOfContents": {"content": [
+                {"paragraph": {"elements": [{"textRun": {"content": "1. Overview\n"}}]}},
+            ]}},
+            {"paragraph": {"elements": inline_elements}},
+            {"paragraph": {"elements": [{"textRun": {"content": trailing_text}}]}},
         ]}},
     }]}
 
@@ -61,6 +92,74 @@ class DocsTests(unittest.TestCase):
                 integrations.docs_request("../other", "")
         opener.assert_not_called()
 
+    def test_permission_and_not_found_http_errors_are_visible(self):
+        class FailingOpener:
+            def __init__(self, code):
+                self.code = code
+
+            def open(self, *args, **kwargs):
+                raise HTTPError("https://docs.googleapis.com/v1/documents/doc", self.code, "err", {}, io.BytesIO(b""))
+
+        with patch.dict(os.environ, {"AIWORKSPACE_GOOGLE_ACCESS_TOKEN": "token"}):
+            with patch.object(integrations, "build_opener", return_value=FailingOpener(403)):
+                with self.assertRaisesRegex(ValueError, r"permission denied \(HTTP 403\)"):
+                    integrations.docs_request("doc", "?includeTabsContent=true")
+            with patch.object(integrations, "build_opener", return_value=FailingOpener(401)):
+                with self.assertRaisesRegex(ValueError, r"permission denied \(HTTP 401\)"):
+                    integrations.docs_request("doc", ":batchUpdate", {"requests": []})
+            with patch.object(integrations, "build_opener", return_value=FailingOpener(404)):
+                with self.assertRaisesRegex(ValueError, r"not found \(HTTP 404\)"):
+                    integrations.docs_request("doc", "?includeTabsContent=true")
+
+    def test_rich_document_survives_append_and_detects_structure_loss(self):
+        before = rich_document("Summary\n", "rev-1", include_image=True)
+        after_ok = rich_document("Summary\nNext step\n", "rev-2", include_image=True)
+        with patch.object(integrations, "docs_request", side_effect=[before, {}, after_ok]):
+            result = integrations.append_document("doc", "rev-1", "Next step\n")
+        self.assertEqual(result, {"revision": "rev-2", "verified": True})
+
+        after_lost_image = rich_document("Summary\nNext step\n", "rev-2", include_image=False)
+        with patch.object(integrations, "docs_request", side_effect=[before, {}, after_lost_image]):
+            with self.assertRaisesRegex(ValueError, "rich content structure changed"):
+                integrations.append_document("doc", "rev-1", "Next step\n")
+
+    def test_multi_tab_and_nested_child_tabs_support(self):
+        multi = {
+            "revisionId": "r1",
+            "tabs": [{
+                "tabProperties": {"tabId": "t.main", "title": "Main"},
+                "documentTab": {"body": {"content": [
+                    {"paragraph": {"elements": [{"textRun": {"content": "Main text\n"}}]}},
+                ]}},
+                "childTabs": [{
+                    "tabProperties": {"tabId": "t.child", "title": "Child"},
+                    "documentTab": {"body": {"content": [
+                        {"paragraph": {"elements": [{"textRun": {"content": "Child text\n"}}]}},
+                    ]}},
+                }],
+            }],
+        }
+        multi_after = json.loads(json.dumps(multi))
+        multi_after["revisionId"] = "r2"
+        multi_after["tabs"][0]["childTabs"][0]["documentTab"]["body"]["content"][0]["paragraph"]["elements"][0]["textRun"]["content"] = "Child text\nAppended\n"
+
+        with patch.object(integrations, "docs_request", return_value=multi):
+            all_tabs = integrations.document_tabs("doc")
+            self.assertEqual([t["tab_id"] for t in all_tabs["tabs"]], ["t.main", "t.child"])
+            self.assertEqual(all_tabs["tabs"][1]["parent_tab_id"], "t.main")
+            child_snap = integrations.document_snapshot("doc", tab_id="t.child")
+            self.assertEqual(child_snap["text"], "Child text\n")
+
+        with patch.object(integrations, "docs_request", side_effect=[multi, {}, multi_after]) as req:
+            res = integrations.append_document("doc", "r1", "Appended", tab_id="t.child")
+        self.assertEqual(res, {"revision": "r2", "verified": True})
+        req.assert_any_call("doc", ":batchUpdate", {
+            "writeControl": {"requiredRevisionId": "r1"},
+            "requests": [{"insertText": {
+                "endOfSegmentLocation": {"tabId": "t.child"}, "text": "\nAppended",
+            }}],
+        })
+
 
 class GitHubTests(unittest.TestCase):
     def test_report_keeps_exact_head_and_check_details(self):
@@ -82,3 +181,38 @@ class GitHubTests(unittest.TestCase):
             [], 0, json.dumps(data), "",
         )):
             self.assertFalse(integrations.pull_request_report("example/test", 42)["checksReported"])
+
+    def test_pull_request_queue_surfaces_permission_failures_and_heads(self):
+        prs = [
+            {"number": 9, "title": "Second", "url": "https://github.com/example/open/pull/9",
+             "state": "OPEN", "isDraft": False, "mergeable": "MERGEABLE",
+             "headRefOid": "b" * 40, "statusCheckRollup": []},
+            {"number": 3, "title": "First", "url": "https://github.com/example/open/pull/3",
+             "state": "OPEN", "isDraft": False, "mergeable": "MERGEABLE",
+             "headRefOid": "c" * 40, "statusCheckRollup": [{"name": "tests", "conclusion": "SUCCESS"}]},
+        ]
+        responses = [
+            subprocess.CompletedProcess([], 0, json.dumps(prs), ""),
+            subprocess.CompletedProcess([], 1, "", "HTTP 403: Resource not accessible by personal access token"),
+        ]
+        with patch.object(integrations.subprocess, "run", side_effect=responses):
+            queue = integrations.pull_request_queue({
+                "example/open": ["demo", "alpha"],
+                "example/restricted": ["secret-proj"],
+            })
+        self.assertFalse(queue["complete"])
+        self.assertEqual(len(queue["repositories"]), 2)
+        first_repo, second_repo = queue["repositories"]
+        self.assertTrue(first_repo["ok"])
+        self.assertEqual(first_repo["projects"], ["alpha", "demo"])
+        self.assertEqual([p["number"] for p in first_repo["pullRequests"]], [3, 9])
+        self.assertEqual(first_repo["pullRequests"][0]["headRefOid"], "c" * 40)
+        self.assertTrue(first_repo["pullRequests"][0]["checksReported"])
+        self.assertFalse(first_repo["pullRequests"][1]["checksReported"])
+        self.assertFalse(second_repo["ok"])
+        self.assertIn("permission or authentication failed", second_repo["error"])
+        self.assertEqual(second_repo["projects"], ["secret-proj"])
+
+
+if __name__ == "__main__":
+    unittest.main()

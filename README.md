@@ -25,7 +25,7 @@ For a clean installation on a new computer, account, or assistant, use the [exte
 
 ## Working in a chat
 
-Give your assistant the workspace's `AGENTS.md` and your project folder. Use `aiwa-start` to pick up the last task or `aiwa-close` to verify the result and save a handoff. In Russian, you can say «Айва, закрыть» or type `айва-закрыть`. The earlier `aiw-close` spelling works in the same instructions. If you already have a workspace, you can add the [session commands](templates/AGENTS.md#session-commands) to your existing `AGENTS.md`.
+Give your assistant the workspace's `AGENTS.md` and your project folder. Use `aiwa-start` to pick up the last task or `aiwa-close` to verify the result and save a handoff. In Russian, you can say «Айва, закрыть» or type `айва-закрыть`. The earlier `aiw-close` spelling works in the same instructions. If you already have a workspace, you can add the [session commands](templates/AGENTS.md#session-commands) to your existing `AGENTS.md`. For client-specific setup (`CLAUDE.md`, full-path prompts, read-only connectors, multi-project selection, and local checkout lookup), see [assistants and connectors](docs/ASSISTANTS.md).
 
 ## What AIWA does
 
