@@ -828,14 +828,12 @@ def review_handoff(root, slug, number, repository=None, question=None):
     require_file(handoff_file)
     existing_content = handoff_file.read_text(encoding="utf-8")
     existing_fields = _parse_handoff_text(existing_content)
-    new_fields = _parse_handoff_text(content)
-    same_review = (
-        existing_content == content
-        or (
-            bool(existing_fields["Last verified result"])
-            and all(existing_fields[k] == new_fields[k] for k in HANDOFF_KEYS if k != "Date")
+    prior_date = existing_fields["Date"]
+    same_review = existing_content == content
+    if ISO_DATE.fullmatch(prior_date):
+        same_review = existing_content == content.replace(
+            f"- Date: {today}\n", f"- Date: {prior_date}\n", 1
         )
-    )
     archived_path = None
     if not same_review:
         has_meaningful_handoff = (
@@ -847,8 +845,6 @@ def review_handoff(root, slug, number, repository=None, question=None):
             archived_path, _ = _write_handoff_archive(
                 root, slug, existing_content, existing_fields
             )
-        write_verified_text(handoff_file, content, overwrite=True)
-    elif existing_content != content:
         write_verified_text(handoff_file, content, overwrite=True)
     return {
         "handoff": str(handoff_file),

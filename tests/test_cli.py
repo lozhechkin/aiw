@@ -445,6 +445,15 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in archive_dir.iterdir()), ["HANDOFF-2026-12-07.md"])
         self.assertEqual(archived_a_path.read_text(encoding="utf-8"), handoff_a)
 
+        annotated = handoff_b + "\n## Reviewer context\nKeep this decision.\n"
+        handoff_file.write_text(annotated, encoding="utf-8")
+        with patch.object(aiworkspace.integrations.subprocess, "run", return_value=subprocess.CompletedProcess(
+            [], 0, json.dumps(pr_b), "",
+        )):
+            result = aiworkspace.review_handoff(self.root, "demo", 11, question="Verify migration path?")
+        self.assertEqual(Path(result["archivedHandoff"]).read_text(encoding="utf-8"), annotated)
+        self.assertEqual(handoff_file.read_text(encoding="utf-8"), handoff_b)
+
     def test_cli_pr_queue_exit_codes_and_flag_guards(self):
         self.assertEqual(self.call("docs-read", "doc", "--tab", "t1", "--all-tabs").returncode, 1)
         self.assertEqual(self.call("pr-queue").returncode, 1)
