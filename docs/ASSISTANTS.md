@@ -39,3 +39,23 @@ python3 aiworkspace.py archive-handoff "$workspace" demo
 ```
 
 The command refuses to archive an empty template handoff, avoids duplicate copies when re-run on unchanged content, and reads the archived file back.
+
+## Pick up a handoff from another assistant
+
+An owner can use a project's existing GitHub pull requests to pass work between clients. Record the approved repository and base branch, sender and receiver GitHub logins, receiver name, permitted operations and a link to this procedure in the selected project's PROJECT.md. Existing installations preserve local instructions. Once configured, the receiver checks at project start and between tasks.
+
+1. **Send.** Prefix the PR title with `[handoff to RECEIVER] `. Record the receiver, requested outcome and acceptance check in the head commit message or a file in its tree. The title and PR body can be edited without changing the commit. Use them only for discovery and pointers. The PR URL and full head SHA identify this delivery. Use material suitable for the repository's visibility.
+2. **Discover.** Read the configured repository's PRs, including merged and closed ones. Match the exact prefix, sender login, head and base repositories, base branch and receiver in the pinned request. Read the current head again before accepting. A request can only use the operations already approved for this project.
+3. **Acknowledge.** Read all pages of comments on the same PR. Count only whole one-line receipts from the approved receiver login for that exact head. If a verified RESULT already exists, return it. Reuse an existing matching ACK. Otherwise post `WP58 ACK <full-head-sha>` and read it back. Use one designated receiver at a time. If an ACK already exists without a result, check the project handoff and any prior action before resuming. After an uncertain write, read back before retrying.
+4. **Return a result.** Verify the result commit in the same repository as the handoff PR, then check for an existing matching RESULT. Reuse it if verified. Otherwise post and read back `WP58 RESULT <full-head-sha> <full-result-commit-sha>`. The sender verifies the commit and the acceptance check independently. A verified result ends the delivery. If the head changes, review the new request and check whether the previous action already satisfies it before acting again. When clients share a GitHub login, client-specific attribution needs evidence from the receiving client.
+
+For discovery, this read-only example follows every page. Replace OWNER/REPO, LOGIN, BRANCH and the receiver prefix with the approved settings. It returns references to inspect, even if a PR has already merged. A GitHub connector can perform the same lookup.
+
+```bash
+gh api --paginate 'repos/OWNER/REPO/pulls?state=all&per_page=100' \
+  --jq '.[] | select(.user.login == "LOGIN" and .base.ref == "BRANCH"
+    and .base.repo.full_name == "OWNER/REPO" and .head.repo.full_name == "OWNER/REPO"
+    and (.title | startswith("[handoff to antigravity] "))) | [.html_url, .head.sha] | @tsv'
+```
+
+A request survives a sleeping computer. A stopped desktop session needs a supported trigger or a later start to pick it up.
