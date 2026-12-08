@@ -389,11 +389,10 @@ def checkout_path(root, slug):
     print(recorded)
 
 
-def parse_handoff(path):
-    require_file(path)
+def _parse_handoff_text(text):
     fields = {key: "" for key in HANDOFF_KEYS}
     current = None
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
+    for raw_line in text.splitlines():
         matched_key = None
         for key in HANDOFF_KEYS:
             prefix = f"- {key}:"
@@ -411,6 +410,11 @@ def parse_handoff(path):
         elif raw_line.strip():
             current = None
     return fields
+
+
+def parse_handoff(path):
+    require_file(path)
+    return _parse_handoff_text(path.read_text(encoding="utf-8"))
 
 
 def parse_tasks(path):
@@ -453,17 +457,7 @@ def parse_tasks(path):
     return items, counts
 
 
-def archive_handoff(root, slug, date_str=None):
-    project_slug(slug)
-    _validate_workspace(root)
-    project = root / "10 Projects" / slug
-    if not project.exists():
-        raise ValueError(f"Project does not exist: {slug}")
-    require_directory(project)
-    handoff_file = project / "HANDOFF.md"
-    fields = parse_handoff(handoff_file)
-    if not fields["Last verified result"]:
-        raise ValueError("Cannot archive an empty handoff; record a verified result first.")
+def _write_handoff_archive(root, slug, content, fields, date_str=None):
     if date_str is not None:
         chosen_date = validate_iso_date(date_str)
     elif ISO_DATE.fullmatch(fields["Date"]):
@@ -473,9 +467,10 @@ def archive_handoff(root, slug, date_str=None):
     archive_dir = root / "90 Archive" / slug
     if archive_dir.is_symlink():
         raise ValueError(f"Expected a real directory: {archive_dir}")
+    if archive_dir.exists() and not archive_dir.is_dir():
+        raise ValueError(f"Expected a real directory: {archive_dir}")
     archive_dir.mkdir(exist_ok=True)
     require_directory(archive_dir)
-    content = handoff_file.read_text(encoding="utf-8")
     seq = 1
     while True:
         suffix = "" if seq == 1 else f"-{seq}"
@@ -484,13 +479,32 @@ def archive_handoff(root, slug, date_str=None):
             raise ValueError(f"Expected a regular file: {candidate}")
         if not candidate.exists():
             write_verified_text(candidate, content)
-            print(f"Handoff archived: {candidate}")
-            return candidate
+            return candidate, True
         require_file(candidate)
         if candidate.read_text(encoding="utf-8") == content:
-            print(f"Handoff already archived: {candidate}")
-            return candidate
+            return candidate, False
         seq += 1
+
+
+def archive_handoff(root, slug, date_str=None):
+    project_slug(slug)
+    _validate_workspace(root)
+    project = root / "10 Projects" / slug
+    if not project.exists():
+        raise ValueError(f"Project does not exist: {slug}")
+    require_directory(project)
+    handoff_file = project / "HANDOFF.md"
+    require_file(handoff_file)
+    content = handoff_file.read_text(encoding="utf-8")
+    fields = _parse_handoff_text(content)
+    if not fields["Last verified result"]:
+        raise ValueError("Cannot archive an empty handoff; record a verified result first.")
+    candidate, created = _write_handoff_archive(root, slug, content, fields, date_str=date_str)
+    if created:
+        print(f"Handoff archived: {candidate}")
+    else:
+        print(f"Handoff already archived: {candidate}")
+    return candidate
 
 
 def _probe_drive_candidate(path):
@@ -811,9 +825,30 @@ def review_handoff(root, slug, number, repository=None, question=None):
         "Keep earlier handoffs as dated files when they are needed for history.\n"
     )
     handoff_file = project / "HANDOFF.md"
-    write_verified_text(handoff_file, content, overwrite=True)
+    require_file(handoff_file)
+    existing_content = handoff_file.read_text(encoding="utf-8")
+    existing_fields = _parse_handoff_text(existing_content)
+    prior_date = existing_fields["Date"]
+    same_review = existing_content == content
+    if ISO_DATE.fullmatch(prior_date):
+        same_review = existing_content == content.replace(
+            f"- Date: {today}\n", f"- Date: {prior_date}\n", 1
+        )
+    archived_path = None
+    if not same_review:
+        has_meaningful_handoff = (
+            bool(existing_fields["Last verified result"])
+            or any(existing_fields[k] for k in HANDOFF_KEYS if k != "Date")
+            or existing_content.strip() != template("HANDOFF.md").strip()
+        )
+        if has_meaningful_handoff:
+            archived_path, _ = _write_handoff_archive(
+                root, slug, existing_content, existing_fields
+            )
+        write_verified_text(handoff_file, content, overwrite=True)
     return {
         "handoff": str(handoff_file),
+        "archivedHandoff": str(archived_path) if archived_path is not None else None,
         "repository": owner_repo,
         "number": number,
         "headRefOid": head,

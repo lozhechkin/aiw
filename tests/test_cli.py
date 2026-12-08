@@ -371,6 +371,89 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(len(list((self.root / "00 Inbox").iterdir())), 1)
         self.assertFalse(second_data["writtenFiles"][0]["updated"])
 
+    def test_review_handoff_preserves_prior_handoff_is_idempotent_and_aborts_on_archive_failure(self):
+        url = "https://github.com/example/pilot"
+        self.assertEqual(self.call("setup", self.root, "demo", "--github", url).returncode, 0)
+        handoff_file = self.root / "10 Projects" / "demo" / "HANDOFF.md"
+        archive_dir = self.root / "90 Archive" / "demo"
+
+        handoff_a = (
+            "# Latest handoff\n\n"
+            "- Date: 2026-12-07\n"
+            "- Last verified result: Recorded baseline milestone A.\n"
+            "- Evidence: tests/test_cli.py\n"
+            "- Decisions: Keep baseline recoverable.\n"
+            "- Open questions or blockers: None.\n"
+            "- Next action: Prepare review B.\n\n"
+            "Keep earlier handoffs as dated files when they are needed for history.\n"
+        )
+        handoff_file.write_text(handoff_a, encoding="utf-8")
+
+        pr_b = {
+            "number": 11,
+            "url": "https://github.com/example/pilot/pull/11",
+            "state": "OPEN",
+            "isDraft": False,
+            "mergeable": "MERGEABLE",
+            "headRefOid": "b" * 40,
+            "statusCheckRollup": [{"name": "tests", "conclusion": "SUCCESS"}],
+        }
+
+        # Cover archive failure first: block 90 Archive/demo with a regular file -> A stays intact
+        archive_dir.write_text("blocker", encoding="utf-8")
+        err_buf = io.StringIO()
+        with patch.object(aiworkspace.integrations.subprocess, "run", return_value=subprocess.CompletedProcess(
+            [], 0, json.dumps(pr_b), "",
+        )), contextlib.redirect_stderr(err_buf):
+            fail_code = aiworkspace.main(["review-handoff", str(self.root), "demo", "11"])
+        self.assertEqual(fail_code, 1)
+        self.assertEqual(handoff_file.read_text(encoding="utf-8"), handoff_a)
+        archive_dir.unlink()
+
+        # Generate review B: A is archived and can be reopened; B becomes current
+        out_first = io.StringIO()
+        with patch.object(aiworkspace.integrations.subprocess, "run", return_value=subprocess.CompletedProcess(
+            [], 0, json.dumps(pr_b), "",
+        )), contextlib.redirect_stdout(out_first):
+            ok_first = aiworkspace.main([
+                "review-handoff", str(self.root), "demo", "11",
+                "--question", "Verify migration path?",
+            ])
+        self.assertEqual(ok_first, 0)
+        first_payload = json.loads(out_first.getvalue())
+        archived_a_path = Path(first_payload["archivedHandoff"])
+        self.assertTrue(archived_a_path.is_file())
+        self.assertEqual(archived_a_path.read_text(encoding="utf-8"), handoff_a)
+        handoff_b = handoff_file.read_text(encoding="utf-8")
+        self.assertIn("b" * 40, handoff_b)
+        self.assertIn("Verify migration path?", handoff_b)
+        self.assertEqual(sorted(p.name for p in archive_dir.iterdir()), ["HANDOFF-2026-12-07.md"])
+
+        # Request review B again: B remains current and no extra archive is produced
+        out_second = io.StringIO()
+        with patch.object(aiworkspace.integrations.subprocess, "run", return_value=subprocess.CompletedProcess(
+            [], 0, json.dumps(pr_b), "",
+        )), contextlib.redirect_stdout(out_second):
+            ok_second = aiworkspace.main([
+                "review-handoff", str(self.root), "demo", "11",
+                "--question", "Verify migration path?",
+            ])
+        self.assertEqual(ok_second, 0)
+        second_payload = json.loads(out_second.getvalue())
+        self.assertIsNone(second_payload["archivedHandoff"])
+        self.assertEqual(handoff_file.read_text(encoding="utf-8"), handoff_b)
+        self.assertEqual(sorted(p.name for p in archive_dir.iterdir()), ["HANDOFF-2026-12-07.md"])
+        self.assertEqual(archived_a_path.read_text(encoding="utf-8"), handoff_a)
+
+        annotated = handoff_b + "\n## Reviewer context\nKeep this decision.\n"
+        handoff_file.write_text(annotated, encoding="utf-8")
+        with patch.object(aiworkspace.integrations.subprocess, "run", return_value=subprocess.CompletedProcess(
+            [], 0, json.dumps(pr_b), "",
+        )):
+            result = aiworkspace.review_handoff(self.root, "demo", 11, question="Verify migration path?")
+        self.assertEqual(Path(result["archivedHandoff"]).read_text(encoding="utf-8"), annotated)
+        self.assertEqual(handoff_file.read_text(encoding="utf-8"), handoff_b)
+
     def test_cli_pr_queue_exit_codes_and_flag_guards(self):
         self.assertEqual(self.call("docs-read", "doc", "--tab", "t1", "--all-tabs").returncode, 1)
         self.assertEqual(self.call("pr-queue").returncode, 1)
