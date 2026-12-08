@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """Create and check a local, file-based workspace for AI-assisted projects."""
 
+from contextlib import contextmanager
+import tempfile
 import argparse
+import datetime
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -12,11 +16,23 @@ import sys
 import integrations
 
 VERSION = "0.2.0"
+PROJECT_SCHEMA_VERSION = 1
+CHECKOUTS_SCHEMA_VERSION = 1
 TEMPLATES = Path(__file__).resolve().parent / "templates"
 DIRECTORIES = ("00 Inbox", "10 Projects", "20 Library", "30 Templates", "90 Archive", "99 System")
 PROJECT_FILES = ("PROJECT.md", "TASKS.md", "HANDOFF.md")
 GITHUB_URL = re.compile(r"https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", re.ASCII)
+OWNER_REPO = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", re.ASCII)
 SLUG = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", re.ASCII)
+ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
+HANDOFF_KEYS = (
+    "Date",
+    "Last verified result",
+    "Evidence",
+    "Decisions",
+    "Open questions or blockers",
+    "Next action",
+)
 
 
 def template(name):
@@ -33,8 +49,42 @@ def require_file(path):
         raise ValueError(f"Expected a regular file: {path}")
 
 
-def init(root):
+def write_verified_text(path, content, overwrite=False):
+    if path.is_symlink():
+        raise ValueError(f"Refusing to write through a symlink: {path}")
+    require_directory(path.parent)
+    if overwrite:
+        if path.exists() and not path.is_file():
+            raise ValueError(f"Expected a regular file: {path}")
+        path.write_text(content, encoding="utf-8")
+    else:
+        with path.open("x", encoding="utf-8") as handle:
+            handle.write(content)
+    if path.is_symlink() or path.read_text(encoding="utf-8") != content:
+        raise ValueError(f"Readback verification failed: {path}")
+
+
+def validate_iso_date(value):
+    if not isinstance(value, str) or not ISO_DATE.fullmatch(value):
+        raise ValueError("Use an ISO date formatted as YYYY-MM-DD.")
+    try:
+        datetime.date.fromisoformat(value)
+    except ValueError:
+        raise ValueError("Use a valid calendar date formatted as YYYY-MM-DD.") from None
+    return value
+
+
+def ensure_claude_md(root):
+    claude_file = root / "CLAUDE.md"
+    if claude_file.is_symlink():
+        raise ValueError(f"Expected a regular file: {claude_file}")
+    if not claude_file.exists():
+        write_verified_text(claude_file, template("CLAUDE.md"))
+
+
+def init(root, claude_md=False):
     agent_rules = template("AGENTS.md")
+    claude_rules = template("CLAUDE.md") if claude_md else None
     if root.is_symlink():
         raise ValueError(f"Workspace root cannot be a symlink: {root}")
     root.mkdir(exist_ok=True)
@@ -42,8 +92,9 @@ def init(root):
         raise ValueError(f"Workspace root must be empty: {root}")
     for name in DIRECTORIES:
         (root / name).mkdir()
-    with (root / "AGENTS.md").open("x", encoding="utf-8") as handle:
-        handle.write(agent_rules)
+    write_verified_text(root / "AGENTS.md", agent_rules)
+    if claude_rules is not None:
+        write_verified_text(root / "CLAUDE.md", claude_rules)
     print(f"Workspace created: {root}")
 
 
@@ -59,6 +110,40 @@ def github_url(value):
     return value
 
 
+def owner_repo_slug(value):
+    if not OWNER_REPO.fullmatch(value):
+        raise ValueError("Use owner/repository without credentials, query, or fragment.")
+    github_url("https://github.com/" + value)
+    return value
+
+
+def format_project_config(slug, github=None):
+    return json.dumps({
+        "schemaVersion": PROJECT_SCHEMA_VERSION,
+        "slug": slug,
+        "repository": github,
+    }, indent=2) + "\n"
+
+
+def read_project_config(project):
+    config_file = project / "project.json"
+    require_file(config_file)
+    try:
+        data = json.loads(config_file.read_text(encoding="utf-8"))
+    except ValueError:
+        raise ValueError(f"Invalid JSON in project configuration: {config_file}") from None
+    if not isinstance(data, dict) or data.get("schemaVersion") != PROJECT_SCHEMA_VERSION:
+        raise ValueError(f"Unsupported project configuration schema: {config_file}")
+    if data.get("slug") != project.name:
+        raise ValueError(f"Project configuration slug mismatch in {config_file}")
+    repo = data.setdefault("repository", None)
+    if repo is not None:
+        if not isinstance(repo, str):
+            raise ValueError(f"Invalid repository value in {config_file}")
+        github_url(repo)
+    return data
+
+
 def projects_directory(root):
     require_directory(root)
     require_file(root / "AGENTS.md")
@@ -67,27 +152,168 @@ def projects_directory(root):
     return projects
 
 
+def iter_project_dirs(root):
+    for project in sorted((root / "10 Projects").iterdir()):
+        if project.name.startswith(".") and not project.is_dir() and not project.is_symlink():
+            continue
+        require_directory(project)
+        project_slug(project.name)
+        yield project
+
+
 def new_project(root, slug, github=None):
     project_slug(slug)
     projects = projects_directory(root)
     if github is not None:
         github_url(github)
     texts = {name: template(name).replace("{{project}}", slug) for name in PROJECT_FILES}
+    texts["project.json"] = format_project_config(slug, github)
     if github:
         texts["REPOSITORY"] = github + "\n"
         texts["PROJECT.md"] += "\n## Code repository\n\n" + github + "\n"
     project = projects / slug
     project.mkdir()
     for name, value in texts.items():
-        with (project / name).open("x", encoding="utf-8") as handle:
-            handle.write(value)
+        write_verified_text(project / name, value)
     print(f"Project created: {project}")
 
 
-def repository_url(project):
+def project_repository(project):
     link = project / "REPOSITORY"
-    require_file(link)
-    return github_url(link.read_text(encoding="utf-8").strip())
+    config = project / "project.json"
+    link_url = None
+    if link.exists() or link.is_symlink():
+        require_file(link)
+        link_url = github_url(link.read_text(encoding="utf-8").strip())
+    config_url = None
+    has_config = config.exists() or config.is_symlink()
+    if has_config:
+        config_url = read_project_config(project)["repository"]
+    if link_url is not None and has_config and config_url != link_url:
+        raise ValueError(f"Repository mismatch between REPOSITORY and project.json in {project}")
+    return link_url if link_url is not None else config_url
+
+
+def repository_url(project):
+    url = project_repository(project)
+    if url is None:
+        require_file(project / "REPOSITORY")
+    return url
+
+
+def _checkout_registry_location():
+    explicit = os.environ.get("AIWORKSPACE_STATE_HOME", "").strip()
+    if explicit:
+        return Path(explicit).expanduser() / "checkouts.json", True
+    if os.name == "nt" and os.environ.get("APPDATA"):
+        return Path(os.environ["APPDATA"]) / "aiwa" / "checkouts.json", False
+    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    if xdg:
+        return Path(xdg).expanduser() / "aiwa" / "checkouts.json", False
+    return Path.home() / ".config" / "aiwa" / "checkouts.json", False
+
+
+def _checkout_key(root, slug):
+    return f"{root.resolve()}::{slug}"
+
+
+def _read_checkout_registry(strict=False):
+    reg_path, explicit = _checkout_registry_location()
+    must_succeed = strict or explicit
+    try:
+        if reg_path.is_symlink():
+            raise ValueError(f"Checkout registry cannot be a symlink: {reg_path}")
+        if not reg_path.exists():
+            return {}
+        require_file(reg_path)
+        data = json.loads(reg_path.read_text(encoding="utf-8"))
+        if (not isinstance(data, dict)
+                or data.get("schemaVersion") != CHECKOUTS_SCHEMA_VERSION
+                or not isinstance(data.get("checkouts"), dict)):
+            raise ValueError(f"Invalid checkout registry format: {reg_path}")
+        return {str(k): str(v) for k, v in data["checkouts"].items() if isinstance(k, str) and isinstance(v, str)}
+    except OSError:
+        if must_succeed:
+            raise
+        return {}
+    except ValueError:
+        if must_succeed:
+            raise
+        return {}
+
+
+@contextmanager
+def checkout_registry_lock(path):
+    lock_path = path.with_suffix(".lock")
+    if lock_path.is_symlink():
+        raise ValueError(f"Invalid checkout registry lock: {lock_path}")
+    with lock_path.open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def record_checkout(root, slug, destination):
+    if destination.resolve().is_relative_to(root.resolve()):
+        raise ValueError("Keep Git clones outside the synced workspace.")
+    reg_path, explicit = _checkout_registry_location()
+    try:
+        if reg_path.is_symlink() or reg_path.parent.is_symlink():
+            raise ValueError(f"Checkout registry cannot use a symlink: {reg_path}")
+        if reg_path.resolve().is_relative_to(root.resolve()):
+            raise ValueError("Keep local state outside the synced workspace.")
+        reg_path.parent.mkdir(parents=True, exist_ok=True)
+        require_directory(reg_path.parent)
+        with checkout_registry_lock(reg_path):
+            entries = _read_checkout_registry(strict=True)
+            entries[_checkout_key(root, slug)] = str(destination.resolve())
+            payload = json.dumps({
+                "schemaVersion": CHECKOUTS_SCHEMA_VERSION,
+                "checkouts": dict(sorted(entries.items())),
+            }, indent=2) + "\n"
+            with tempfile.NamedTemporaryFile(dir=reg_path.parent, delete=False) as tmp:
+                temp_path = Path(tmp.name)
+            try:
+                write_verified_text(temp_path, payload, overwrite=True)
+                temp_path.replace(reg_path)
+            finally:
+                temp_path.unlink(missing_ok=True)
+    except OSError:
+        if explicit:
+            raise
+
+
+def lookup_checkout(root, slug):
+    entries = _read_checkout_registry(strict=False)
+    raw = entries.get(_checkout_key(root, slug))
+    return Path(raw) if raw else None
+
+
+def is_valid_checkout(destination, expected_github=None):
+    if destination.is_symlink() or not destination.is_dir() or not shutil.which("git"):
+        return False
+    checkout = subprocess.run(
+        ["git", "-C", str(destination), "rev-parse", "--show-toplevel", "--verify", "HEAD^{commit}"],
+        capture_output=True, text=True,
+    )
+    checkout_info = checkout.stdout.splitlines()
+    if checkout.returncode or len(checkout_info) != 2:
+        return False
+    if Path(checkout_info[0]).resolve() != destination.resolve():
+        return False
+    if expected_github is not None:
+        remote = subprocess.run(
+            ["git", "-C", str(destination), "config", "--local", "--get-all", "remote.origin.url"],
+            capture_output=True, text=True,
+        )
+        if remote.returncode or remote.stdout.splitlines() != [expected_github]:
+            return False
+    return True
 
 
 def clone_project(root, slug, destination):
@@ -100,33 +326,286 @@ def clone_project(root, slug, destination):
     if destination.resolve().is_relative_to(root.resolve()):
         raise ValueError("Keep Git clones outside the synced workspace.")
     subprocess.run(["git", "clone", "--", url, str(destination)], check=True)
+    record_checkout(root, slug, destination)
     print(f"Repository cloned: {destination}")
 
 
-def check(root):
+def active_project(root):
+    marker = root / "99 System" / "ACTIVE_PROJECT"
+    if not marker.exists() and not marker.is_symlink():
+        return None
+    require_file(marker)
+    slug = project_slug(marker.read_text(encoding="utf-8").strip())
+    target = root / "10 Projects" / slug
+    if not target.exists():
+        raise ValueError(f"Active project does not exist: {slug}")
+    require_directory(target)
+    return slug
+
+
+def _validate_workspace(root):
     require_directory(root)
     require_file(root / "AGENTS.md")
+    claude_file = root / "CLAUDE.md"
+    if claude_file.exists() or claude_file.is_symlink():
+        require_file(claude_file)
     for name in DIRECTORIES:
         require_directory(root / name)
     count = 0
-    for project in sorted((root / "10 Projects").iterdir()):
-        if project.name.startswith(".") and not project.is_dir() and not project.is_symlink():
-            continue
-        require_directory(project)
+    for project in iter_project_dirs(root):
         for name in PROJECT_FILES:
             require_file(project / name)
-        link = project / "REPOSITORY"
-        if link.exists() or link.is_symlink():
-            repository_url(project)
+        project_repository(project)
         count += 1
+    active_project(root)
+    return count
+
+
+def check(root):
+    count = _validate_workspace(root)
     print(f"Workspace layout is valid ({count} project(s)).")
 
 
-def doctor(root, workspace_parent, require_git=False):
+def select_project(root, slug):
+    project_slug(slug)
+    _validate_workspace(root)
+    target = root / "10 Projects" / slug
+    if not target.exists():
+        raise ValueError(f"Project does not exist: {slug}")
+    require_directory(target)
+    write_verified_text(root / "99 System" / "ACTIVE_PROJECT", slug + "\n", overwrite=True)
+    print(f"Active project set: {slug}")
+
+
+def checkout_path(root, slug):
+    project = projects_directory(root) / project_slug(slug)
+    require_directory(project)
+    recorded = lookup_checkout(root, slug)
+    if recorded is None:
+        raise ValueError(f"No local checkout recorded for project: {slug}")
+    expected_repo = project_repository(project)
+    if not is_valid_checkout(recorded, expected_repo):
+        raise ValueError(f"Recorded checkout is missing or failed Git verification: {recorded}")
+    print(recorded)
+
+
+def parse_handoff(path):
+    require_file(path)
+    fields = {key: "" for key in HANDOFF_KEYS}
+    current = None
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        matched_key = None
+        for key in HANDOFF_KEYS:
+            prefix = f"- {key}:"
+            if raw_line.startswith(prefix):
+                matched_key = key
+                fields[key] = raw_line[len(prefix):].strip()
+                current = key
+                break
+        if matched_key is not None:
+            continue
+        if current is not None and (raw_line.startswith("  ") or raw_line.startswith("\t")):
+            extra = raw_line.strip()
+            if extra:
+                fields[current] = f"{fields[current]}\n{extra}".strip()
+        elif raw_line.strip():
+            current = None
+    return fields
+
+
+def parse_tasks(path):
+    require_file(path)
+    items = []
+    counts = {"open": 0, "in_progress": 0, "in_review": 0, "done": 0, "other": 0}
+    table_lines = [
+        line.strip() for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip().startswith("|") and line.strip().endswith("|")
+    ]
+    for index, line in enumerate(table_lines):
+        cells = [cell.strip() for cell in line.strip("|").split("|")]
+        if len(cells) < 5 or index == 0:
+            continue
+        if all(cell and set(cell) <= {"-", ":"} for cell in cells[:5]):
+            continue
+        task, owner, evidence, status, next_action = cells[:5]
+        if (task == "Example" and owner == "Owner"
+                and evidence == "One verified result file" and status == "Open"):
+            continue
+        lowered = status.lower().replace("-", " ").replace("_", " ")
+        if lowered == "done":
+            bucket = "done"
+        elif lowered == "in review":
+            bucket = "in_review"
+        elif lowered == "in progress":
+            bucket = "in_progress"
+        elif lowered == "open":
+            bucket = "open"
+        else:
+            bucket = "other"
+        counts[bucket] += 1
+        items.append({
+            "task": task,
+            "owner": owner,
+            "evidence": evidence,
+            "status": status,
+            "nextAction": next_action,
+        })
+    return items, counts
+
+
+def archive_handoff(root, slug, date_str=None):
+    project_slug(slug)
+    _validate_workspace(root)
+    project = root / "10 Projects" / slug
+    if not project.exists():
+        raise ValueError(f"Project does not exist: {slug}")
+    require_directory(project)
+    handoff_file = project / "HANDOFF.md"
+    fields = parse_handoff(handoff_file)
+    if not fields["Last verified result"]:
+        raise ValueError("Cannot archive an empty handoff; record a verified result first.")
+    if date_str is not None:
+        chosen_date = validate_iso_date(date_str)
+    elif ISO_DATE.fullmatch(fields["Date"]):
+        chosen_date = validate_iso_date(fields["Date"])
+    else:
+        chosen_date = datetime.date.today().isoformat()
+    archive_dir = root / "90 Archive" / slug
+    if archive_dir.is_symlink():
+        raise ValueError(f"Expected a real directory: {archive_dir}")
+    archive_dir.mkdir(exist_ok=True)
+    require_directory(archive_dir)
+    content = handoff_file.read_text(encoding="utf-8")
+    seq = 1
+    while True:
+        suffix = "" if seq == 1 else f"-{seq}"
+        candidate = archive_dir / f"HANDOFF-{chosen_date}{suffix}.md"
+        if candidate.is_symlink():
+            raise ValueError(f"Expected a regular file: {candidate}")
+        if not candidate.exists():
+            write_verified_text(candidate, content)
+            print(f"Handoff archived: {candidate}")
+            return candidate
+        require_file(candidate)
+        if candidate.read_text(encoding="utf-8") == content:
+            print(f"Handoff already archived: {candidate}")
+            return candidate
+        seq += 1
+
+
+def _probe_drive_candidate(path):
+    try:
+        if path.is_symlink() or not path.is_dir():
+            return None
+        os.listdir(path)
+    except OSError as error:
+        return {
+            "path": str(path),
+            "accessible": False,
+            "error": f"Drive folder permission or mount failure ({error.__class__.__name__}).",
+        }
+    my_drive = path / "My Drive"
+    try:
+        if not my_drive.is_symlink() and my_drive.is_dir():
+            os.listdir(my_drive)
+            return {"path": str(my_drive), "accessible": True, "error": None}
+    except OSError as error:
+        return {
+            "path": str(my_drive),
+            "accessible": False,
+            "error": f"Drive folder permission or mount failure ({error.__class__.__name__}).",
+        }
+    return {"path": str(path), "accessible": True, "error": None}
+
+
+def discover_drive_paths(search_root=None):
+    candidates = []
+    if search_root is not None:
+        require_directory(search_root)
+        try:
+            entries = sorted(search_root.iterdir())
+        except OSError as error:
+            return [{
+                "path": str(search_root),
+                "accessible": False,
+                "error": f"Cannot list search root ({error.__class__.__name__}).",
+            }]
+        for entry in entries:
+            if (entry.name.startswith("GoogleDrive")
+                    or entry.name.startswith("Google Drive")
+                    or entry.name == "My Drive"):
+                candidates.append(entry)
+    else:
+        home = Path.home()
+        cloud_storage = home / "Library" / "CloudStorage"
+        try:
+            if not cloud_storage.is_symlink() and cloud_storage.is_dir():
+                for entry in sorted(cloud_storage.iterdir()):
+                    if entry.name.startswith("GoogleDrive"):
+                        candidates.append(entry)
+        except OSError as error:
+            return [{
+                "path": str(cloud_storage),
+                "accessible": False,
+                "error": f"Cannot list CloudStorage ({error.__class__.__name__}).",
+            }]
+        for fixed in (Path("/Volumes/GoogleDrive"), home / "Google Drive"):
+            if fixed.exists():
+                candidates.append(fixed)
+        if os.name == "nt":
+            for letter in "GHIJKLMNOPQRSTUVWXYZ":
+                drive_root = Path(f"{letter}:\\My Drive")
+                if drive_root.exists():
+                    candidates.append(drive_root)
+    results = []
+    seen = set()
+    for candidate in candidates:
+        probed = _probe_drive_candidate(candidate)
+        if probed is not None and probed["path"] not in seen:
+            seen.add(probed["path"])
+            results.append(probed)
+    return results
+
+
+def check_github_remote(url):
+    github_url(url)
+    if not shutil.which("git"):
+        raise ValueError("Install Git before checking remote GitHub access.")
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    try:
+        result = subprocess.run(
+            ["git", "ls-remote", "--heads", "--", url],
+            capture_output=True, text=True, env=env, timeout=20,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise ValueError("Git timed out or failed while checking remote GitHub access.") from None
+    if result.returncode:
+        raise ValueError(
+            "Git could not read the remote GitHub repository. "
+            "Check Git credentials or gh auth status and repository permissions."
+        )
+
+
+def doctor(root, workspace_parent, require_git=False, discover_drive=False,
+           drive_search_root=None, github=None, check_remote=False):
     failures = []
     if root is not None:
         try:
             check(root)
+            selected = active_project(root)
+            if selected is not None:
+                print(f"Active project: {selected}")
+            for project in iter_project_dirs(root):
+                handoff = parse_handoff(project / "HANDOFF.md")
+                if not handoff["Last verified result"]:
+                    print(f"Handoff pending verified result: {project.name}")
+                recorded = lookup_checkout(root, project.name)
+                if recorded is not None:
+                    valid = is_valid_checkout(recorded, project_repository(project))
+                    state = "verified" if valid else "invalid"
+                    print(f"Checkout ({project.name}): {state} ({recorded})")
+                    if not valid:
+                        failures.append(f"Recorded checkout is invalid for {project.name}: {recorded}")
         except (OSError, ValueError) as error:
             failures.append(str(error))
     if workspace_parent is not None:
@@ -139,11 +618,32 @@ def doctor(root, workspace_parent, require_git=False):
     print("Git available." if git else "Git unavailable. Install Git before using GitHub.")
     if require_git and not git:
         failures.append("Git is required for this setup.")
+    if discover_drive:
+        try:
+            drives = discover_drive_paths(drive_search_root)
+            if not drives:
+                print("No local Google Drive for desktop folder detected.")
+            for entry in drives:
+                if entry["accessible"]:
+                    print(f"Drive path available: {entry['path']}")
+                else:
+                    failures.append(f"{entry['error']} Path: {entry['path']}")
+        except (OSError, ValueError) as error:
+            failures.append(str(error))
+    if github is not None:
+        try:
+            github_url(github)
+            print("GitHub URL format valid.")
+            if check_remote:
+                check_github_remote(github)
+                print("GitHub remote access verified.")
+        except ValueError as error:
+            failures.append(str(error))
     if failures:
         raise ValueError(" ".join(failures))
 
 
-def setup(root, slug, github=None, destination=None):
+def setup(root, slug, github=None, destination=None, claude_md=False):
     project_slug(slug)
     if github is not None:
         github_url(github)
@@ -159,40 +659,277 @@ def setup(root, slug, github=None, destination=None):
             raise ValueError("Keep Git clones outside the synced workspace.")
         if destination.exists() or destination.is_symlink():
             require_directory(destination)
-            checkout = subprocess.run(
-                ["git", "-C", str(destination), "rev-parse", "--show-toplevel", "--verify", "HEAD^{commit}"],
-                capture_output=True, text=True,
-            )
-            remote = subprocess.run(
-                ["git", "-C", str(destination), "config", "--local", "--get-all", "remote.origin.url"],
-                capture_output=True, text=True,
-            )
-            checkout_info = checkout.stdout.splitlines()
-            if (checkout.returncode or len(checkout_info) != 2
-                    or Path(checkout_info[0]).resolve() != destination.resolve()
-                    or remote.returncode or remote.stdout.splitlines() != [github]):
+            if not is_valid_checkout(destination, github):
                 raise ValueError("Existing checkout must be a Git root with a commit and the expected origin.")
             existing_checkout = True
     if not root.is_symlink() and (not root.exists() or (root.is_dir() and not any(root.iterdir()))):
-        init(root)
+        init(root, claude_md=claude_md)
     check(root)
+    if claude_md:
+        ensure_claude_md(root)
     project = projects_directory(root) / slug
     if not project.exists():
         new_project(root, slug, github)
-    elif github is not None:
-        link = project / "REPOSITORY"
-        if link.exists() or link.is_symlink():
-            if repository_url(project) != github:
+    else:
+        existing_repo = project_repository(project)
+        if github is not None:
+            if existing_repo is not None and existing_repo != github:
                 raise ValueError("Project already links to a different GitHub repository.")
-        else:
-            with link.open("x", encoding="utf-8") as handle:
-                handle.write(github + "\n")
+            link = project / "REPOSITORY"
+            if not link.exists() and not link.is_symlink():
+                write_verified_text(link, github + "\n")
+        target_repo = github if github is not None else existing_repo
+        config_file = project / "project.json"
+        if not config_file.exists() or read_project_config(project)["repository"] != target_repo:
+            write_verified_text(config_file, format_project_config(slug, target_repo), overwrite=True)
     if destination is not None:
         if existing_checkout:
+            record_checkout(root, slug, destination)
             print(f"Existing checkout verified: {destination}")
         else:
             clone_project(root, slug, destination)
     check(root)
+
+
+def collect_repository_targets(root=None, explicit_repos=None):
+    mapping = {}
+    if root is not None:
+        _validate_workspace(root)
+        for project in iter_project_dirs(root):
+            url = project_repository(project)
+            if url is not None:
+                repo = url[len("https://github.com/"):]
+                mapping.setdefault(repo, []).append(project.name)
+    for raw in explicit_repos or ():
+        repo = owner_repo_slug(raw)
+        mapping.setdefault(repo, [])
+    if not mapping:
+        raise ValueError("No linked GitHub repositories found. Pass a workspace with linked projects or --repo.")
+    return mapping
+
+
+def workspace_summary(root):
+    _validate_workspace(root)
+    selected = active_project(root)
+    projects_data = []
+    totals = {"open": 0, "in_progress": 0, "in_review": 0, "done": 0, "other": 0}
+    for project in iter_project_dirs(root):
+        tasks, counts = parse_tasks(project / "TASKS.md")
+        for key in totals:
+            totals[key] += counts[key]
+        handoff = parse_handoff(project / "HANDOFF.md")
+        repo_url = project_repository(project)
+        recorded = lookup_checkout(root, project.name)
+        if recorded is None:
+            checkout_info = {"status": "unregistered", "path": None}
+        elif is_valid_checkout(recorded, repo_url):
+            checkout_info = {"status": "verified", "path": str(recorded)}
+        else:
+            checkout_info = {"status": "invalid", "path": str(recorded)}
+        projects_data.append({
+            "slug": project.name,
+            "active": project.name == selected,
+            "repository": repo_url,
+            "checkout": checkout_info,
+            "taskCounts": counts,
+            "openTasks": [item for item in tasks if item["status"].lower() != "done"],
+            "handoff": handoff,
+        })
+    return {
+        "workspace": str(root),
+        "activeProject": selected,
+        "projectCount": len(projects_data),
+        "taskTotals": totals,
+        "projects": projects_data,
+    }
+
+
+def format_summary_text(data):
+    lines = [f"Workspace summary ({data['projectCount']} project(s))"]
+    if data["activeProject"]:
+        lines.append(f"Active project: {data['activeProject']}")
+    for proj in data["projects"]:
+        marker = " [active]" if proj["active"] else ""
+        counts = proj["taskCounts"]
+        last = proj["handoff"]["Last verified result"] or "pending"
+        next_step = proj["handoff"]["Next action"] or "none"
+        lines.append(
+            f"- {proj['slug']}{marker}: open={counts['open']} in_progress={counts['in_progress']} "
+            f"in_review={counts['in_review']} done={counts['done']} | last={last} | next={next_step}"
+        )
+    return "\n".join(lines)
+
+
+def review_handoff(root, slug, number, repository=None, question=None):
+    project_slug(slug)
+    if number < 1:
+        raise ValueError("Use a positive pull request number.")
+    _validate_workspace(root)
+    project = root / "10 Projects" / slug
+    if not project.exists():
+        raise ValueError(f"Project does not exist: {slug}")
+    require_directory(project)
+    if repository is not None:
+        owner_repo = owner_repo_slug(repository)
+    else:
+        url = repository_url(project)
+        owner_repo = url[len("https://github.com/"):]
+    report = integrations.pull_request_report(owner_repo, number)
+    pr_url = report.get("url") or f"https://github.com/{owner_repo}/pull/{number}"
+    head = report["headRefOid"]
+    state = report.get("state", "UNKNOWN")
+    draft_label = "draft" if report.get("isDraft") else "ready"
+    open_items = []
+    if report["checksReported"]:
+        parts = []
+        for item in report["statusCheckRollup"]:
+            if isinstance(item, dict):
+                name = item.get("name") or item.get("context") or "check"
+                outcome = item.get("conclusion") or item.get("state") or item.get("status") or "reported"
+                parts.append(f"{name}={outcome}")
+                if outcome not in {"SUCCESS", "NEUTRAL", "SKIPPED"}:
+                    open_items.append(f"CI: {name}={outcome}.")
+            else:
+                open_items.append("Unverified: unknown CI check format.")
+        check_summary = ", ".join(parts) if parts else "checks reported"
+    else:
+        check_summary = "no CI checks reported (unverified)"
+    if question and question.strip():
+        open_items.append(question.strip())
+    if not report["checksReported"]:
+        open_items.append("Unverified: no CI checks reported on this PR head.")
+    blockers_text = " ".join(open_items) if open_items else "None."
+    today = datetime.date.today().isoformat()
+    content = (
+        "# Latest handoff\n\n"
+        f"- Date: {today}\n"
+        f"- Last verified result: PR #{number} ({pr_url}) at head `{head}` ({state}, {draft_label}).\n"
+        f"- Evidence: Verified via `pr-status {owner_repo} {number}`; CI checks: {check_summary}.\n"
+        f"- Decisions: Recorded review handoff for `{owner_repo}` PR #{number}.\n"
+        f"- Open questions or blockers: {blockers_text}\n"
+        f"- Next action: Review PR #{number} at commit `{head}`.\n\n"
+        "Keep earlier handoffs as dated files when they are needed for history.\n"
+    )
+    handoff_file = project / "HANDOFF.md"
+    write_verified_text(handoff_file, content, overwrite=True)
+    return {
+        "handoff": str(handoff_file),
+        "repository": owner_repo,
+        "number": number,
+        "headRefOid": head,
+        "checksReported": report["checksReported"],
+    }
+
+
+def render_report_markdown(report_data):
+    lines = [
+        f"# Workspace status report ({report_data['date']})",
+        "",
+        "## Verified",
+    ]
+    for item in report_data["verified"]:
+        lines.append(f"- {item}")
+    lines.extend(["", "## Unverified or blocked"])
+    if report_data["unverified"]:
+        for item in report_data["unverified"]:
+            lines.append(f"- {item}")
+    else:
+        lines.append("- None.")
+    lines.extend(["", "## Projects"])
+    for proj in report_data["projects"]:
+        counts = proj["taskCounts"]
+        last = (proj["handoff"]["Last verified result"] or "pending").splitlines()[0]
+        next_step = (proj["handoff"]["Next action"] or "none").splitlines()[0]
+        lines.append(
+            f"- `{proj['slug']}`: open={counts['open']}, in_progress={counts['in_progress']}, "
+            f"in_review={counts['in_review']}, done={counts['done']} | "
+            f"last: {last} | next: {next_step}"
+        )
+    if report_data["pullRequestQueue"] is not None:
+        lines.extend(["", "## Pull request queue"])
+        for entry in report_data["pullRequestQueue"]["repositories"]:
+            repo = entry["repository"]
+            if not entry["ok"]:
+                lines.append(f"- `{repo}`: ERROR — {entry['error']}")
+            elif not entry["pullRequests"]:
+                lines.append(f"- `{repo}`: 0 open pull requests")
+            else:
+                for pr in entry["pullRequests"]:
+                    checks = "checks reported" if pr["checksReported"] else "no checks reported"
+                    lines.append(f"- `{repo}` #{pr['number']} (`{pr['headRefOid']}`): {pr.get('title', '').strip()} ({checks})")
+    return "\n".join(lines) + "\n"
+
+
+def scheduled_report(root, include_github=False, write_inbox=False, output_path=None, date_str=None):
+    report_date = validate_iso_date(date_str) if date_str is not None else datetime.date.today().isoformat()
+    summary = workspace_summary(root)
+    verified = [f"Workspace layout valid ({summary['projectCount']} project(s))."]
+    unverified = []
+    linked_repos = {}
+    for proj in summary["projects"]:
+        slug = proj["slug"]
+        if proj["handoff"]["Last verified result"]:
+            first_line = proj["handoff"]["Last verified result"].splitlines()[0]
+            verified.append(f"Project `{slug}` handoff recorded: {first_line}")
+        else:
+            unverified.append(f"Project `{slug}` has no verified result recorded in HANDOFF.md.")
+        if proj["repository"]:
+            repo = proj["repository"][len("https://github.com/"):]
+            linked_repos.setdefault(repo, []).append(slug)
+            if proj["checkout"]["status"] == "verified":
+                verified.append(f"Project `{slug}` local Git checkout verified.")
+            elif proj["checkout"]["status"] == "invalid":
+                unverified.append(f"Project `{slug}` recorded Git checkout failed verification.")
+            else:
+                unverified.append(f"Project `{slug}` has no machine-local Git checkout registered.")
+    queue_data = None
+    if linked_repos:
+        if include_github:
+            queue_data = integrations.pull_request_queue(linked_repos)
+            for entry in queue_data["repositories"]:
+                repo = entry["repository"]
+                if not entry["ok"]:
+                    unverified.append(f"GitHub queue for `{repo}` failed: {entry['error']}")
+                else:
+                    verified.append(
+                        f"GitHub queue for `{repo}` read ({len(entry['pullRequests'])} open PR(s))."
+                    )
+                    for pr in entry["pullRequests"]:
+                        if not pr["checksReported"]:
+                            unverified.append(
+                                f"`{repo}` PR #{pr['number']} (`{pr['headRefOid']}`) has no CI checks reported."
+                            )
+        else:
+            unverified.append("Remote GitHub PR status was not queried (pass --include-github to opt in).")
+    report_data = {
+        "date": report_date,
+        "workspace": summary["workspace"],
+        "activeProject": summary["activeProject"],
+        "projectCount": summary["projectCount"],
+        "taskTotals": summary["taskTotals"],
+        "verified": verified,
+        "unverified": unverified,
+        "projects": summary["projects"],
+        "pullRequestQueue": queue_data,
+        "writtenFiles": [],
+    }
+    markdown = render_report_markdown(report_data)
+    targets = []
+    if write_inbox:
+        targets.append(root / "00 Inbox" / f"status-report-{report_date}.md")
+    if output_path is not None:
+        targets.append(output_path)
+    for target in targets:
+        if target.is_symlink():
+            raise ValueError(f"Refusing to write through a symlink: {target}")
+        if target.exists():
+            require_file(target)
+            if target.read_text(encoding="utf-8") == markdown:
+                report_data["writtenFiles"].append({"path": str(target), "updated": False})
+                continue
+        write_verified_text(target, markdown, overwrite=True)
+        report_data["writtenFiles"].append({"path": str(target), "updated": True})
+    return report_data, markdown
 
 
 def main(argv=None):
@@ -204,61 +941,176 @@ def main(argv=None):
         ("new", "create a project without replacing any existing files"),
         ("check", "check the workspace layout without writing"),
         ("clone", "clone the linked GitHub repository outside the workspace"),
+        ("select", "record the default active project in 99 System/ACTIVE_PROJECT"),
+        ("checkout-path", "print and verify the machine-local Git checkout path for a project"),
+        ("archive-handoff", "copy a verified project HANDOFF.md into 90 Archive/<slug>/"),
     ):
         cli = sub.add_parser(command, help=help_text)
         cli.add_argument("root", type=Path)
-        if command in ("new", "clone"):
+        if command == "init":
+            cli.add_argument("--claude-md", action="store_true", help="also write CLAUDE.md delegating to AGENTS.md")
+        if command in ("new", "clone", "select", "checkout-path", "archive-handoff"):
             cli.add_argument("slug")
         if command == "new":
             cli.add_argument("--github", help="link an HTTPS GitHub repository")
         if command == "clone":
             cli.add_argument("destination", type=Path)
+        if command == "archive-handoff":
+            cli.add_argument("--date", help="ISO date YYYY-MM-DD for the archive filename")
+
     cli = sub.add_parser("doctor", help="diagnose local setup without writing")
     cli.add_argument("--root", type=Path)
     cli.add_argument("--workspace-parent", type=Path)
     cli.add_argument("--require-git", action="store_true")
+    cli.add_argument("--discover-drive", action="store_true")
+    cli.add_argument("--drive-search-root", type=Path)
+    cli.add_argument("--github", help="validate a GitHub HTTPS repository URL")
+    cli.add_argument("--check-remote", action="store_true", help="verify read access to --github via git ls-remote")
+
+    cli = sub.add_parser("discover-drive", help="discover local Google Drive for desktop paths without writing")
+    cli.add_argument("--search-root", type=Path)
+    cli.add_argument("--json", action="store_true")
+
     cli = sub.add_parser("setup", help="initialize a workspace and create or reuse one project")
     cli.add_argument("root", type=Path)
     cli.add_argument("slug")
     cli.add_argument("--github")
     cli.add_argument("--checkout", type=Path, help="clone or verify the Git checkout outside the workspace")
+    cli.add_argument("--claude-md", action="store_true", help="also ensure CLAUDE.md exists in the workspace root")
+
     cli = sub.add_parser("docs-read", help="read a Google Doc and its current revision")
     cli.add_argument("document_id")
+    cli.add_argument("--tab", help="target tab ID when reading a multi-tab document")
+    cli.add_argument("--all-tabs", action="store_true", help="read all tabs and child tabs")
+
     cli = sub.add_parser("docs-append", help="append stdin to a Google Doc with a revision guard")
     cli.add_argument("document_id")
     cli.add_argument("--revision", required=True)
+    cli.add_argument("--tab", help="target tab ID when appending to a multi-tab document")
+
     cli = sub.add_parser("pr-status", help="report a GitHub PR head and its CI checks")
     cli.add_argument("repository", help="owner/repository")
     cli.add_argument("number", type=int)
+
+    cli = sub.add_parser("pr-queue", help="report open PR heads across linked or specified GitHub repositories")
+    cli.add_argument("root", nargs="?", type=Path, help="optional workspace root to scan linked repositories")
+    cli.add_argument("--repo", action="append", default=[], help="explicit owner/repository target (repeatable)")
+
+    cli = sub.add_parser("summary", help="summarize tasks, handoffs, and checkouts across projects")
+    cli.add_argument("root", type=Path)
+    cli.add_argument("--json", action="store_true")
+
+    cli = sub.add_parser("review-handoff", help="record verified GitHub PR evidence into a project's HANDOFF.md")
+    cli.add_argument("root", type=Path)
+    cli.add_argument("slug")
+    cli.add_argument("number", type=int)
+    cli.add_argument("--repo", help="override owner/repository")
+    cli.add_argument("--question", help="open review question to include in HANDOFF.md")
+
+    cli = sub.add_parser("report", help="generate an idempotent cross-project verification report")
+    cli.add_argument("root", type=Path)
+    cli.add_argument("--include-github", action="store_true", help="opt in to read-only GitHub PR queue checks")
+    cli.add_argument("--write-inbox", action="store_true", help="write or update 00 Inbox/status-report-<date>.md")
+    cli.add_argument("--output", type=Path, help="write or update a report file at this path")
+    cli.add_argument("--date", help="ISO date YYYY-MM-DD")
+    cli.add_argument("--json", action="store_true")
+
     args = parser.parse_args(argv)
     try:
         if args.command == "docs-read":
-            print(json.dumps(integrations.document_snapshot(args.document_id), ensure_ascii=False))
+            if args.all_tabs and args.tab:
+                raise ValueError("Pass either --tab or --all-tabs, not both.")
+            if args.all_tabs:
+                snapshot = integrations.document_tabs(args.document_id)
+            else:
+                snapshot = integrations.document_snapshot(args.document_id, tab_id=args.tab)
+            print(json.dumps(snapshot, ensure_ascii=False))
             return 0
         if args.command == "docs-append":
-            print(json.dumps(integrations.append_document(args.document_id, args.revision, sys.stdin.read())))
+            result = integrations.append_document(
+                args.document_id, args.revision, sys.stdin.read(), tab_id=args.tab
+            )
+            print(json.dumps(result))
             return 0
         if args.command == "pr-status":
-            if args.number < 1 or not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", args.repository):
+            if args.number < 1:
                 raise ValueError("Use owner/repository and a positive PR number.")
-            github_url("https://github.com/" + args.repository)
+            owner_repo_slug(args.repository)
             print(json.dumps(integrations.pull_request_report(args.repository, args.number), indent=2))
             return 0
+        if args.command == "pr-queue":
+            targets = collect_repository_targets(
+                args.root.expanduser() if args.root else None, args.repo
+            )
+            queue = integrations.pull_request_queue(targets)
+            print(json.dumps(queue, indent=2))
+            return 0 if queue["complete"] else 1
+        if args.command == "discover-drive":
+            drives = discover_drive_paths(args.search_root.expanduser() if args.search_root else None)
+            if args.json:
+                print(json.dumps({"drives": drives}, indent=2))
+            elif not drives:
+                print("No local Google Drive for desktop folder detected.")
+            else:
+                for entry in drives:
+                    if entry["accessible"]:
+                        print(f"Drive path available: {entry['path']}")
+                    else:
+                        print(f"{entry['error']} Path: {entry['path']}", file=sys.stderr)
+            return 0 if all(entry["accessible"] for entry in drives) else 1
         if args.command == "doctor":
-            doctor(args.root.expanduser() if args.root else None,
-                   args.workspace_parent.expanduser() if args.workspace_parent else None,
-                   args.require_git)
+            if args.check_remote and not args.github:
+                raise ValueError("--check-remote requires --github.")
+            doctor(
+                args.root.expanduser() if args.root else None,
+                args.workspace_parent.expanduser() if args.workspace_parent else None,
+                require_git=args.require_git,
+                discover_drive=args.discover_drive,
+                drive_search_root=args.drive_search_root.expanduser() if args.drive_search_root else None,
+                github=args.github,
+                check_remote=args.check_remote,
+            )
             return 0
         root = args.root.expanduser()
         if args.command == "setup":
-            setup(root, args.slug, args.github, args.checkout.expanduser() if args.checkout else None)
+            setup(
+                root,
+                args.slug,
+                args.github,
+                args.checkout.expanduser() if args.checkout else None,
+                claude_md=args.claude_md,
+            )
             return 0
         if args.command == "init":
-            init(root)
+            init(root, claude_md=args.claude_md)
         elif args.command == "new":
             new_project(root, args.slug, args.github)
         elif args.command == "clone":
             clone_project(root, args.slug, args.destination.expanduser())
+        elif args.command == "select":
+            select_project(root, args.slug)
+        elif args.command == "checkout-path":
+            checkout_path(root, args.slug)
+        elif args.command == "archive-handoff":
+            archive_handoff(root, args.slug, args.date)
+        elif args.command == "summary":
+            data = workspace_summary(root)
+            print(json.dumps(data, indent=2, ensure_ascii=False) if args.json else format_summary_text(data))
+        elif args.command == "review-handoff":
+            result = review_handoff(root, args.slug, args.number, args.repo, args.question)
+            print(json.dumps(result, indent=2))
+        elif args.command == "report":
+            report_data, markdown = scheduled_report(
+                root,
+                include_github=args.include_github,
+                write_inbox=args.write_inbox,
+                output_path=args.output.expanduser() if args.output else None,
+                date_str=args.date,
+            )
+            if args.json:
+                print(json.dumps(report_data, indent=2, ensure_ascii=False))
+            else:
+                print(markdown, end="")
         else:
             check(root)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:

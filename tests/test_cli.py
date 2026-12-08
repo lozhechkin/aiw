@@ -1,10 +1,17 @@
+import contextlib
+import io
+import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import aiworkspace
 
 CLI = Path(__file__).resolve().parents[1] / "aiworkspace.py"
 
@@ -15,10 +22,15 @@ class WorkspaceTest(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.temp = Path(temporary.name)
         self.root = self.temp / "space with spaces"
+        self.state_home = self.temp / "local-state"
 
-    def call(self, *args):
+    def call(self, *args, env=None):
+        merged_env = dict(os.environ, AIWORKSPACE_STATE_HOME=str(self.state_home))
+        if env:
+            merged_env.update(env)
         return subprocess.run(
-            [sys.executable, str(CLI), *map(str, args)], capture_output=True, text=True
+            [sys.executable, str(CLI), *map(str, args)],
+            capture_output=True, text=True, env=merged_env,
         )
 
     def test_version(self):
@@ -98,18 +110,18 @@ class WorkspaceTest(unittest.TestCase):
         self.assertIn(url, (project / "PROJECT.md").read_text())
         self.assertEqual(self.call("clone", self.root, "demo", self.root / "checkout").returncode, 1)
         checkout = self.temp / "checkout"
-        with patch.dict(os.environ, {"GIT_CONFIG_COUNT": "1",
-                                     "GIT_CONFIG_KEY_0": f"url.{repo.as_uri()}.insteadOf",
-                                     "GIT_CONFIG_VALUE_0": url}):
-            result = self.call("clone", self.root, "demo", checkout)
+        git_env = {
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": f"url.{repo.as_uri()}.insteadOf",
+            "GIT_CONFIG_VALUE_0": url,
+        }
+        result = self.call("clone", self.root, "demo", checkout, env=git_env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((checkout / "README.md").read_text(), "Pilot")
+        self.assertEqual(Path(self.call("checkout-path", self.root, "demo").stdout.strip()), checkout.resolve())
         setup_root = self.temp / "setup workspace"
         setup_checkout = self.temp / "setup checkout"
-        with patch.dict(os.environ, {"GIT_CONFIG_COUNT": "1",
-                                     "GIT_CONFIG_KEY_0": f"url.{repo.as_uri()}.insteadOf",
-                                     "GIT_CONFIG_VALUE_0": url}):
-            result = self.call("setup", setup_root, "demo", "--github", url, "--checkout", setup_checkout)
+        result = self.call("setup", setup_root, "demo", "--github", url, "--checkout", setup_checkout, env=git_env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((setup_checkout / "README.md").read_text(), "Pilot")
 
@@ -153,6 +165,244 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(check.returncode, 1)
         self.assertIn("HANDOFF.md", check.stderr)
         self.assertFalse(handoff.exists())
+
+    def test_versioned_project_config_and_mismatch_detection(self):
+        url = "https://github.com/example/pilot"
+        self.assertEqual(self.call("setup", self.root, "demo", "--github", url).returncode, 0)
+        config_file = self.root / "10 Projects" / "demo" / "project.json"
+        data = json.loads(config_file.read_text(encoding="utf-8"))
+        self.assertEqual(data, {"schemaVersion": 1, "slug": "demo", "repository": url})
+
+        # Legacy workspace without project.json remains valid on check and upgrades on setup
+        config_file.unlink()
+        self.assertEqual(self.call("check", self.root).returncode, 0)
+        self.assertFalse(config_file.exists())
+        self.assertEqual(self.call("setup", self.root, "demo", "--github", url).returncode, 0)
+        self.assertTrue(config_file.is_file())
+
+        # Conflicting project.json and REPOSITORY fails check
+        config_file.write_text(json.dumps({
+            "schemaVersion": 1,
+            "slug": "demo",
+            "repository": "https://github.com/example/other",
+        }))
+        self.assertEqual(self.call("check", self.root).returncode, 1)
+
+    def test_select_active_project_and_stale_pointer_check(self):
+        self.assertEqual(self.call("setup", self.root, "demo").returncode, 0)
+        self.assertEqual(self.call("new", self.root, "second").returncode, 0)
+        self.assertEqual(self.call("select", self.root, "missing").returncode, 1)
+        self.assertEqual(self.call("select", self.root, "second").returncode, 0)
+        marker = self.root / "99 System" / "ACTIVE_PROJECT"
+        self.assertEqual(marker.read_text(encoding="utf-8"), "second\n")
+        self.assertEqual(self.call("check", self.root).returncode, 0)
+
+        shutil.rmtree(self.root / "10 Projects" / "second")
+        self.assertEqual(self.call("check", self.root).returncode, 1)
+
+    def test_checkout_registry_rejects_synced_workspace_and_detects_tampered_origin(self):
+        url = "https://github.com/example/pilot"
+        checkout = self.temp / "checkout"
+        checkout.mkdir()
+        subprocess.run(["git", "init", str(checkout)], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(checkout), "remote", "add", "origin", url], check=True)
+        subprocess.run(
+            ["git", "-C", str(checkout), "-c", "user.name=Test", "-c", "user.email=test@example.com",
+             "commit", "--allow-empty", "-m", "Initial"],
+            check=True, capture_output=True,
+        )
+        # Refuses AIWORKSPACE_STATE_HOME inside the synced workspace
+        inside_state = self.root / "99 System" / "state"
+        bad = self.call(
+            "setup", self.root, "demo", "--github", url, "--checkout", checkout,
+            env={"AIWORKSPACE_STATE_HOME": str(inside_state)},
+        )
+        self.assertEqual(bad.returncode, 1)
+
+        shutil.rmtree(self.root, ignore_errors=True)
+        ok = self.call("setup", self.root, "demo", "--github", url, "--checkout", checkout)
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertEqual(Path(self.call("checkout-path", self.root, "demo").stdout.strip()), checkout.resolve())
+
+        # Changing remote origin invalidates checkout-path and doctor --root
+        subprocess.run(
+            ["git", "-C", str(checkout), "remote", "set-url", "origin", "https://github.com/example/other"],
+            check=True,
+        )
+        self.assertEqual(self.call("checkout-path", self.root, "demo").returncode, 1)
+        self.assertEqual(self.call("doctor", "--root", self.root).returncode, 1)
+
+    def test_claude_md_flag_and_preservation(self):
+        self.assertEqual(self.call("init", self.root, "--claude-md").returncode, 0)
+        claude_md = self.root / "CLAUDE.md"
+        self.assertTrue(claude_md.is_file())
+        self.assertIn("AGENTS.md", claude_md.read_text(encoding="utf-8"))
+        claude_md.write_text("Custom CLAUDE rules\n", encoding="utf-8")
+        self.assertEqual(self.call("setup", self.root, "demo", "--claude-md").returncode, 0)
+        self.assertEqual(claude_md.read_text(encoding="utf-8"), "Custom CLAUDE rules\n")
+
+    def test_archive_handoff_idempotency_and_empty_guard(self):
+        self.assertEqual(self.call("setup", self.root, "demo").returncode, 0)
+        # Template handoff has empty Last verified result -> refused
+        self.assertEqual(self.call("archive-handoff", self.root, "demo").returncode, 1)
+
+        handoff = self.root / "10 Projects" / "demo" / "HANDOFF.md"
+        handoff.write_text(
+            "# Latest handoff\n\n"
+            "- Date: 2026-12-08\n"
+            "- Last verified result: Passed 19 tests.\n"
+            "- Evidence: unittest\n"
+            "- Decisions: None\n"
+            "- Open questions or blockers: None\n"
+            "- Next action: Open PR\n",
+            encoding="utf-8",
+        )
+        first = self.call("archive-handoff", self.root, "demo")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        archived_one = self.root / "90 Archive" / "demo" / "HANDOFF-2026-12-08.md"
+        self.assertTrue(archived_one.is_file())
+
+        # Re-running with identical content does not duplicate
+        second = self.call("archive-handoff", self.root, "demo")
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertIn("already archived", second.stdout)
+        self.assertFalse((self.root / "90 Archive" / "demo" / "HANDOFF-2026-12-08-2.md").exists())
+
+        # Updated handoff on same date writes -2
+        handoff.write_text(handoff.read_text(encoding="utf-8").replace("Open PR", "Merge PR"), encoding="utf-8")
+        third = self.call("archive-handoff", self.root, "demo")
+        self.assertEqual(third.returncode, 0, third.stderr)
+        self.assertTrue((self.root / "90 Archive" / "demo" / "HANDOFF-2026-12-08-2.md").is_file())
+
+    def test_discover_drive_and_doctor_remote_diagnostics(self):
+        drive_parent = self.temp / "cloud"
+        my_drive = drive_parent / "GoogleDrive-acct" / "My Drive"
+        my_drive.mkdir(parents=True)
+        res = self.call("discover-drive", "--search-root", drive_parent, "--json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        parsed = json.loads(res.stdout)
+        self.assertEqual(parsed["drives"], [{"path": str(my_drive), "accessible": True, "error": None}])
+
+        # Doctor validates remote GitHub access via local git transport without leaking bad URLs
+        bad_url = "https://token@github.com/example/pilot"
+        bad_doc = self.call("doctor", "--github", bad_url)
+        self.assertEqual(bad_doc.returncode, 1)
+        self.assertNotIn("token@", bad_doc.stderr)
+
+        remote = self.temp / "remote-git"
+        remote.mkdir()
+        subprocess.run(["git", "init", str(remote)], check=True, capture_output=True)
+        subprocess.run(
+            ["git", "-C", str(remote), "-c", "user.name=T", "-c", "user.email=t@example.invalid",
+             "commit", "--allow-empty", "-m", "Init"],
+            check=True, capture_output=True,
+        )
+        url = "https://github.com/example/pilot"
+        git_env = {
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": f"url.{remote.as_uri()}.insteadOf",
+            "GIT_CONFIG_VALUE_0": url,
+        }
+        good_doc = self.call(
+            "doctor", "--discover-drive", "--drive-search-root", drive_parent,
+            "--github", url, "--check-remote", env=git_env,
+        )
+        self.assertEqual(good_doc.returncode, 0, good_doc.stderr)
+        self.assertIn("GitHub remote access verified.", good_doc.stdout)
+
+    def test_summary_review_handoff_and_idempotent_report(self):
+        url = "https://github.com/example/pilot"
+        self.assertEqual(self.call("setup", self.root, "demo", "--github", url).returncode, 0)
+        self.assertEqual(self.call("new", self.root, "docs-proj").returncode, 0)
+        self.assertEqual(self.call("select", self.root, "demo").returncode, 0)
+
+        tasks_file = self.root / "10 Projects" / "demo" / "TASKS.md"
+        tasks_file.write_text(
+            "# Tasks\n\n"
+            "| Task | Owner | Evidence of completion | Status | Blocker or next action |\n"
+            "| --- | --- | --- | --- | --- |\n"
+            "| Example | Owner | One verified result file | Open | Define the first small task |\n"
+            "| Ship CLI | AIWA | PR #7 | In Review | Codex review |\n"
+            "| Init repo | Owner | SHA abc | Done | None |\n",
+            encoding="utf-8",
+        )
+        summary_res = self.call("summary", self.root, "--json")
+        self.assertEqual(summary_res.returncode, 0, summary_res.stderr)
+        summary_json = json.loads(summary_res.stdout)
+        self.assertEqual(summary_json["activeProject"], "demo")
+        self.assertEqual(summary_json["taskTotals"]["in_review"], 1)
+        self.assertEqual(summary_json["taskTotals"]["done"], 1)
+        self.assertEqual(summary_json["taskTotals"]["open"], 0)
+
+        # Test review-handoff (in-process with mocked GitHub CLI response)
+        pr_payload = {
+            "number": 7,
+            "url": "https://github.com/example/pilot/pull/7",
+            "state": "OPEN",
+            "isDraft": False,
+            "mergeable": "MERGEABLE",
+            "headRefOid": "d" * 40,
+            "statusCheckRollup": [],
+        }
+        with patch.object(aiworkspace.integrations.subprocess, "run", return_value=subprocess.CompletedProcess(
+            [], 0, json.dumps(pr_payload), "",
+        )), contextlib.redirect_stdout(io.StringIO()):
+            rh_code = aiworkspace.main([
+                "review-handoff", str(self.root), "demo", "7",
+                "--question", "Should we split the CLI module?",
+            ])
+        self.assertEqual(rh_code, 0)
+        handoff_text = (self.root / "10 Projects" / "demo" / "HANDOFF.md").read_text(encoding="utf-8")
+        self.assertIn("d" * 40, handoff_text)
+        self.assertIn("Should we split the CLI module?", handoff_text)
+        self.assertIn("Unverified: no CI checks reported", handoff_text)
+
+        # Test idempotent scheduled report (--write-inbox survives re-runs without duplicate records)
+        first_rep = self.call("report", self.root, "--write-inbox", "--date", "2026-12-08", "--json")
+        self.assertEqual(first_rep.returncode, 0, first_rep.stderr)
+        first_data = json.loads(first_rep.stdout)
+        inbox_files = list((self.root / "00 Inbox").iterdir())
+        self.assertEqual(len(inbox_files), 1)
+        self.assertTrue(first_data["writtenFiles"][0]["updated"])
+
+        second_rep = self.call("report", self.root, "--write-inbox", "--date", "2026-12-08", "--json")
+        self.assertEqual(second_rep.returncode, 0, second_rep.stderr)
+        second_data = json.loads(second_rep.stdout)
+        self.assertEqual(len(list((self.root / "00 Inbox").iterdir())), 1)
+        self.assertFalse(second_data["writtenFiles"][0]["updated"])
+
+    def test_cli_pr_queue_exit_codes_and_flag_guards(self):
+        self.assertEqual(self.call("docs-read", "doc", "--tab", "t1", "--all-tabs").returncode, 1)
+        self.assertEqual(self.call("pr-queue").returncode, 1)
+
+        url_ok = "https://github.com/example/open"
+        url_denied = "https://github.com/example/denied"
+        self.assertEqual(self.call("setup", self.root, "demo", "--github", url_ok).returncode, 0)
+        self.assertEqual(self.call("new", self.root, "restricted", "--github", url_denied).returncode, 0)
+
+        responses = [
+            subprocess.CompletedProcess([], 1, "", "HTTP 403 Forbidden"),
+            subprocess.CompletedProcess([], 0, json.dumps([{
+                "number": 5,
+                "title": "Quickstart",
+                "url": "https://github.com/example/open/pull/5",
+                "state": "OPEN",
+                "isDraft": False,
+                "mergeable": "MERGEABLE",
+                "headRefOid": "e" * 40,
+                "statusCheckRollup": [{"name": "tests", "conclusion": "SUCCESS"}],
+            }]), ""),
+        ]
+        buf = io.StringIO()
+        with patch.object(aiworkspace.integrations.subprocess, "run", side_effect=responses), \
+             contextlib.redirect_stdout(buf):
+            exit_code = aiworkspace.main(["pr-queue", str(self.root)])
+        self.assertEqual(exit_code, 1)
+        payload = json.loads(buf.getvalue())
+        self.assertFalse(payload["complete"])
+        by_repo = {entry["repository"]: entry for entry in payload["repositories"]}
+        self.assertFalse(by_repo["example/denied"]["ok"])
+        self.assertEqual(by_repo["example/open"]["pullRequests"][0]["headRefOid"], "e" * 40)
 
 
 if __name__ == "__main__":

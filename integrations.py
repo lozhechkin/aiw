@@ -9,7 +9,20 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 DOCS_API = "https://docs.googleapis.com/v1/documents/"
 DOC_ID = re.compile(r"[a-zA-Z0-9_-]{1,200}", re.ASCII)
+TAB_ID = re.compile(r"[a-zA-Z0-9_.-]{1,200}", re.ASCII)
 PR_FIELDS = "number,url,state,isDraft,mergeable,headRefOid,statusCheckRollup"
+PR_QUEUE_FIELDS = "number,title,url,state,isDraft,mergeable,headRefOid,statusCheckRollup"
+INLINE_ELEMENTS = (
+    "inlineObjectElement",
+    "horizontalRule",
+    "person",
+    "richLink",
+    "footnoteReference",
+    "pageBreak",
+    "columnBreak",
+    "autoText",
+    "equation",
+)
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -32,43 +45,183 @@ def docs_request(doc_id, suffix, payload=None):
         with build_opener(NoRedirect()).open(request, timeout=25) as response:
             return json.load(response)
     except HTTPError as error:
+        code = error.code
+        error.close()
         action = "write" if payload is not None else "read"
-        raise ValueError(f"Google Docs {action} returned HTTP {error.code}. Check access and revision.") from None
+        if code in (401, 403):
+            raise ValueError(
+                f"Google Docs {action} permission denied (HTTP {code}). "
+                "Check OAuth token scope and document sharing access."
+            ) from None
+        if code == 404:
+            raise ValueError(
+                f"Google Docs {action} target not found (HTTP 404). Check document ID and access."
+            ) from None
+        raise ValueError(f"Google Docs {action} returned HTTP {code}. Check access and revision.") from None
     except (URLError, OSError, ValueError):
         if payload is not None:
             raise ValueError("Google Docs write outcome is unknown. Re-read before retrying.") from None
         raise ValueError("Google Docs read request or response failed.") from None
 
 
-def document_snapshot(doc_id):
+def _iter_tabs(tabs, parent_id=None):
+    for tab in tabs:
+        if not isinstance(tab, dict):
+            raise TypeError("Invalid tab entry")
+        props = tab["tabProperties"]
+        current_id = props["tabId"]
+        yield tab, parent_id
+        children = tab.get("childTabs") or []
+        if not isinstance(children, list):
+            raise TypeError("Invalid childTabs")
+        yield from _iter_tabs(children, current_id)
+
+
+def _inline_identity(kind, value):
+    if not isinstance(value, dict):
+        return ""
+    for key in ("inlineObjectId", "footnoteId", "personId"):
+        if isinstance(value.get(key), str):
+            return value[key]
+    if kind == "richLink" and isinstance(value.get("richLinkProperties"), dict):
+        uri = value["richLinkProperties"].get("uri")
+        if isinstance(uri, str):
+            return uri
+    return ""
+
+
+def _extract_blocks(blocks, texts, structure, prefix=""):
+    if not isinstance(blocks, list):
+        raise TypeError("Invalid content blocks")
+    for index, block in enumerate(blocks):
+        if not isinstance(block, dict):
+            raise TypeError("Invalid block")
+        if "sectionBreak" in block:
+            continue
+        if "paragraph" in block:
+            elements = block["paragraph"]["elements"]
+            if not isinstance(elements, list):
+                raise TypeError("Invalid paragraph elements")
+            for elem_index, part in enumerate(elements):
+                if not isinstance(part, dict):
+                    raise TypeError("Invalid element")
+                if "textRun" in part:
+                    content = part["textRun"]["content"]
+                    if not isinstance(content, str):
+                        raise TypeError("Invalid textRun content")
+                    texts.append(content)
+                else:
+                    matched = [kind for kind in INLINE_ELEMENTS if kind in part]
+                    if len(matched) != 1:
+                        raise KeyError("Unsupported paragraph element")
+                    kind = matched[0]
+                    structure.append((
+                        "inline",
+                        f"{prefix}p{index}.e{elem_index}",
+                        kind,
+                        _inline_identity(kind, part[kind]),
+                    ))
+        elif "table" in block:
+            rows = block["table"]["tableRows"]
+            if not isinstance(rows, list) or not rows:
+                raise TypeError("Invalid table rows")
+            col_counts = []
+            for r_idx, row in enumerate(rows):
+                cells = row["tableCells"]
+                if not isinstance(cells, list) or not cells:
+                    raise TypeError("Invalid table cells")
+                col_counts.append(len(cells))
+                for c_idx, cell in enumerate(cells):
+                    _extract_blocks(
+                        cell["content"], texts, structure, f"{prefix}t{index}r{r_idx}c{c_idx}."
+                    )
+            structure.append(("table", f"{prefix}t{index}", len(rows), tuple(col_counts)))
+        elif "tableOfContents" in block:
+            structure.append(("toc", f"{prefix}toc{index}"))
+            _extract_blocks(
+                block["tableOfContents"].get("content", []), texts, structure, f"{prefix}toc{index}."
+            )
+        else:
+            raise KeyError("Unsupported document block")
+
+
+def _extract_tab(tab):
+    props = tab["tabProperties"]
+    tab_id = props["tabId"]
+    title = props.get("title", "")
+    content = tab["documentTab"]["body"]["content"]
+    texts = []
+    structure = []
+    _extract_blocks(content, texts, structure)
+    if not isinstance(tab_id, str) or not tab_id or not texts or not texts[-1].endswith("\n"):
+        raise ValueError("Google Docs did not return a usable revision and text body.")
+    return tab_id, title if isinstance(title, str) else "", "".join(texts), tuple(structure)
+
+
+def _snapshot_with_structure(doc_id, tab_id=None):
+    if tab_id is not None and (not isinstance(tab_id, str) or not TAB_ID.fullmatch(tab_id)):
+        raise ValueError("Supply a valid Google Docs tab ID.")
     document = docs_request(doc_id, "?includeTabsContent=true")
     try:
-        tabs = document["tabs"]
-        if len(tabs) != 1 or tabs[0].get("childTabs"):
-            raise ValueError("Only documents with one tab are supported.")
-        tab = tabs[0]
-        tab_id = tab["tabProperties"]["tabId"]
-        content = tab["documentTab"]["body"]["content"]
-        texts = []
-        for block in content:
-            if "sectionBreak" in block:
-                continue
-            for part in block["paragraph"]["elements"]:
-                texts.append(part["textRun"]["content"])
         revision = document["revisionId"]
-        if not revision or not tab_id or not texts or not texts[-1].endswith("\n"):
+        tabs = document["tabs"]
+        if not isinstance(revision, str) or not revision or not isinstance(tabs, list) or not tabs:
             raise ValueError("Google Docs did not return a usable revision and text body.")
-        return {"revision": revision, "tab_id": tab_id, "text": "".join(texts)}
+        if tab_id is None:
+            if len(tabs) != 1 or tabs[0].get("childTabs"):
+                raise ValueError("Specify --tab when the document has more than one tab.")
+            target = tabs[0]
+        else:
+            matches = [tab for tab, _ in _iter_tabs(tabs) if tab["tabProperties"]["tabId"] == tab_id]
+            if len(matches) != 1:
+                raise ValueError(f"Requested tab was not found in the document: {tab_id}")
+            target = matches[0]
+        resolved_tab_id, _, text, structure = _extract_tab(target)
+        return {"revision": revision, "tab_id": resolved_tab_id, "text": text}, structure
+    except ValueError:
+        raise
     except (KeyError, IndexError, TypeError):
-        raise ValueError("The document must have one tab, a readable revision, and text-only paragraphs.") from None
+        raise ValueError(
+            "The document must have readable tabs, a revision, and supported body elements."
+        ) from None
 
 
-def append_document(doc_id, revision, text):
+def document_snapshot(doc_id, tab_id=None):
+    snapshot, _ = _snapshot_with_structure(doc_id, tab_id=tab_id)
+    return snapshot
+
+
+def document_tabs(doc_id):
+    document = docs_request(doc_id, "?includeTabsContent=true")
+    try:
+        revision = document["revisionId"]
+        tabs = document["tabs"]
+        if not isinstance(revision, str) or not revision or not isinstance(tabs, list) or not tabs:
+            raise ValueError("Google Docs did not return a usable revision and text body.")
+        items = []
+        for tab, parent_id in _iter_tabs(tabs):
+            tab_id, title, text, _ = _extract_tab(tab)
+            items.append({
+                "tab_id": tab_id,
+                "title": title,
+                "parent_tab_id": parent_id,
+                "text": text,
+            })
+        return {"revision": revision, "tabs": items}
+    except ValueError:
+        raise
+    except (KeyError, IndexError, TypeError):
+        raise ValueError(
+            "The document must have readable tabs, a revision, and supported body elements."
+        ) from None
+
+
+def append_document(doc_id, revision, text, tab_id=None):
     if not text.strip() or any(
         (ord(c) < 32 and c not in "\n\t") or 0xE000 <= ord(c) <= 0xF8FF for c in text
     ):
         raise ValueError("Append non-empty plain text without unsupported control characters.")
-    before = document_snapshot(doc_id)
+    before, before_structure = _snapshot_with_structure(doc_id, tab_id=tab_id)
     if revision != before["revision"]:
         raise ValueError("Google Docs revision changed. Read it again before appending.")
     addition = "\n" + text.rstrip("\n")
@@ -80,12 +233,46 @@ def append_document(doc_id, revision, text):
         }}],
     })
     try:
-        after = document_snapshot(doc_id)
+        after, after_structure = _snapshot_with_structure(doc_id, tab_id=before["tab_id"])
     except ValueError as error:
         raise ValueError(f"Append was accepted but readback failed. Re-read before retrying. {error}") from None
+    if after_structure != before_structure:
+        raise ValueError("Append was accepted but rich content structure changed. Re-read before retrying.")
     if after["tab_id"] != before["tab_id"] or after["text"] != before["text"][:-1] + addition + "\n":
         raise ValueError("Append was accepted but readback differs. Re-read before retrying.")
     return {"revision": after["revision"], "verified": True}
+
+
+def _classify_gh_error(stderr, action, target):
+    lowered = (stderr or "").lower()
+    if any(marker in lowered for marker in (
+        "401", "403", "forbidden", "permission", "resource not accessible",
+        "authentication", "not logged into", "auth login",
+    )):
+        return (
+            f"GitHub permission or authentication failed when trying to {action} {target}. "
+            "Check gh auth status and repository read access."
+        )
+    if "404" in lowered or "could not resolve" in lowered:
+        return f"GitHub target not found or inaccessible when trying to {action} {target} (check access)."
+    return f"GitHub CLI could not {action} {target}. Check gh auth status and repository access."
+
+
+def _validate_pr_item(item, expected_number=None):
+    if not isinstance(item, dict):
+        raise ValueError()
+    if not re.fullmatch(r"[0-9a-f]{40}", item["headRefOid"]):
+        raise ValueError()
+    number = item["number"]
+    if type(number) is not int or number < 1:
+        raise ValueError()
+    if expected_number is not None and number != expected_number:
+        raise ValueError()
+    if not isinstance(item["statusCheckRollup"], (list, type(None))):
+        raise ValueError()
+    normalized = dict(item)
+    normalized["checksReported"] = bool(item["statusCheckRollup"])
+    return normalized
 
 
 def pull_request_report(repository, number):
@@ -97,14 +284,75 @@ def pull_request_report(repository, number):
     except (OSError, subprocess.TimeoutExpired):
         raise ValueError("GitHub CLI is unavailable or timed out.") from None
     if result.returncode:
-        raise ValueError("GitHub CLI could not read the PR. Check gh auth status and repository access.")
+        raise ValueError(_classify_gh_error(result.stderr, "read PR in", repository))
     try:
-        report = json.loads(result.stdout)
-        if not re.fullmatch(r"[0-9a-f]{40}", report["headRefOid"]):
-            raise ValueError()
-        if report["number"] != number or not isinstance(report["statusCheckRollup"], (list, type(None))):
-            raise ValueError()
+        report = _validate_pr_item(json.loads(result.stdout), expected_number=number)
     except (ValueError, TypeError, KeyError):
         raise ValueError("GitHub did not return the requested PR and its head SHA.") from None
-    report["checksReported"] = bool(report["statusCheckRollup"])
     return report
+
+
+def repository_pull_requests(repository):
+    limit = 100
+    while True:
+        try:
+            result = subprocess.run(
+                ["gh", "pr", "list", "--repo", "github.com/" + repository, "--state", "open", "--limit", str(limit), "--json", PR_QUEUE_FIELDS],
+                capture_output=True, text=True, timeout=30,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return {
+                "repository": repository,
+                "ok": False,
+                "error": "GitHub CLI is unavailable or timed out.",
+                "pullRequests": [],
+            }
+        if result.returncode:
+            return {
+                "repository": repository,
+                "ok": False,
+                "error": _classify_gh_error(result.stderr, "list open PRs in", repository),
+                "pullRequests": [],
+            }
+        try:
+            raw_items = json.loads(result.stdout)
+            if not isinstance(raw_items, list):
+                raise ValueError()
+        except (ValueError, TypeError):
+                return {"repository": repository, "ok": False, "error": "Invalid PR list.", "pullRequests": []}
+        if len(raw_items) < limit:
+            break
+        limit *= 2
+    try:
+        items = sorted(
+            (_validate_pr_item(entry) for entry in raw_items),
+            key=lambda entry: entry["number"],
+        )
+    except (ValueError, TypeError, KeyError):
+        return {
+            "repository": repository,
+            "ok": False,
+            "error": f"GitHub did not return valid PR heads for {repository}.",
+            "pullRequests": [],
+        }
+    return {
+        "repository": repository,
+        "ok": True,
+        "pullRequests": items,
+    }
+
+
+def pull_request_queue(repository_projects):
+    if isinstance(repository_projects, dict):
+        mapping = {repo: sorted(set(projects)) for repo, projects in repository_projects.items()}
+    else:
+        mapping = {repo: [] for repo in repository_projects}
+    entries = []
+    for repository in sorted(mapping):
+        entry = repository_pull_requests(repository)
+        entry["projects"] = mapping[repository]
+        entries.append(entry)
+    return {
+        "complete": all(entry["ok"] for entry in entries),
+        "repositories": entries,
+    }
