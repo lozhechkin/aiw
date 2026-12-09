@@ -663,11 +663,11 @@ def _doctor_repair_hints(failures, warnings):
             low = text.lower()
             hint = None
             if "active project does not exist" in low:
-                hint = "Run 'select <root> <existing-slug>' to point 99 System/ACTIVE_PROJECT to an existing project."
+                hint = "Inspect 10 Projects and 99 System/ACTIVE_PROJECT. Restore the missing project or correct the marker to an existing project slug, then run doctor again."
             elif "recorded checkout is invalid" in low:
                 hint = "Re-clone or verify the local repository outside the synced workspace with 'clone <root> <slug> <dest>'."
             elif "deploy target is drifted" in low or "deploy target is invalid" in low:
-                hint = "Re-stage with 'deploy-preview' (and promote with matching digest via 'deploy-promote') to repair drift."
+                hint = "Compare the recorded build and target contents. Preserve operator edits and verify the intended target before any new deployment."
             elif "deploy handoff pending recovery" in low:
                 hint = "Re-run the interrupted deploy command with the same source build to complete handoff recovery."
             elif "git is required" in low or "git unavailable" in low:
@@ -768,6 +768,8 @@ def doctor(root, workspace_parent, require_git=False, discover_drive=False,
                     failures.append(f"{entry['error']} Path: {entry['path']}")
         except (OSError, ValueError) as error:
             failures.append(str(error))
+    if check_remote and github is None:
+        failures.append("--check-remote requires --github.")
     if github is not None:
         try:
             github_url(github)
@@ -2992,7 +2994,7 @@ def main(argv=None):
                         print(f"{entry['error']} Path: {entry['path']}", file=sys.stderr)
             return 0 if all(entry["accessible"] for entry in drives) else 1
         if args.command == "doctor":
-            if args.check_remote and not args.github:
+            if args.check_remote and not args.github and not (args.json or args.hints):
                 raise ValueError("--check-remote requires --github.")
             report = doctor(
                 args.root.expanduser() if args.root else None,

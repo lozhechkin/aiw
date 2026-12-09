@@ -24,6 +24,11 @@ class DoctorHintsTests(unittest.TestCase):
             check=check,
         )
 
+    def test_json_reports_missing_remote_option(self):
+        proc = self._run_cli("doctor", "--check-remote", "--json", check=False)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("--check-remote requires --github.", json.loads(proc.stdout)["failures"])
+
     def test_doctor_json_and_hints_report_actionable_guidance_without_writing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -49,7 +54,7 @@ class DoctorHintsTests(unittest.TestCase):
             bad_data = json.loads(bad_proc.stdout)
             self.assertFalse(bad_data["ok"])
             self.assertTrue(any("Active project does not exist" in f for f in bad_data["failures"]))
-            self.assertTrue(any("select" in h["hint"] for h in bad_data["hints"]))
+            self.assertTrue(any("correct the marker" in h["hint"] for h in bad_data["hints"]))
 
             # Text mode with --hints prints read-only hints section without mutating ACTIVE_PROJECT.
             text_proc = self._run_cli("doctor", "--root", str(ws), "--hints", env_extra=env, check=False)
