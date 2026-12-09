@@ -917,6 +917,228 @@ def _validate_single_line_text(value, field_name, required=True):
     return cleaned
 
 
+def resolve_target_project(root, slug=None):
+    _validate_workspace(root)
+    if slug is not None:
+        project_slug(slug)
+        target = root / "10 Projects" / slug
+        if not target.exists():
+            raise ValueError(f"Project does not exist: {slug}")
+        require_directory(target)
+        return slug
+    selected = active_project(root)
+    if selected is not None:
+        return selected
+    project_names = [project.name for project in iter_project_dirs(root)]
+    if len(project_names) == 1:
+        return project_names[0]
+    if not project_names:
+        raise ValueError("Workspace has no projects yet. Create one with 'new' or 'setup'.")
+    raise ValueError(
+        f"Multiple projects exist ({', '.join(project_names)}). "
+        "Pass a project slug or run 'select <workspace> <slug>'."
+    )
+
+
+def _extract_project_goal(text):
+    lines = text.splitlines()
+    collecting = False
+    collected = []
+    for raw in lines:
+        stripped = raw.strip()
+        if stripped.startswith("## "):
+            if collecting:
+                break
+            if stripped.lower() == "## goal":
+                collecting = True
+            continue
+        if collecting:
+            collected.append(raw)
+    return "\n".join(collected).strip()
+
+
+def start_session(root, slug=None):
+    target_slug = resolve_target_project(root, slug)
+    selected = active_project(root)
+    project = root / "10 Projects" / target_slug
+    project_text = (project / "PROJECT.md").read_text(encoding="utf-8")
+    tasks, counts = parse_tasks(project / "TASKS.md")
+    handoff = parse_handoff(project / "HANDOFF.md")
+    repo_url = project_repository(project)
+    recorded = lookup_checkout(root, target_slug)
+    if recorded is None:
+        checkout_info = {"status": "unregistered", "path": None}
+    elif is_valid_checkout(recorded, repo_url):
+        checkout_info = {"status": "verified", "path": str(recorded)}
+    else:
+        checkout_info = {"status": "invalid", "path": str(recorded)}
+    return {
+        "workspace": str(root),
+        "project": target_slug,
+        "active": target_slug == selected,
+        "goal": _extract_project_goal(project_text),
+        "repository": repo_url,
+        "checkout": checkout_info,
+        "taskCounts": counts,
+        "openTasks": [item for item in tasks if item["status"].lower() != "done"],
+        "handoff": handoff,
+        "files": {
+            "project": str(project / "PROJECT.md"),
+            "tasks": str(project / "TASKS.md"),
+            "handoff": str(project / "HANDOFF.md"),
+        },
+    }
+
+
+def format_start_text(data):
+    marker = " [active]" if data["active"] else ""
+    lines = [f"Project: {data['project']}{marker}"]
+    if data["goal"]:
+        lines.append(f"Goal: {data['goal'].splitlines()[0]}")
+    if data["repository"]:
+        lines.append(f"Repository: {data['repository']} (checkout: {data['checkout']['status']})")
+    handoff = data["handoff"]
+    lines.append(f"Last verified result: {handoff['Last verified result'] or 'pending'}")
+    if handoff["Evidence"]:
+        lines.append(f"Evidence: {handoff['Evidence']}")
+    if handoff["Open questions or blockers"]:
+        lines.append(f"Blockers: {handoff['Open questions or blockers']}")
+    lines.append(f"Next action: {handoff['Next action'] or 'none'}")
+    counts = data["taskCounts"]
+    lines.append(
+        f"Tasks: open={counts['open']} in_progress={counts['in_progress']} "
+        f"in_review={counts['in_review']} done={counts['done']}"
+    )
+    for item in data["openTasks"]:
+        lines.append(f"- [{item['status']}] {item['task']} -> {item['nextAction']}")
+    return "\n".join(lines)
+
+
+def _validate_multiline_body(value, field_name):
+    if not isinstance(value, str):
+        raise ValueError(f"Expected text for {field_name}.")
+    for ch in value:
+        if ch in "\n\r\t":
+            continue
+        if unicodedata.category(ch) in {"Cc", "Zl", "Zp", "Cs"}:
+            raise ValueError(f"Use plain text without unsupported control characters for {field_name}.")
+    normalized = value.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not normalized:
+        raise ValueError(f"Provide a non-empty value for {field_name}.")
+    return normalized
+
+
+def create_note(root, slug, title, body, project=None, date_str=None):
+    project_slug(slug)
+    clean_title = _validate_single_line_text(title, "--title")
+    clean_body = _validate_multiline_body(body, "--body")
+    chosen_date = validate_iso_date(date_str) if date_str is not None else datetime.date.today().isoformat()
+    _validate_workspace(root)
+    if project is not None:
+        project_slug(project)
+        project_dir = root / "10 Projects" / project
+        if not project_dir.exists():
+            raise ValueError(f"Project does not exist: {project}")
+        require_directory(project_dir)
+
+    meta_lines = [f"- Date: {chosen_date}"]
+    if project is not None:
+        meta_lines.append(f"- Project: {project}")
+    content = f"# {clean_title}\n\n" + "\n".join(meta_lines) + f"\n\n{clean_body}\n"
+
+    target = root / "00 Inbox" / f"{chosen_date}-{slug}.md"
+    if target.is_symlink():
+        raise ValueError(f"Refusing to write through a symlink: {target}")
+    if target.exists():
+        require_file(target)
+        if target.read_text(encoding="utf-8") == content:
+            return {
+                "path": str(target),
+                "date": chosen_date,
+                "slug": slug,
+                "project": project,
+                "updated": False,
+            }
+        raise ValueError(f"Inbox note already exists with different content: {target}")
+    write_verified_text(target, content)
+    return {
+        "path": str(target),
+        "date": chosen_date,
+        "slug": slug,
+        "project": project,
+        "updated": True,
+    }
+
+
+def record_handoff(
+    root,
+    slug,
+    result,
+    evidence,
+    next_action,
+    decision="None recorded.",
+    blocker="None.",
+    date_str=None,
+):
+    clean_result = _validate_single_line_text(result, "--result")
+    clean_evidence = _validate_single_line_text(evidence, "--evidence")
+    clean_next_action = _validate_single_line_text(next_action, "--next-action")
+    clean_decision = _validate_single_line_text(decision, "--decision")
+    clean_blocker = _validate_single_line_text(blocker, "--blocker")
+    chosen_date = validate_iso_date(date_str) if date_str is not None else datetime.date.today().isoformat()
+
+    target_slug = resolve_target_project(root, slug)
+    handoff_file = root / "10 Projects" / target_slug / "HANDOFF.md"
+    require_file(handoff_file)
+    archive_dir = root / "90 Archive" / target_slug
+    if archive_dir.is_symlink() or (archive_dir.exists() and not archive_dir.is_dir()):
+        raise ValueError(f"Expected a real directory: {archive_dir}")
+
+    content = (
+        "# Latest handoff\n\n"
+        f"- Date: {chosen_date}\n"
+        f"- Last verified result: {clean_result}\n"
+        f"- Evidence: {clean_evidence}\n"
+        f"- Decisions: {clean_decision}\n"
+        f"- Open questions or blockers: {clean_blocker}\n"
+        f"- Next action: {clean_next_action}\n\n"
+        "Keep earlier handoffs as dated files when they are needed for history.\n"
+    )
+    existing_content = handoff_file.read_text(encoding="utf-8")
+    existing_fields = _parse_handoff_text(existing_content)
+    prior_date = existing_fields["Date"]
+    same_handoff = existing_content == content
+    if date_str is None and ISO_DATE.fullmatch(prior_date):
+        same_handoff = existing_content == content.replace(
+            f"- Date: {chosen_date}\n", f"- Date: {prior_date}\n", 1
+        )
+    if same_handoff:
+        return {
+            "project": target_slug,
+            "date": prior_date if (date_str is None and ISO_DATE.fullmatch(prior_date)) else chosen_date,
+            "handoff": str(handoff_file),
+            "archivedHandoff": None,
+            "updated": False,
+        }
+
+    archived_path = None
+    has_meaningful_handoff = (
+        bool(existing_fields["Last verified result"])
+        or any(existing_fields[k] for k in HANDOFF_KEYS if k != "Date")
+        or existing_content.strip() != template("HANDOFF.md").strip()
+    )
+    if has_meaningful_handoff:
+        archived_path, _ = _write_handoff_archive(root, target_slug, existing_content, existing_fields)
+    write_verified_text(handoff_file, content, overwrite=True)
+    return {
+        "project": target_slug,
+        "date": chosen_date,
+        "handoff": str(handoff_file),
+        "archivedHandoff": str(archived_path) if archived_path is not None else None,
+        "updated": True,
+    }
+
+
 def _find_archived_voice_handoff(root, slug, expected_result):
     archive_dir = root / "90 Archive" / slug
     if not archive_dir.exists() or archive_dir.is_symlink() or not archive_dir.is_dir():
@@ -1357,6 +1579,32 @@ def main(argv=None):
     cli.add_argument("root", type=Path)
     cli.add_argument("--json", action="store_true")
 
+    cli = sub.add_parser("start", help="read the selected or active project's brief, tasks, and latest handoff without writing")
+    cli.add_argument("root", type=Path)
+    cli.add_argument("slug", nargs="?", help="optional project slug (defaults to ACTIVE_PROJECT or sole project)")
+    cli.add_argument("--json", action="store_true")
+
+    cli = sub.add_parser("note", help="create a readback-verified dated note in 00 Inbox without overwriting")
+    cli.add_argument("root", type=Path)
+    cli.add_argument("slug", help="note slug for 00 Inbox/<date>-<slug>.md")
+    cli.add_argument("--title", required=True, help="single-line note heading")
+    cli.add_argument("--body", help="note body text (mutually exclusive with --stdin)")
+    cli.add_argument("--stdin", action="store_true", help="read note body from stdin")
+    cli.add_argument("--project", help="optional linked project slug in 10 Projects")
+    cli.add_argument("--date", help="ISO date YYYY-MM-DD")
+    cli.add_argument("--json", action="store_true")
+
+    cli = sub.add_parser("handoff", help="archive prior meaningful HANDOFF.md and record a verified work handoff")
+    cli.add_argument("root", type=Path)
+    cli.add_argument("slug", nargs="?", help="optional project slug (defaults to ACTIVE_PROJECT or sole project)")
+    cli.add_argument("--result", required=True, help="last verified result (single line)")
+    cli.add_argument("--evidence", required=True, help="file path, commit SHA, or check supporting the result")
+    cli.add_argument("--next-action", required=True, help="concrete next action for the follow-up chat")
+    cli.add_argument("--decision", default="None recorded.", help="decisions recorded for future work")
+    cli.add_argument("--blocker", default="None.", help="open questions or blockers")
+    cli.add_argument("--date", help="ISO date YYYY-MM-DD")
+    cli.add_argument("--json", action="store_true")
+
     cli = sub.add_parser("review-handoff", help="record verified GitHub PR evidence into a project's HANDOFF.md")
     cli.add_argument("root", type=Path)
     cli.add_argument("slug")
@@ -1466,6 +1714,46 @@ def main(argv=None):
         elif args.command == "summary":
             data = workspace_summary(root)
             print(json.dumps(data, indent=2, ensure_ascii=False) if args.json else format_summary_text(data))
+        elif args.command == "start":
+            data = start_session(root, args.slug)
+            print(json.dumps(data, indent=2, ensure_ascii=False) if args.json else format_start_text(data))
+        elif args.command == "note":
+            if args.stdin and args.body is not None:
+                raise ValueError("Pass either --body or --stdin, not both.")
+            if not args.stdin and args.body is None:
+                raise ValueError("Provide note content with --body or --stdin.")
+            note_body = sys.stdin.read() if args.stdin else args.body
+            result = create_note(
+                root,
+                args.slug,
+                args.title,
+                note_body,
+                project=args.project,
+                date_str=args.date,
+            )
+            if args.json:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            elif result["updated"]:
+                print(f"Inbox note created: {result['path']}")
+            else:
+                print(f"Inbox note already exists: {result['path']}")
+        elif args.command == "handoff":
+            result = record_handoff(
+                root,
+                args.slug,
+                result=args.result,
+                evidence=args.evidence,
+                next_action=args.next_action,
+                decision=args.decision,
+                blocker=args.blocker,
+                date_str=args.date,
+            )
+            if args.json:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            elif result["updated"]:
+                print(f"Handoff recorded: {result['handoff']}")
+            else:
+                print(f"Handoff already current: {result['handoff']}")
         elif args.command == "review-handoff":
             result = review_handoff(root, args.slug, args.number, args.repo, args.question)
             print(json.dumps(result, indent=2))

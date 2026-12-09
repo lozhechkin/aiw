@@ -31,6 +31,24 @@ To look up and verify the local clone for a project on the current machine:
 python3 aiworkspace.py checkout-path "$workspace" demo
 ```
 
+## Session CLI helpers (`start`, `note`, `handoff`)
+
+When an assistant or owner has shell access, the CLI provides deterministic, readback-verified counterparts to `aiwa-start`, `aiwa-note`, and `aiwa-handoff`:
+
+```bash
+# Read active (or sole) project brief, open tasks, and latest handoff without writing
+python3 aiworkspace.py start "$workspace"
+
+# Create a dated note in 00 Inbox without overwriting conflicting notes
+python3 aiworkspace.py note "$workspace" meeting-notes --title "Design alignment" --body "Agreed on scope." --project demo
+
+# Archive the prior meaningful HANDOFF.md and record a verified work handoff
+python3 aiworkspace.py handoff "$workspace" demo \
+  --result "Completed test coverage for session commands." \
+  --evidence "python3 -m unittest discover -s tests" \
+  --next-action "Open PR for coordinator review."
+```
+
 ## Rotating handoffs
 
 Before starting a new milestone, archive the current verified `HANDOFF.md` into `90 Archive/<slug>/`:
