@@ -68,10 +68,20 @@ An owner can use a project's existing GitHub pull requests to pass work between 
 3. **Acknowledge.** Read all pages of comments on the same PR. Count only whole one-line receipts from the approved receiver login for that exact head. If a verified RESULT already exists, return it. Reuse an existing matching ACK. Otherwise post `WP58 ACK <full-head-sha>` and read it back. Use one designated receiver at a time. If an ACK already exists without a result, check the project handoff and any prior action before resuming. After an uncertain write, read back before retrying.
 4. **Return a result.** Verify the result commit in the same repository as the handoff PR, then check for an existing matching RESULT. Reuse it if verified. Otherwise post and read back `WP58 RESULT <full-head-sha> <full-result-commit-sha>`. The sender verifies the commit and the acceptance check independently. A verified result ends the delivery. If the head changes, review the new request and check whether the previous action already satisfies it before acting again. When clients share a GitHub login, client-specific attribution needs evidence from the receiving client.
 
-For discovery, you can run the read-only `inbox-check` command (which paginates both PRs and comments and counts only whole one-line WP58 receipts from the approved receiver login for each exact head SHA):
+For discovery, you can store a project's read-only inbox settings once in `10 Projects/<slug>/project.json` (other projects stay local-only) and preview changes with `--dry-run`:
+
+```bash
+python3 aiworkspace.py inbox-config "$workspace" demo --sender LOGIN --receiver antigravity --base BRANCH
+python3 aiworkspace.py inbox-config "$workspace" demo --receiver codex --dry-run
+python3 aiworkspace.py inbox-check --workspace "$workspace" --project demo --json
+python3 aiworkspace.py inbox-lookup --workspace "$workspace" --project demo --pr 34 --head FULL_HEAD_SHA --json
+```
+
+Or pass explicit flags without saved configuration:
 
 ```bash
 python3 aiworkspace.py inbox-check --repo OWNER/REPO --sender LOGIN --receiver antigravity --base BRANCH --json
+python3 aiworkspace.py inbox-lookup --repo OWNER/REPO --pr 34 --head FULL_HEAD_SHA --sender LOGIN --receiver antigravity --base BRANCH --json
 ```
 
 A RESULT counts as completed only when the commit API in the selected repository returns the exact result SHA. An inaccessible or missing commit leaves the delivery visible under `--pending-only`; the receipt and reason appear in `unverifiedResultComments`.

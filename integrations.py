@@ -516,7 +516,7 @@ def _validate_branch_name(value):
     return value
 
 
-def handoff_inbox(repository, sender, receiver, base_branch="main", receiver_login=None):
+def _validate_inbox_params(repository, sender, receiver, base_branch="main", receiver_login=None):
     if (
         not isinstance(repository, str)
         or not OWNER_REPO_RE.fullmatch(repository)
@@ -531,8 +531,73 @@ def handoff_inbox(repository, sender, receiver, base_branch="main", receiver_log
     if not isinstance(effective_receiver_login, str) or not GITHUB_LOGIN_RE.fullmatch(effective_receiver_login):
         raise ValueError("Supply a valid GitHub receiver login.")
     _validate_branch_name(base_branch)
+    return effective_receiver_login
 
+
+def _pr_matches_trust_rules(pr, repository, sender, receiver, base_branch):
+    if not isinstance(pr, dict):
+        return False
+    user = pr.get("user") if isinstance(pr.get("user"), dict) else {}
+    base = pr.get("base") if isinstance(pr.get("base"), dict) else {}
+    head = pr.get("head") if isinstance(pr.get("head"), dict) else {}
+    base_repo = base.get("repo") if isinstance(base.get("repo"), dict) else {}
+    head_repo = head.get("repo") if isinstance(head.get("repo"), dict) else {}
+    title = pr.get("title")
     prefix = f"[handoff to {receiver}] "
+    return (
+        user.get("login") == sender
+        and base.get("ref") == base_branch
+        and base_repo.get("full_name") == repository
+        and head_repo.get("full_name") == repository
+        and isinstance(title, str)
+        and title.startswith(prefix)
+    )
+
+
+def _collect_wp58_receipts(repository, pr_number, target_head_sha, effective_receiver_login):
+    comments = _gh_api_paginated(
+        f"repos/{repository}/issues/{pr_number}/comments?per_page=100",
+        f"read comments on PR #{pr_number} in",
+        repository,
+    )
+    ack_comments = []
+    result_comments = []
+    unverified_results = []
+    for comment in comments:
+        if not isinstance(comment, dict):
+            continue
+        author = (comment.get("user") or {}).get("login")
+        if author != effective_receiver_login:
+            continue
+        parsed = _parse_wp58_receipt(comment.get("body"))
+        if parsed is None:
+            continue
+        kind, receipt_head, result_sha = parsed
+        if receipt_head != target_head_sha:
+            continue
+        entry = {
+            "id": comment.get("id"),
+            "url": comment.get("html_url"),
+            "createdAt": comment.get("created_at"),
+        }
+        if kind == "ACK":
+            ack_comments.append(entry)
+        else:
+            entry["resultCommitSha"] = result_sha
+            entry["resultCommitUrl"] = f"https://github.com/{repository}/commit/{result_sha}"
+            error = _result_commit_error(repository, result_sha)
+            if error:
+                entry["error"] = error
+                unverified_results.append(entry)
+            else:
+                result_comments.append(entry)
+    return ack_comments, result_comments, unverified_results
+
+
+def handoff_inbox(repository, sender, receiver, base_branch="main", receiver_login=None):
+    effective_receiver_login = _validate_inbox_params(
+        repository, sender, receiver, base_branch=base_branch, receiver_login=receiver_login
+    )
     pulls = _gh_api_paginated(
         f"repos/{repository}/pulls?state=all&per_page=100",
         "read handoff PRs in",
@@ -540,30 +605,16 @@ def handoff_inbox(repository, sender, receiver, base_branch="main", receiver_log
     )
     matched = []
     for pr in pulls:
-        if not isinstance(pr, dict):
+        if not _pr_matches_trust_rules(pr, repository, sender, receiver, base_branch):
             continue
-        user = pr.get("user") if isinstance(pr.get("user"), dict) else {}
-        base = pr.get("base") if isinstance(pr.get("base"), dict) else {}
         head = pr.get("head") if isinstance(pr.get("head"), dict) else {}
-        base_repo = base.get("repo") if isinstance(base.get("repo"), dict) else {}
-        head_repo = head.get("repo") if isinstance(head.get("repo"), dict) else {}
-        title = pr.get("title")
-        if (
-            user.get("login") != sender
-            or base.get("ref") != base_branch
-            or base_repo.get("full_name") != repository
-            or head_repo.get("full_name") != repository
-            or not isinstance(title, str)
-            or not title.startswith(prefix)
-        ):
-            continue
         number = pr.get("number")
         head_sha = head.get("sha")
         if type(number) is not int or number < 1 or not isinstance(head_sha, str) or not COMMIT_SHA_RE.fullmatch(head_sha):
             raise ValueError(f"GitHub returned invalid handoff PR metadata in {repository}.")
         matched.append({
             "number": number,
-            "title": title,
+            "title": pr.get("title"),
             "url": pr.get("html_url") or f"https://github.com/{repository}/pull/{number}",
             "state": pr.get("state") or "unknown",
             "merged": bool(pr.get("merged_at")),
@@ -575,41 +626,9 @@ def handoff_inbox(repository, sender, receiver, base_branch="main", receiver_log
     handoffs = []
     counts = {"pending": 0, "acknowledged": 0, "completed": 0}
     for item in matched:
-        comments = _gh_api_paginated(
-            f"repos/{repository}/issues/{item['number']}/comments?per_page=100",
-            f"read comments on PR #{item['number']} in",
-            repository,
+        ack_comments, result_comments, unverified_results = _collect_wp58_receipts(
+            repository, item["number"], item["headSha"], effective_receiver_login
         )
-        ack_comments = []
-        result_comments = []
-        unverified_results = []
-        for comment in comments:
-            if not isinstance(comment, dict):
-                continue
-            author = (comment.get("user") or {}).get("login")
-            if author != effective_receiver_login:
-                continue
-            parsed = _parse_wp58_receipt(comment.get("body"))
-            if parsed is None:
-                continue
-            kind, receipt_head, result_sha = parsed
-            if receipt_head != item["headSha"]:
-                continue
-            entry = {
-                "id": comment.get("id"),
-                "url": comment.get("html_url"),
-                "createdAt": comment.get("created_at"),
-            }
-            if kind == "ACK":
-                ack_comments.append(entry)
-            else:
-                entry["resultCommitSha"] = result_sha
-                error = _result_commit_error(repository, result_sha)
-                if error:
-                    entry["error"] = error
-                    unverified_results.append(entry)
-                else:
-                    result_comments.append(entry)
         if result_comments:
             status = "completed"
         elif ack_comments:
@@ -637,3 +656,100 @@ def handoff_inbox(repository, sender, receiver, base_branch="main", receiver_log
         "completedCount": counts["completed"],
         "handoffs": handoffs,
     }
+
+
+def handoff_lookup(repository, number, expected_head_sha, sender, receiver, base_branch="main", receiver_login=None):
+    effective_receiver_login = _validate_inbox_params(
+        repository, sender, receiver, base_branch=base_branch, receiver_login=receiver_login
+    )
+    if type(number) is not int or number < 1:
+        raise ValueError("Supply a positive pull request number.")
+    if not isinstance(expected_head_sha, str) or not COMMIT_SHA_RE.fullmatch(expected_head_sha):
+        raise ValueError("Supply a 40-character lowercase hexadecimal request head SHA.")
+
+    try:
+        pr_res = subprocess.run(
+            ["gh", "api", f"repos/{repository}/pulls/{number}"],
+            capture_output=True, text=True, timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise ValueError("GitHub CLI is unavailable or timed out.") from None
+    if pr_res.returncode:
+        raise ValueError(_classify_gh_error(pr_res.stderr, f"read handoff PR #{number} in", repository))
+    try:
+        pr = json.loads(pr_res.stdout)
+    except ValueError:
+        raise ValueError(f"GitHub API returned invalid JSON for PR #{number} in {repository}.") from None
+
+    if not _pr_matches_trust_rules(pr, repository, sender, receiver, base_branch):
+        raise ValueError(
+            f"PR #{number} in {repository} does not match approved handoff sender, receiver, repository, or base branch."
+        )
+    head = pr.get("head") if isinstance(pr.get("head"), dict) else {}
+    current_head_sha = head.get("sha")
+    if not isinstance(current_head_sha, str) or not COMMIT_SHA_RE.fullmatch(current_head_sha):
+        raise ValueError(f"GitHub returned invalid head SHA for PR #{number} in {repository}.")
+
+    pr_url = pr.get("html_url") or f"https://github.com/{repository}/pull/{number}"
+    base_payload = {
+        "repository": repository,
+        "number": number,
+        "title": pr.get("title"),
+        "url": pr_url,
+        "state": pr.get("state") or "unknown",
+        "merged": bool(pr.get("merged_at")),
+        "sender": sender,
+        "receiver": receiver,
+        "receiverLogin": effective_receiver_login,
+        "baseBranch": base_branch,
+        "expectedHeadSha": expected_head_sha,
+        "currentHeadSha": current_head_sha,
+    }
+
+    if current_head_sha != expected_head_sha:
+        base_payload.update({
+            "status": "superseded",
+            "ackComments": [],
+            "resultComments": [],
+            "unverifiedResultComments": [],
+            "resultCommitSha": None,
+            "resultCommitUrl": None,
+            "resultCommentUrl": None,
+        })
+        return base_payload
+
+    ack_comments, result_comments, unverified_results = _collect_wp58_receipts(
+        repository, number, expected_head_sha, effective_receiver_login
+    )
+    if result_comments:
+        status = "verified_result"
+        latest = result_comments[-1]
+        result_sha = latest["resultCommitSha"]
+        result_commit_url = latest["resultCommitUrl"]
+        result_comment_url = latest["url"]
+    elif unverified_results:
+        status = "unavailable_result"
+        result_sha = None
+        result_commit_url = None
+        result_comment_url = None
+    elif ack_comments:
+        status = "acknowledged"
+        result_sha = None
+        result_commit_url = None
+        result_comment_url = None
+    else:
+        status = "pending"
+        result_sha = None
+        result_commit_url = None
+        result_comment_url = None
+
+    base_payload.update({
+        "status": status,
+        "ackComments": ack_comments,
+        "resultComments": result_comments,
+        "unverifiedResultComments": unverified_results,
+        "resultCommitSha": result_sha,
+        "resultCommitUrl": result_commit_url,
+        "resultCommentUrl": result_comment_url,
+    })
+    return base_payload
