@@ -63,7 +63,7 @@ def write_verified_text(path, content, overwrite=False, *, newline=None):
         with path.open("w", encoding="utf-8", newline=newline) as handle:
             handle.write(content)
     else:
-        with path.open("x", encoding="utf-8") as handle:
+        with path.open("x", encoding="utf-8", newline=newline) as handle:
             handle.write(content)
     if path.is_symlink():
         raise ValueError(f"Readback verification failed: {path}")
@@ -605,7 +605,7 @@ def parse_tasks(path):
     return items, counts
 
 
-def _write_handoff_archive(root, slug, content, fields, date_str=None):
+def _write_handoff_archive(root, slug, content, fields, date_str=None, *, newline=None):
     if date_str is not None:
         chosen_date = validate_iso_date(date_str)
     elif ISO_DATE.fullmatch(fields["Date"]):
@@ -626,11 +626,12 @@ def _write_handoff_archive(root, slug, content, fields, date_str=None):
         if candidate.is_symlink():
             raise ValueError(f"Expected a regular file: {candidate}")
         if not candidate.exists():
-            write_verified_text(candidate, content)
+            write_verified_text(candidate, content, newline=newline)
             return candidate, True
         require_file(candidate)
-        if candidate.read_text(encoding="utf-8") == content:
-            return candidate, False
+        with candidate.open(encoding="utf-8", newline=newline) as handle:
+            if handle.read() == content:
+                return candidate, False
         seq += 1
 
 
@@ -1877,7 +1878,9 @@ def close_session(
         f"- Next action: {clean_next_action}\n\n"
         "Keep earlier handoffs as dated files when they are needed for history.\n"
     )
-    existing_handoff = handoff_file.read_text(encoding="utf-8")
+    with handoff_file.open(encoding="utf-8", newline="") as handle:
+        original_handoff = handle.read()
+    existing_handoff = original_handoff.replace("\r\n", "\n").replace("\r", "\n")
     existing_fields = _parse_handoff_text(existing_handoff)
     prior_date = existing_fields["Date"]
     same_handoff = existing_handoff == handoff_content
@@ -1894,7 +1897,7 @@ def close_session(
             or existing_handoff.strip() != template("HANDOFF.md").strip()
         )
         if has_meaningful_handoff:
-            archived_path, _ = _write_handoff_archive(root, target_slug, existing_handoff, existing_fields)
+            archived_path, _ = _write_handoff_archive(root, target_slug, original_handoff, existing_fields, newline="")
 
     task_updated = False
     if updated_tasks_text is not None:
@@ -1935,7 +1938,7 @@ def _next_agents_backup_path(root, current_content, chosen_date):
         if not candidate.exists():
             return candidate, True
         require_file(candidate)
-        if candidate.read_text(encoding="utf-8") == current_content:
+        if candidate.read_bytes() == current_content.encode("utf-8"):
             return candidate, False
         seq += 1
 
@@ -1966,10 +1969,11 @@ def upgrade_workspace(root, dry_run=False, claude_md=False, update_agents=False,
 
     agents_file = root / "AGENTS.md"
     shipped_agents = template("AGENTS.md")
-    current_agents = agents_file.read_text(encoding="utf-8")
+    with agents_file.open(encoding="utf-8", newline="") as handle:
+        current_agents = handle.read()
     backup_target = None
     backup_needed = False
-    if update_agents and current_agents != shipped_agents:
+    if update_agents and current_agents.replace("\r\n", "\n").replace("\r", "\n") != shipped_agents:
         backup_target, backup_needed = _next_agents_backup_path(root, current_agents, chosen_date)
         if backup_needed:
             planned.append({
@@ -2004,7 +2008,7 @@ def upgrade_workspace(root, dry_run=False, claude_md=False, update_agents=False,
             write_verified_text(Path(step["path"]), template("CLAUDE.md"))
             applied.append(step)
         elif action == "backup-agents-md":
-            write_verified_text(Path(step["path"]), current_agents)
+            write_verified_text(Path(step["path"]), current_agents, newline="")
             applied.append(step)
         elif action == "update-agents-md":
             write_verified_text(agents_file, shipped_agents, overwrite=True)

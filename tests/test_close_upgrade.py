@@ -141,6 +141,20 @@ class CloseAndUpgradeTests(unittest.TestCase):
         self.assertEqual(Path(data3["archivedHandoff"]).read_bytes(), after_first[1])
         self.assertEqual(len(aiworkspace.parse_tasks(tasks_file)[0]), 2)
 
+    def test_close_and_upgrade_preserve_exact_archived_bytes(self):
+        self.assertEqual(self.call("setup", self.root, "demo").returncode, 0)
+        previous = b"# Custom\r\n\r\nEnd with CR\r"
+        project = self.root / "10 Projects" / "demo"
+        (project / "HANDOFF.md").write_bytes(previous)
+        closed = aiworkspace.close_session(self.root, "demo", "Done", "tests", "Next")
+        self.assertEqual(Path(closed["archivedHandoff"]).read_bytes(), previous)
+
+        (self.root / "AGENTS.md").write_bytes(previous)
+        first_backup = self.root / "90 Archive" / "AGENTS-2026-12-09.md"
+        first_backup.write_bytes(previous.replace(b"\r\n", b"\n").replace(b"\r", b"\n"))
+        aiworkspace.upgrade_workspace(self.root, update_agents=True, date_str="2026-12-09")
+        self.assertEqual(first_backup.with_name("AGENTS-2026-12-09-2.md").read_bytes(), previous)
+
     def test_upgrade_dry_run_legacy_workspace_and_agents_backup(self):
         repo_url = "https://github.com/example/pilot"
         self.assertEqual(self.call("setup", self.root, "alpha", "--github", repo_url).returncode, 0)
