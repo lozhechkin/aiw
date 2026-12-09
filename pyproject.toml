@@ -14,7 +14,7 @@ requires-python = ">=3.9"
 aiwa = "aiworkspace:main"
 
 [tool.setuptools]
-py-modules = ["aiworkspace", "deploy", "integrations", "markdown_docs"]
+py-modules = ["aiworkspace", "deploy", "integrations", "markdown_docs", "status_cards"]
 packages = ["aiwa_templates"]
 include-package-data = true
 

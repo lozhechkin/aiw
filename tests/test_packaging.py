@@ -59,6 +59,7 @@ class ModularityAndPackagingTests(unittest.TestCase):
         self.assertEqual(data["project"]["name"], "aiwa")
         self.assertEqual(data["project"]["scripts"]["aiwa"], "aiworkspace:main")
         self.assertEqual(data["tool"]["setuptools"]["dynamic"]["version"]["attr"], "aiworkspace.VERSION")
+        self.assertIn("status_cards", data["tool"]["setuptools"]["py-modules"])
         for mod in data["tool"]["setuptools"]["py-modules"]:
             self.assertTrue((ROOT / f"{mod}.py").is_file(), f"Missing module {mod}.py")
         self.assertEqual(data["tool"]["setuptools"]["package-dir"]["aiwa_templates"], "templates")
