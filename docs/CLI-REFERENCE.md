@@ -113,3 +113,5 @@ See [SKILLS-BUNDLE.md](SKILLS-BUNDLE.md).
 | `skills-mirror` | Prints by default | Render a verified skills bundle as Markdown. Save to a file with `--output` |
 
 For `milestones` and `preview-verify`, supply an existing local classification file with `--scope FILE`. Its JSON object maps each authorized project slug to a verified class, for example `{"demo":"public"}`. The operator selects authorized projects explicitly. The commands accept public and personal entries, reject conflicting passport labels, and skip unselected projects. Keep this file outside untrusted project edits.
+
+Preview verification additionally requires an exact HTTPS `previewUrl` in the selected project’s operator-provided entry, for example `{"demo":{"sensitivity":"public","previewUrl":"https://preview.invalid/demo"}}`. A class-only entry authorizes local reporting only. The verifier compares the approved address with the stored preview stage before fetching any files.

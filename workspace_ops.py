@@ -190,13 +190,26 @@ def read_project_scope(path):
             result[key] = value
         return result
     data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_keys)
-    if not isinstance(data, dict) or not all(isinstance(value, str) for value in data.values()):
-        raise ValueError("Expected a mapping of project slugs to their verified sensitivity classes.")
+    if not isinstance(data, dict):
+        raise ValueError("Expected a mapping of project slugs to verified scope entries.")
+    for slug, entry in data.items():
+        if not SLUG_RE.fullmatch(slug):
+            raise ValueError("Invalid project slug in scope file.")
+        if isinstance(entry, str):
+            continue
+        if not isinstance(entry, dict) or entry.keys() - {"sensitivity", "previewUrl"}:
+            raise ValueError("Invalid project scope entry.")
+        if not isinstance(entry.get("sensitivity"), str):
+            raise ValueError("A project scope entry requires a sensitivity class.")
+        if "previewUrl" in entry:
+            deploy.validate_https_url(entry["previewUrl"], label="approved preview URL")
     return data
 
 
 def _selected_project(root, slug, scope):
-    if not isinstance(slug, str) or not SLUG_RE.fullmatch(slug) or scope.get(slug) not in ("public", "personal"):
+    entry_scope = scope.get(slug)
+    classification = entry_scope.get("sensitivity") if isinstance(entry_scope, dict) else entry_scope
+    if not isinstance(slug, str) or not SLUG_RE.fullmatch(slug) or classification not in ("public", "personal"):
         raise ValueError("Project is outside the authorized scope.")
     entry = root / "10 Projects" / slug
     _check_path_ancestors(entry)
@@ -215,7 +228,7 @@ def _selected_project(root, slug, scope):
                 break
     meta = _parse_frontmatter("".join(lines))
     declarations = [line for line in lines if line.lstrip().lower().startswith("sensitivity:")]
-    if declarations and (len(declarations) != 1 or meta.get("sensitivity") != scope[slug]):
+    if declarations and (len(declarations) != 1 or meta.get("sensitivity") != classification):
         raise ValueError("Project passport conflicts with the selected scope.")
     return entry, meta
 
@@ -425,17 +438,23 @@ def render_milestone_markdown(rollup: dict) -> str:
 
 def verify_project_preview(root, slug, scope, build_dir):
     project, _ = _selected_project(root, slug, scope)
+    entry_scope = scope[slug]
+    approved_url = entry_scope.get("previewUrl") if isinstance(entry_scope, dict) else None
+    if not approved_url:
+        raise ValueError("No preview target is approved for the selected project.")
+    deploy.validate_https_url(approved_url, label="approved preview URL")
     record = deploy.read_deploy_record(project)
     preview = record.get("preview") if record else None
     if not preview or not preview.get("url") or not preview.get("urlVerified"):
         raise ValueError("Select a project with a previously verified HTTPS preview.")
-    deploy.validate_https_url(preview["url"])
+    if preview["url"] != approved_url:
+        raise ValueError("Recorded preview URL differs from the approved project target.")
     _check_path_ancestors(build_dir)
     manifest = deploy.build_manifest(build_dir)
     if manifest["buildDigest"] != preview["buildDigest"]:
         raise ValueError("Selected build differs from the recorded preview.")
     try:
-        deploy.verify_published_url(preview["url"], manifest)
+        deploy.verify_published_url(approved_url, manifest)
     except (ValueError, OSError):
         raise ValueError("Recorded preview could not be verified against the selected build.") from None
     return {"ok": True, "project": slug, "buildDigest": manifest["buildDigest"], "fileCount": manifest["fileCount"]}

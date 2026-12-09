@@ -93,13 +93,24 @@ class V08FeaturesTests(unittest.TestCase):
             with patch.object(deploy, "read_deploy_record", return_value={"preview": stage}), patch.object(
                 deploy, "verify_published_url"
             ) as verify:
-                reply = workspace_ops.verify_project_preview(root, "demo", {"demo": "public"}, build)
+                scope_file = root / "operator-scope.json"
+                scope_file.write_text(json.dumps({"demo": {"sensitivity": "public", "previewUrl": stage["url"]}}))
+                scope = workspace_ops.read_project_scope(scope_file)
+                for denied in (
+                    {"demo": "public"},
+                    {"demo": {"sensitivity": "public"}, "other": scope["demo"]},
+                    {"demo": {"sensitivity": "public", "previewUrl": "https://preview.invalid/other"}},
+                ):
+                    with self.assertRaises(ValueError):
+                        workspace_ops.verify_project_preview(root, "demo", denied, build)
+                    verify.assert_not_called()
+                reply = workspace_ops.verify_project_preview(root, "demo", scope, build)
                 verify.assert_called_once_with(stage["url"], manifest)
                 self.assertTrue(reply["ok"])
                 self.assertNotIn(stage["url"], json.dumps(reply))
                 (build / "index.html").write_text("changed")
                 with self.assertRaisesRegex(ValueError, "differs"):
-                    workspace_ops.verify_project_preview(root, "demo", {"demo": "public"}, build)
+                    workspace_ops.verify_project_preview(root, "demo", scope, build)
                 verify.assert_called_once()
 
 
