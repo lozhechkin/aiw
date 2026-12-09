@@ -4,6 +4,14 @@
 
 - None yet.
 
+## 0.5.0
+
+- Added idempotent voice-to-text handoff recording (`voice-handoff`) with durable session ID validation, escaped-pipe Markdown table insertion, Unicode line-control guards, partial-write recovery, and archived-session replay protection.
+- Added an opt-in static-site preview and gated production promotion pipeline (`deploy-preview`, `deploy-promote`, and `deploy.py`) requiring deterministic SHA-256 build manifests, local directory or HTTPS readback proof (`--verify-url`), managed target-directory replacement guards, rollback backup preservation, and `DEPLOY.json` validation in `check`.
+- Added read-only WP58 inter-assistant handoff discovery (`inbox-check`) with paginated PR and comment lookup, strict one-line `WP58 ACK` / `WP58 RESULT` parsing, and repository commit verification before marking handoffs completed.
+- Added deterministic session and task CLI helpers (`start`, `note`, `handoff`, `task-add`, `task-update`) preserving existing line endings, trailing notes tables, and fenced Markdown examples.
+- Hardened `review-handoff` CI normalization via `integrations.summarize_checks`, shared Unicode single-line validation across handoff inputs, and bounded `pr-queue` pagination cleanly at `MAX_PR_QUEUE_LIMIT = 1000`.
+
 ## 0.4.0
 
 - Added versioned project metadata (`project.json`), active project selection (`select` / `99 System/ACTIVE_PROJECT`), machine-local Git checkout tracking outside synced folders (`checkout-path`), dated handoff archiving (`archive-handoff`), and optional `CLAUDE.md` generation (`--claude-md`).

@@ -18,7 +18,7 @@ import unicodedata
 import deploy
 import integrations
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 PROJECT_SCHEMA_VERSION = 1
 CHECKOUTS_SCHEMA_VERSION = 1
 TEMPLATES = Path(__file__).resolve().parent / "templates"
