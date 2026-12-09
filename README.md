@@ -35,7 +35,7 @@ Give your assistant the workspace's `AGENTS.md` and your project folder. Use `ai
 - Checks the local layout and the format of saved repository URLs without writing.
 - Optionally reads a native Google Doc, appends text with a revision guard and readback, and reports a GitHub PR head and CI checks.
 
-Drive synchronization is managed by Google Drive for desktop. GitHub pull requests are opened in GitHub or with your authenticated GitHub CLI. See [integrations](docs/INTEGRATIONS.md) for optional native Docs and PR reporting. Scheduled automation and richer integrations are described in the [roadmap](docs/ROADMAP.md).
+Drive synchronization is managed by Google Drive for desktop. GitHub pull requests are opened in GitHub or with your authenticated GitHub CLI. See [integrations](docs/INTEGRATIONS.md) for optional native Docs and PR reporting, and [scheduled reports](docs/SCHEDULED-REPORTS.md) for opt-in local status reporting and how to stop it. Richer integrations are described in the [roadmap](docs/ROADMAP.md).
 
 A local-only pilot remains available. Choose a local root and omit `--github` and `--checkout`. Rerunning `setup` preserves existing project files. To link a local project to GitHub later, rerun `setup` with `--github`. With `--checkout`, an existing checkout must have a commit, the expected Git root, and the original origin URL. You can also run `doctor --root <workspace>` to diagnose an existing layout.
 
