@@ -1,6 +1,6 @@
 # Optional static-site preview and production pipeline
 
-AIWA provides an opt-in, file-verified deployment gate for static sites so a **preview deploy is proven before a production switch**. No live hosting credentials or background jobs are installed by default; build outputs and local staging directories stay outside the synced Google Drive workspace.
+AIWA stages static builds into dedicated local preview and production directories and verifies each copy by digest. Optional URLs are unverified references. Hosting, HTTP readback, and actual publication are external steps. Commit SHAs are supplied labels, not verified build provenance. No live hosting credentials or background jobs are installed by default; build outputs and local staging directories stay outside the synced Google Drive workspace.
 
 ## Security and verification invariants
 
@@ -28,7 +28,7 @@ python3 aiworkspace.py deploy-preview "$workspace" demo \
 
 This writes `10 Projects/demo/DEPLOY.json`, updates `10 Projects/demo/HANDOFF.md` with the verified `buildDigest` and preview location, and prints the JSON receipt. Rerunning the command on an unchanged build is idempotent (`"updated": false`).
 
-## 2. Promote the verified digest to production
+## 2. Stage the verified digest in a local production directory
 
 After inspecting the preview, switch production using the exact `buildDigest` from step 1:
 
@@ -46,12 +46,3 @@ python3 aiworkspace.py deploy-promote "$workspace" demo \
 ```
 
 If `--source` was modified after the preview, if `--preview-dir` drifted, or if `--digest` does not match the verified preview in `DEPLOY.json`, `deploy-promote` exits with status `1` and leaves production and `HANDOFF.md` untouched.
-
-## 3. Optional shared CI workflow pattern (opt-in)
-
-When hosting on a shared static platform (such as GitHub Pages, Cloudflare Pages, or an rsync/object-storage bucket), keep preview and production as two separate opt-in jobs:
-
-1. **Preview job (pull request or branch push):** Build the static site, upload/deploy to the preview environment, verify HTTP readback, and run `deploy-preview ... --source dist --preview-url <preview-url> --commit $GITHUB_SHA --json` to record the verified `buildDigest`.
-2. **Production switch job (manual `workflow_dispatch` with required `digest` input):** Rebuild or download the exact preview artifact, run `deploy-promote ... --source dist --digest "$INPUT_DIGEST" --prod-url <prod-url> --commit $GITHUB_SHA` to enforce the preview-digest gate, and only then publish the verified artifact to production.
-
-AIWA's own repository does not enable live deployments in `.github/workflows/ci.yml`; adopt this pattern only in projects where the owner has explicitly configured hosting and deployment permissions.

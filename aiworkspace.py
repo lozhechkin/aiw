@@ -918,8 +918,8 @@ def deploy_preview(
     date_str=None,
 ):
     project_slug(slug)
-    if preview_dir is None and preview_url is None:
-        raise ValueError("Provide at least one preview target via --preview-dir or --preview-url.")
+    if preview_dir is None:
+        raise ValueError("Provide --preview-dir to verify a local preview directory.")
     if preview_url is not None:
         deploy.validate_https_url(preview_url, label="preview URL")
     if commit_sha is not None:
@@ -935,18 +935,19 @@ def deploy_preview(
     _check_archive_dir_ready(root, slug)
 
     deploy.ensure_outside_workspace(root, source_dir, "source directory")
-    resolved_preview_dir = None
-    if preview_dir is not None:
-        deploy.ensure_outside_workspace(root, preview_dir, "preview directory")
-        resolved_preview_dir = str(preview_dir.resolve())
+    deploy.ensure_outside_workspace(root, preview_dir, "preview directory")
+    resolved_preview_dir = str(preview_dir.resolve())
 
     manifest = deploy.build_manifest(source_dir)
     digest = manifest["buildDigest"]
     existing_record = deploy.read_deploy_record(project)
 
-    target_changed = False
-    if preview_dir is not None:
-        target_changed = deploy.mirror_static_site(source_dir, preview_dir, digest)
+    if existing_record and existing_record.get("production"):
+        previous_prod_dir = existing_record["production"].get("targetDir")
+        if previous_prod_dir and deploy.paths_overlap(preview_dir, Path(previous_prod_dir)):
+            raise ValueError("Preview target directory must not overlap the recorded production directory.")
+
+    target_changed = deploy.mirror_static_site(source_dir, preview_dir, digest)
 
     preview_stage = {
         "verified": True,
@@ -977,17 +978,14 @@ def deploy_preview(
         and (date_str is None or existing_record["preview"]["date"] == chosen_date)
     )
 
-    location_parts = []
+    location_text = f"`{resolved_preview_dir}`"
     if preview_url:
-        location_parts.append(preview_url)
-    if resolved_preview_dir:
-        location_parts.append(f"`{resolved_preview_dir}`")
-    location_text = ", ".join(location_parts)
-    commit_text = f" from commit `{commit_sha}`" if commit_sha else ""
+        location_text += f", unverified URL reference: {preview_url}"
+    commit_text = f" (supplied commit `{commit_sha}`)" if commit_sha else ""
     handoff_content = (
         "# Latest handoff\n\n"
         f"- Date: {chosen_date}\n"
-        f"- Last verified result: Verified static preview deploy digest `{digest}` ({manifest['fileCount']} file(s), {manifest['totalBytes']} bytes){commit_text} at {location_text}.\n"
+        f"- Last verified result: Verified local preview directory digest `{digest}` ({manifest['fileCount']} file(s), {manifest['totalBytes']} bytes){commit_text} at {location_text}.\n"
         f"- Evidence: Read back `10 Projects/{slug}/DEPLOY.json` and static build manifest (`{digest}`).\n"
         f"- Decisions: Preview build `{digest}` verified prior to production switch.\n"
         "- Open questions or blockers: Production switch not yet promoted for this build digest.\n"
@@ -995,11 +993,11 @@ def deploy_preview(
         "Keep earlier handoffs as dated files when they are needed for history.\n"
     )
 
-    archived_path, handoff_updated = _write_deploy_handoff(root, slug, handoff_content, date_str is not None)
     record_updated = False
     if not same_preview or not record_file.exists():
         write_verified_text(record_file, record_payload, overwrite=True)
         record_updated = True
+    archived_path, handoff_updated = _write_deploy_handoff(root, slug, handoff_content, date_str is not None)
 
     return {
         "stage": "preview",
@@ -1030,8 +1028,8 @@ def deploy_promote(
 ):
     project_slug(slug)
     deploy.validate_digest(expected_digest)
-    if prod_dir is None and prod_url is None:
-        raise ValueError("Provide at least one production target via --prod-dir or --prod-url.")
+    if prod_dir is None:
+        raise ValueError("Provide --prod-dir to verify a local production directory.")
     if prod_url is not None:
         deploy.validate_https_url(prod_url, label="production URL")
     if commit_sha is not None:
@@ -1047,10 +1045,8 @@ def deploy_promote(
     _check_archive_dir_ready(root, slug)
 
     deploy.ensure_outside_workspace(root, source_dir, "source directory")
-    resolved_prod_dir = None
-    if prod_dir is not None:
-        deploy.ensure_outside_workspace(root, prod_dir, "production directory")
-        resolved_prod_dir = str(prod_dir.resolve())
+    deploy.ensure_outside_workspace(root, prod_dir, "production directory")
+    resolved_prod_dir = str(prod_dir.resolve())
 
     existing_record = deploy.read_deploy_record(project)
     if existing_record is None or existing_record.get("preview") is None:
@@ -1073,25 +1069,24 @@ def deploy_promote(
         raise ValueError(
             "Production promotion blocked: source build directory changed after preview verification."
         )
-    if preview["targetDir"] is not None:
-        preview_target_path = Path(preview["targetDir"])
-        if prod_dir is not None and deploy.paths_overlap(preview_target_path, prod_dir):
-            raise ValueError("Production target directory must not overlap the preview target directory.")
-        try:
-            preview_check = deploy.build_manifest(preview_target_path)
-        except ValueError as error:
-            raise ValueError(
-                f"Production promotion blocked: recorded preview directory failed verification ({error})."
-            ) from None
-        if preview_check["buildDigest"] != expected_digest:
-            raise ValueError(
-                "Production promotion blocked: recorded preview directory no longer matches verified preview digest."
-            )
+    if not preview["targetDir"]:
+        raise ValueError("Production promotion requires a verified local preview directory.")
+    preview_target_path = Path(preview["targetDir"])
+    if deploy.paths_overlap(preview_target_path, prod_dir):
+        raise ValueError("Production target directory must not overlap the preview target directory.")
+    try:
+        preview_check = deploy.build_manifest(preview_target_path)
+    except ValueError as error:
+        raise ValueError(
+            f"Production promotion blocked: recorded preview directory failed verification ({error})."
+        ) from None
+    if preview_check["buildDigest"] != expected_digest:
+        raise ValueError(
+            "Production promotion blocked: recorded preview directory no longer matches verified preview digest."
+        )
 
     effective_commit = commit_sha if commit_sha is not None else preview["commitSha"]
-    target_changed = False
-    if prod_dir is not None:
-        target_changed = deploy.mirror_static_site(source_dir, prod_dir, expected_digest)
+    target_changed = deploy.mirror_static_site(source_dir, prod_dir, expected_digest)
 
     production_stage = {
         "verified": True,
@@ -1122,29 +1117,26 @@ def deploy_promote(
         and (date_str is None or existing_record["production"]["date"] == chosen_date)
     )
 
-    location_parts = []
+    location_text = f"`{resolved_prod_dir}`"
     if prod_url:
-        location_parts.append(prod_url)
-    if resolved_prod_dir:
-        location_parts.append(f"`{resolved_prod_dir}`")
-    location_text = ", ".join(location_parts)
-    commit_text = f" from commit `{effective_commit}`" if effective_commit else ""
+        location_text += f", unverified URL reference: {prod_url}"
+    commit_text = f" (supplied commit `{effective_commit}`)" if effective_commit else ""
     handoff_content = (
         "# Latest handoff\n\n"
         f"- Date: {chosen_date}\n"
-        f"- Last verified result: Promoted verified static build `{expected_digest}` ({manifest['fileCount']} file(s), {manifest['totalBytes']} bytes){commit_text} to production ({location_text}).\n"
+        f"- Last verified result: Staged verified local static build `{expected_digest}` ({manifest['fileCount']} file(s), {manifest['totalBytes']} bytes){commit_text} in the local production directory ({location_text}).\n"
         f"- Evidence: Matched verified preview digest `{preview['buildDigest']}` in `10 Projects/{slug}/DEPLOY.json` and read back production target.\n"
-        f"- Decisions: Switched production to preview-verified digest `{expected_digest}`.\n"
+        f"- Decisions: Staged the local production directory at preview-verified digest `{expected_digest}`.\n"
         "- Open questions or blockers: None.\n"
         f"- Next action: Smoke-check production ({location_text}) and record any post-release follow-up.\n\n"
         "Keep earlier handoffs as dated files when they are needed for history.\n"
     )
 
-    archived_path, handoff_updated = _write_deploy_handoff(root, slug, handoff_content, date_str is not None)
     record_updated = False
     if not same_production:
         write_verified_text(record_file, record_payload, overwrite=True)
         record_updated = True
+    archived_path, handoff_updated = _write_deploy_handoff(root, slug, handoff_content, date_str is not None)
 
     return {
         "stage": "production",
@@ -1476,8 +1468,8 @@ def main(argv=None):
     cli.add_argument("root", type=Path)
     cli.add_argument("slug")
     cli.add_argument("--source", type=Path, required=True, help="built static site directory outside the synced workspace")
-    cli.add_argument("--preview-dir", type=Path, help="optional local preview output directory outside the workspace")
-    cli.add_argument("--preview-url", help="optional HTTPS preview URL without credentials")
+    cli.add_argument("--preview-dir", type=Path, help="local preview output directory outside the workspace")
+    cli.add_argument("--preview-url", help="optional unverified HTTPS preview reference")
     cli.add_argument("--commit", help="optional 40-char Git commit SHA for traceability")
     cli.add_argument("--date", help="ISO date YYYY-MM-DD")
     cli.add_argument("--json", action="store_true")
@@ -1487,8 +1479,8 @@ def main(argv=None):
     cli.add_argument("slug")
     cli.add_argument("--source", type=Path, required=True, help="built static site directory matching the verified preview")
     cli.add_argument("--digest", required=True, help="expected 64-char SHA-256 build digest from deploy-preview")
-    cli.add_argument("--prod-dir", type=Path, help="optional local production directory outside the workspace")
-    cli.add_argument("--prod-url", help="optional HTTPS production URL without credentials")
+    cli.add_argument("--prod-dir", type=Path, help="local production directory outside the workspace")
+    cli.add_argument("--prod-url", help="optional unverified HTTPS production reference")
     cli.add_argument("--commit", help="optional 40-char Git commit SHA to cross-check against preview")
     cli.add_argument("--date", help="ISO date YYYY-MM-DD")
     cli.add_argument("--json", action="store_true")

@@ -56,6 +56,10 @@ def _check_forbidden_component(name, rel_path):
         raise ValueError(f"Refusing to publish key or credential file: {rel_path}")
 
 
+def _raise_walk_error(error):
+    raise error
+
+
 def build_manifest(source_dir):
     if source_dir.is_symlink() or not source_dir.is_dir():
         raise ValueError(f"Expected a real static site directory: {source_dir}")
@@ -65,7 +69,7 @@ def build_manifest(source_dir):
 
     files = {}
     total_bytes = 0
-    for dirpath, dirnames, filenames in os.walk(source_dir, topdown=True, followlinks=False):
+    for dirpath, dirnames, filenames in os.walk(source_dir, topdown=True, followlinks=False, onerror=_raise_walk_error):
         current = Path(dirpath)
         dirnames.sort()
         filenames.sort()
@@ -107,7 +111,7 @@ def build_manifest(source_dir):
 
 
 def _copy_tree_regular(source_dir, dest_dir):
-    for dirpath, dirnames, filenames in os.walk(source_dir, topdown=True, followlinks=False):
+    for dirpath, dirnames, filenames in os.walk(source_dir, topdown=True, followlinks=False, onerror=_raise_walk_error):
         current = Path(dirpath)
         rel_dir = current.relative_to(source_dir)
         out_dir = dest_dir / rel_dir
@@ -133,13 +137,10 @@ def mirror_static_site(source_dir, target_dir, expected_digest):
     if target_dir.exists() and not target_dir.is_dir():
         raise ValueError(f"Deploy target exists and is not a directory: {target_dir}")
 
-    if target_dir.exists():
-        try:
-            existing_manifest = build_manifest(target_dir)
-            if existing_manifest["buildDigest"] == expected_digest:
-                return False
-        except ValueError:
-            pass
+    if target_dir.exists() and any(target_dir.iterdir()):
+        # A nonempty target must itself be a static site before replacing it.
+        if build_manifest(target_dir)["buildDigest"] == expected_digest:
+            return False
 
     stage_dir = Path(tempfile.mkdtemp(prefix=".aiwa-deploy-stage-", dir=target_dir.parent))
     backup_dir = None
@@ -160,10 +161,13 @@ def mirror_static_site(source_dir, target_dir, expected_digest):
             if verified["buildDigest"] != expected_digest:
                 raise ValueError("Post-switch static site readback digest mismatch.")
         except Exception:
-            if target_dir.exists() and not target_dir.is_symlink():
-                shutil.rmtree(target_dir, ignore_errors=True)
+            if stage_dir is None:
+                shutil.rmtree(target_dir)
             if backup_dir is not None and backup_dir.exists():
-                backup_dir.rename(target_dir)
+                try:
+                    backup_dir.rename(target_dir)
+                except OSError as error:
+                    raise OSError(f"Could not restore the previous site; backup retained at {backup_dir}") from error
                 backup_dir = None
             raise
         if backup_dir is not None and backup_dir.exists():
@@ -173,8 +177,6 @@ def mirror_static_site(source_dir, target_dir, expected_digest):
     finally:
         if stage_dir is not None and stage_dir.exists():
             shutil.rmtree(stage_dir, ignore_errors=True)
-        if backup_dir is not None and backup_dir.exists():
-            shutil.rmtree(backup_dir, ignore_errors=True)
 
 
 def _validate_stage_record(stage, name):

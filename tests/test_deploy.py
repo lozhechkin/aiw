@@ -186,6 +186,60 @@ class StaticDeployTests(unittest.TestCase):
         self.assertFalse(promo2_data["targetChanged"])
         self.assertIsNone(promo2_data["archivedHandoff"])
 
+    def test_remote_only_targets_cannot_supply_local_evidence(self):
+        self.assertEqual(self.call("setup", self.root, "site").returncode, 0)
+        source = self.temp / "build"
+        write_site(source)
+        digest = deploy.build_manifest(source)["buildDigest"]
+        args = [self.root, "site", "--source", source]
+        project = self.root / "10 Projects" / "site"
+        handoff = (project / "HANDOFF.md").read_bytes()
+        preview = self.call("deploy-preview", *args, "--preview-url", "https://example.com")
+        self.assertEqual(preview.returncode, 1)
+        self.assertFalse((project / "DEPLOY.json").exists())
+        self.assertEqual((project / "HANDOFF.md").read_bytes(), handoff)
+        self.assertEqual(self.call("deploy-preview", *args, "--preview-dir", self.temp / "preview").returncode, 0)
+        promote = ["deploy-promote", *args, "--digest", digest]
+        self.assertEqual(self.call(*promote, "--prod-url", "https://example.com").returncode, 1)
+        record_file = project / "DEPLOY.json"
+        record = json.loads(record_file.read_text())
+        record["preview"].update(targetDir=None, url="https://example.com")
+        record_file.write_text(json.dumps(record))
+        target = self.temp / "production"
+        self.assertEqual(self.call(*promote, "--prod-dir", target).returncode, 1)
+        self.assertFalse(target.exists())
+
+    def test_failed_switch_and_restore_keep_previous_directory(self):
+        source = self.temp / "build"
+        target = self.temp / "serve"
+        write_site(source, "New")
+        write_site(target, "Existing")
+        digest = deploy.build_manifest(source)["buildDigest"]
+        original = (target / "index.html").read_bytes()
+        rename = Path.rename
+
+        def fail_switch_and_restore(path, destination):
+            if destination == target:
+                raise OSError("simulated rename failure")
+            return rename(path, destination)
+
+        with patch.object(Path, "rename", fail_switch_and_restore):
+            with self.assertRaisesRegex(OSError, "backup retained"):
+                deploy.mirror_static_site(source, target, digest)
+        backup, = self.temp.glob(".aiwa-deploy-backup-*")
+        self.assertEqual((backup / "index.html").read_bytes(), original)
+
+    def test_non_site_target_is_preserved(self):
+        source = self.temp / "build"
+        target = self.temp / "other"
+        write_site(source)
+        target.mkdir()
+        notes = target / "notes.txt"
+        notes.write_text("keep")
+        with self.assertRaisesRegex(ValueError, "index.html"):
+            deploy.mirror_static_site(source, target, deploy.build_manifest(source)["buildDigest"])
+        self.assertEqual(notes.read_text(), "keep")
+
     def test_security_guards_and_rollback_and_check_validation(self):
         self.assertEqual(self.call("setup", self.root, "site").returncode, 0)
         build_dir = self.temp / "dist"
