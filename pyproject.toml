@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aiwa"
+dynamic = ["version"]
+description = "Local, file-based workspace CLI for AI-assisted projects."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.9"
+
+[project.scripts]
+aiwa = "aiworkspace:main"
+
+[tool.setuptools]
+py-modules = ["aiworkspace", "deploy", "integrations", "markdown_docs"]
+packages = ["aiwa_templates"]
+include-package-data = true
+
+[tool.setuptools.package-dir]
+aiwa_templates = "templates"
+
+[tool.setuptools.dynamic]
+version = { attr = "aiworkspace.VERSION" }
+
+[tool.setuptools.package-data]
+aiwa_templates = ["*.md"]
