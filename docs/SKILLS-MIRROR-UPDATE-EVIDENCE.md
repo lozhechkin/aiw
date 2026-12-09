@@ -3,11 +3,11 @@
 - **Source handoff PR:** https://github.com/lozhechkin/aiw/pull/63
 - **Pinned request head SHA:** `77601cf35069e8e05ea80f8e00d93e60ca3e01ec`
 - **Designated receiver:** `antigravity`
-- **Verified single `WP58 ACK` prior to this commit:** https://github.com/lozhechkin/aiw/pull/63#issuecomment-7556484290 (`WP58 ACK 77601cf35069e8e05ea80f8e00d93e60ca3e01ec`)
+- **Acknowledgment of the pinned request:** https://github.com/lozhechkin/aiw/pull/63#issuecomment-7556484290 (`WP58 ACK 77601cf35069e8e05ea80f8e00d93e60ca3e01ec`)
 - **Reusable implementation:** `skills_mirror.py` (registered in `pyproject.toml` `py-modules`)
 - **Automated regression suite:** `tests/test_skills_mirror_update.py`
 
-This commit predates the `WP58 RESULT` comment on PR #63 and is prepared for return via `WP58 RESULT 77601cf35069e8e05ea80f8e00d93e60ca3e01ec <result-commit-sha>`.
+The original implementation was committed on 2026-12-09 at 16:41:46 UTC as `ccb335be9c494307d3676592215808a03d6e1ae4`. At 16:44:57 UTC the receiver posted the result on PR #63, linking request `77601cf35069e8e05ea80f8e00d93e60ca3e01ec` to that implementation. The fixture recovery and concurrent-writer checks were added afterward. [Published WP58 RESULT](https://github.com/lozhechkin/aiw/pull/63#issuecomment-7558700041)
 
 ## Design summary
 
