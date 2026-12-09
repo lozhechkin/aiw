@@ -215,6 +215,38 @@ def verify_skills_bundle(bundle_dir):
     if not isinstance(files_map, dict) or not files_map:
         raise ValueError("Skills bundle manifest must include a non-empty files map.")
 
+    skills_list = manifest.get("skills")
+    if not isinstance(skills_list, list) or not skills_list:
+        raise ValueError("Skills bundle manifest must include a non-empty skills list.")
+    seen_skills = set()
+    skills_files_union = set()
+    for skill in skills_list:
+        if not isinstance(skill, dict):
+            raise ValueError("Invalid skill entry in skills bundle manifest.")
+        sname = skill.get("name")
+        if not isinstance(sname, str) or not SKILL_NAME_RE.fullmatch(sname):
+            raise ValueError(f"Invalid skill name in skills bundle manifest: {sname!r}")
+        if sname in seen_skills:
+            raise ValueError(f"Duplicate skill entry in skills bundle manifest: {sname}")
+        seen_skills.add(sname)
+        expected_entry = f"{sname}/SKILL.md"
+        if skill.get("entry") != expected_entry or expected_entry not in files_map:
+            raise ValueError(f"Skill entry must match {expected_entry} in bundle manifest.")
+        sfiles = skill.get("files")
+        if not isinstance(sfiles, list) or not sfiles or any(not isinstance(item, str) for item in sfiles):
+            raise ValueError(f"Skill {sname} must list its files in bundle manifest.")
+        if len(sfiles) != len(set(sfiles)):
+            raise ValueError(f"Duplicate file path in manifest skills record for {sname}.")
+        prefix = f"{sname}/"
+        for rel in sfiles:
+            if not rel.startswith(prefix) or rel not in files_map:
+                raise ValueError(f"Invalid or unlisted file {rel!r} in manifest skills record for {sname}.")
+        if expected_entry not in sfiles:
+            raise ValueError(f"Skill {sname} manifest files list must include {expected_entry}.")
+        skills_files_union.update(sfiles)
+    if skills_files_union != set(files_map):
+        raise ValueError("Skills bundle manifest skills list does not match files map.")
+
     for rel, meta in sorted(files_map.items()):
         _validate_rel_posix_path(rel)
         if not isinstance(meta, dict):
@@ -275,24 +307,37 @@ def _read_install_state(target_dir):
         or not isinstance(data.get("installedFiles"), dict)
     ):
         raise ValueError(f"Unsupported install state format: {state_file}")
+    _validate_revision(data.get("revision"))
+    bundle_digest = data.get("bundleDigest")
+    if not isinstance(bundle_digest, str) or not SHA256_RE.fullmatch(bundle_digest):
+        raise ValueError(f"Unsupported install state format: {state_file}")
+    for rel, sha in data["installedFiles"].items():
+        _validate_rel_posix_path(rel)
+        if not isinstance(sha, str) or not SHA256_RE.fullmatch(sha):
+            raise ValueError(f"Unsupported install state format: {state_file}")
     return data
 
 
 def _ensure_no_symlink_components(base_dir, rel_posix):
     current = base_dir
-    for part in PurePosixPath(rel_posix).parts:
+    parts = PurePosixPath(rel_posix).parts
+    for idx, part in enumerate(parts):
         current = current / part
         if current.is_symlink():
             raise ValueError(f"Refusing to write through a symlink in install target: {current}")
+        if idx < len(parts) - 1 and current.exists() and not current.is_dir():
+            raise ValueError(f"Install destination parent is not a directory: {current}")
 
 
 def install_skills_bundle(bundle_dir, target_dir, dry_run=False):
     """Install or update a verified skills bundle locally, preserving user-modified files."""
     manifest = verify_skills_bundle(bundle_dir)
-    if target_dir.is_symlink():
-        raise ValueError(f"Install target directory cannot be a symlink: {target_dir}")
-    if target_dir.exists() and not target_dir.is_dir():
-        raise ValueError(f"Install target exists and is not a directory: {target_dir}")
+    # Check each ancestor explicitly, including when some directories do not yet exist.
+    for directory in (*reversed(target_dir.absolute().parents), target_dir):
+        if directory.is_symlink():
+            raise ValueError(f"Install target directory or parent cannot be a symlink: {directory}")
+        if directory.exists() and not directory.is_dir():
+            raise ValueError(f"Install destination path is not a directory: {directory}")
     if _paths_overlap(bundle_dir, target_dir):
         raise ValueError("Install target directory must not overlap the source bundle directory.")
 
