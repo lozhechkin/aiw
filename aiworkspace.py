@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 
+import deploy
 import integrations
 
 VERSION = "0.2.0"
@@ -356,6 +357,7 @@ def _validate_workspace(root):
         for name in PROJECT_FILES:
             require_file(project / name)
         project_repository(project)
+        deploy.read_deploy_record(project)
         count += 1
     active_project(root)
     return count
@@ -874,6 +876,294 @@ def format_summary_text(data):
     return "\n".join(lines)
 
 
+def _check_archive_dir_ready(root, slug):
+    archive_dir = root / "90 Archive" / slug
+    if archive_dir.is_symlink() or (archive_dir.exists() and not archive_dir.is_dir()):
+        raise ValueError(f"Expected a real directory: {archive_dir}")
+
+
+def _write_deploy_handoff(root, slug, content, date_str_explicit):
+    handoff_file = root / "10 Projects" / slug / "HANDOFF.md"
+    require_file(handoff_file)
+    existing_content = handoff_file.read_text(encoding="utf-8")
+    existing_fields = _parse_handoff_text(existing_content)
+    expected_fields = _parse_handoff_text(content)
+    prior_date = existing_fields["Date"]
+    same_handoff = existing_content == content
+    if not date_str_explicit and ISO_DATE.fullmatch(prior_date):
+        same_handoff = existing_content == content.replace(
+            f"- Date: {expected_fields['Date']}\n", f"- Date: {prior_date}\n", 1
+        )
+    if same_handoff:
+        return None, False
+    has_meaningful_handoff = (
+        bool(existing_fields["Last verified result"])
+        or any(existing_fields[k] for k in HANDOFF_KEYS if k != "Date")
+        or existing_content.strip() != template("HANDOFF.md").strip()
+    )
+    archived_path = None
+    if has_meaningful_handoff:
+        archived_path, _ = _write_handoff_archive(root, slug, existing_content, existing_fields)
+    write_verified_text(handoff_file, content, overwrite=True)
+    return archived_path, True
+
+
+def deploy_preview(
+    root,
+    slug,
+    source_dir,
+    preview_dir=None,
+    preview_url=None,
+    commit_sha=None,
+    date_str=None,
+):
+    project_slug(slug)
+    if preview_dir is None and preview_url is None:
+        raise ValueError("Provide at least one preview target via --preview-dir or --preview-url.")
+    if preview_url is not None:
+        deploy.validate_https_url(preview_url, label="preview URL")
+    if commit_sha is not None:
+        deploy.validate_commit_sha(commit_sha)
+    chosen_date = validate_iso_date(date_str) if date_str is not None else datetime.date.today().isoformat()
+
+    _validate_workspace(root)
+    project = root / "10 Projects" / slug
+    if not project.exists():
+        raise ValueError(f"Project does not exist: {slug}")
+    require_directory(project)
+    require_file(project / "HANDOFF.md")
+    _check_archive_dir_ready(root, slug)
+
+    deploy.ensure_outside_workspace(root, source_dir, "source directory")
+    resolved_preview_dir = None
+    if preview_dir is not None:
+        deploy.ensure_outside_workspace(root, preview_dir, "preview directory")
+        resolved_preview_dir = str(preview_dir.resolve())
+
+    manifest = deploy.build_manifest(source_dir)
+    digest = manifest["buildDigest"]
+    existing_record = deploy.read_deploy_record(project)
+
+    target_changed = False
+    if preview_dir is not None:
+        target_changed = deploy.mirror_static_site(source_dir, preview_dir, digest)
+
+    preview_stage = {
+        "verified": True,
+        "date": chosen_date,
+        "buildDigest": digest,
+        "fileCount": manifest["fileCount"],
+        "totalBytes": manifest["totalBytes"],
+        "commitSha": commit_sha,
+        "targetDir": resolved_preview_dir,
+        "url": preview_url,
+    }
+    record = deploy.validate_deploy_record(
+        {
+            "schemaVersion": deploy.DEPLOY_SCHEMA_VERSION,
+            "slug": slug,
+            "preview": preview_stage,
+            "production": existing_record["production"] if existing_record else None,
+        },
+        slug,
+    )
+    record_file = project / "DEPLOY.json"
+    record_payload = deploy.format_deploy_record(record)
+    same_preview = (
+        existing_record is not None
+        and existing_record.get("preview") is not None
+        and {k: v for k, v in existing_record["preview"].items() if k != "date"}
+        == {k: v for k, v in preview_stage.items() if k != "date"}
+        and (date_str is None or existing_record["preview"]["date"] == chosen_date)
+    )
+
+    location_parts = []
+    if preview_url:
+        location_parts.append(preview_url)
+    if resolved_preview_dir:
+        location_parts.append(f"`{resolved_preview_dir}`")
+    location_text = ", ".join(location_parts)
+    commit_text = f" from commit `{commit_sha}`" if commit_sha else ""
+    handoff_content = (
+        "# Latest handoff\n\n"
+        f"- Date: {chosen_date}\n"
+        f"- Last verified result: Verified static preview deploy digest `{digest}` ({manifest['fileCount']} file(s), {manifest['totalBytes']} bytes){commit_text} at {location_text}.\n"
+        f"- Evidence: Read back `10 Projects/{slug}/DEPLOY.json` and static build manifest (`{digest}`).\n"
+        f"- Decisions: Preview build `{digest}` verified prior to production switch.\n"
+        "- Open questions or blockers: Production switch not yet promoted for this build digest.\n"
+        f"- Next action: Inspect preview ({location_text}) and promote with `deploy-promote {slug} --digest {digest}`.\n\n"
+        "Keep earlier handoffs as dated files when they are needed for history.\n"
+    )
+
+    archived_path, handoff_updated = _write_deploy_handoff(root, slug, handoff_content, date_str is not None)
+    record_updated = False
+    if not same_preview or not record_file.exists():
+        write_verified_text(record_file, record_payload, overwrite=True)
+        record_updated = True
+
+    return {
+        "stage": "preview",
+        "project": slug,
+        "verified": True,
+        "buildDigest": digest,
+        "fileCount": manifest["fileCount"],
+        "totalBytes": manifest["totalBytes"],
+        "commitSha": commit_sha,
+        "targetDir": resolved_preview_dir,
+        "url": preview_url,
+        "updated": target_changed or record_updated or handoff_updated,
+        "targetChanged": target_changed,
+        "recordFile": str(record_file),
+        "archivedHandoff": str(archived_path) if archived_path is not None else None,
+    }
+
+
+def deploy_promote(
+    root,
+    slug,
+    source_dir,
+    expected_digest,
+    prod_dir=None,
+    prod_url=None,
+    commit_sha=None,
+    date_str=None,
+):
+    project_slug(slug)
+    deploy.validate_digest(expected_digest)
+    if prod_dir is None and prod_url is None:
+        raise ValueError("Provide at least one production target via --prod-dir or --prod-url.")
+    if prod_url is not None:
+        deploy.validate_https_url(prod_url, label="production URL")
+    if commit_sha is not None:
+        deploy.validate_commit_sha(commit_sha)
+    chosen_date = validate_iso_date(date_str) if date_str is not None else datetime.date.today().isoformat()
+
+    _validate_workspace(root)
+    project = root / "10 Projects" / slug
+    if not project.exists():
+        raise ValueError(f"Project does not exist: {slug}")
+    require_directory(project)
+    require_file(project / "HANDOFF.md")
+    _check_archive_dir_ready(root, slug)
+
+    deploy.ensure_outside_workspace(root, source_dir, "source directory")
+    resolved_prod_dir = None
+    if prod_dir is not None:
+        deploy.ensure_outside_workspace(root, prod_dir, "production directory")
+        resolved_prod_dir = str(prod_dir.resolve())
+
+    existing_record = deploy.read_deploy_record(project)
+    if existing_record is None or existing_record.get("preview") is None:
+        raise ValueError(
+            "Production promotion blocked: run and verify deploy-preview before switching production."
+        )
+    preview = existing_record["preview"]
+    if preview["buildDigest"] != expected_digest:
+        raise ValueError(
+            f"Production promotion blocked: requested digest {expected_digest} does not match "
+            f"verified preview digest {preview['buildDigest']}."
+        )
+    if commit_sha is not None and preview["commitSha"] is not None and commit_sha != preview["commitSha"]:
+        raise ValueError(
+            "Production promotion blocked: commit SHA does not match the verified preview commit."
+        )
+
+    manifest = deploy.build_manifest(source_dir)
+    if manifest["buildDigest"] != expected_digest:
+        raise ValueError(
+            "Production promotion blocked: source build directory changed after preview verification."
+        )
+    if preview["targetDir"] is not None:
+        preview_target_path = Path(preview["targetDir"])
+        if prod_dir is not None and deploy.paths_overlap(preview_target_path, prod_dir):
+            raise ValueError("Production target directory must not overlap the preview target directory.")
+        try:
+            preview_check = deploy.build_manifest(preview_target_path)
+        except ValueError as error:
+            raise ValueError(
+                f"Production promotion blocked: recorded preview directory failed verification ({error})."
+            ) from None
+        if preview_check["buildDigest"] != expected_digest:
+            raise ValueError(
+                "Production promotion blocked: recorded preview directory no longer matches verified preview digest."
+            )
+
+    effective_commit = commit_sha if commit_sha is not None else preview["commitSha"]
+    target_changed = False
+    if prod_dir is not None:
+        target_changed = deploy.mirror_static_site(source_dir, prod_dir, expected_digest)
+
+    production_stage = {
+        "verified": True,
+        "date": chosen_date,
+        "buildDigest": expected_digest,
+        "previewDigest": preview["buildDigest"],
+        "fileCount": manifest["fileCount"],
+        "totalBytes": manifest["totalBytes"],
+        "commitSha": effective_commit,
+        "targetDir": resolved_prod_dir,
+        "url": prod_url,
+    }
+    record = deploy.validate_deploy_record(
+        {
+            "schemaVersion": deploy.DEPLOY_SCHEMA_VERSION,
+            "slug": slug,
+            "preview": preview,
+            "production": production_stage,
+        },
+        slug,
+    )
+    record_file = project / "DEPLOY.json"
+    record_payload = deploy.format_deploy_record(record)
+    same_production = (
+        existing_record.get("production") is not None
+        and {k: v for k, v in existing_record["production"].items() if k != "date"}
+        == {k: v for k, v in production_stage.items() if k != "date"}
+        and (date_str is None or existing_record["production"]["date"] == chosen_date)
+    )
+
+    location_parts = []
+    if prod_url:
+        location_parts.append(prod_url)
+    if resolved_prod_dir:
+        location_parts.append(f"`{resolved_prod_dir}`")
+    location_text = ", ".join(location_parts)
+    commit_text = f" from commit `{effective_commit}`" if effective_commit else ""
+    handoff_content = (
+        "# Latest handoff\n\n"
+        f"- Date: {chosen_date}\n"
+        f"- Last verified result: Promoted verified static build `{expected_digest}` ({manifest['fileCount']} file(s), {manifest['totalBytes']} bytes){commit_text} to production ({location_text}).\n"
+        f"- Evidence: Matched verified preview digest `{preview['buildDigest']}` in `10 Projects/{slug}/DEPLOY.json` and read back production target.\n"
+        f"- Decisions: Switched production to preview-verified digest `{expected_digest}`.\n"
+        "- Open questions or blockers: None.\n"
+        f"- Next action: Smoke-check production ({location_text}) and record any post-release follow-up.\n\n"
+        "Keep earlier handoffs as dated files when they are needed for history.\n"
+    )
+
+    archived_path, handoff_updated = _write_deploy_handoff(root, slug, handoff_content, date_str is not None)
+    record_updated = False
+    if not same_production:
+        write_verified_text(record_file, record_payload, overwrite=True)
+        record_updated = True
+
+    return {
+        "stage": "production",
+        "project": slug,
+        "verified": True,
+        "buildDigest": expected_digest,
+        "previewDigest": preview["buildDigest"],
+        "fileCount": manifest["fileCount"],
+        "totalBytes": manifest["totalBytes"],
+        "commitSha": effective_commit,
+        "targetDir": resolved_prod_dir,
+        "url": prod_url,
+        "updated": target_changed or record_updated or handoff_updated,
+        "targetChanged": target_changed,
+        "recordFile": str(record_file),
+        "archivedHandoff": str(archived_path) if archived_path is not None else None,
+    }
+
+
 def review_handoff(root, slug, number, repository=None, question=None):
     project_slug(slug)
     if number < 1:
@@ -1182,6 +1472,27 @@ def main(argv=None):
     cli.add_argument("--date", help="ISO date YYYY-MM-DD")
     cli.add_argument("--json", action="store_true")
 
+    cli = sub.add_parser("deploy-preview", help="verify and stage a static site preview build and record proof in DEPLOY.json")
+    cli.add_argument("root", type=Path)
+    cli.add_argument("slug")
+    cli.add_argument("--source", type=Path, required=True, help="built static site directory outside the synced workspace")
+    cli.add_argument("--preview-dir", type=Path, help="optional local preview output directory outside the workspace")
+    cli.add_argument("--preview-url", help="optional HTTPS preview URL without credentials")
+    cli.add_argument("--commit", help="optional 40-char Git commit SHA for traceability")
+    cli.add_argument("--date", help="ISO date YYYY-MM-DD")
+    cli.add_argument("--json", action="store_true")
+
+    cli = sub.add_parser("deploy-promote", help="promote a static site build to production only after matching preview proof")
+    cli.add_argument("root", type=Path)
+    cli.add_argument("slug")
+    cli.add_argument("--source", type=Path, required=True, help="built static site directory matching the verified preview")
+    cli.add_argument("--digest", required=True, help="expected 64-char SHA-256 build digest from deploy-preview")
+    cli.add_argument("--prod-dir", type=Path, help="optional local production directory outside the workspace")
+    cli.add_argument("--prod-url", help="optional HTTPS production URL without credentials")
+    cli.add_argument("--commit", help="optional 40-char Git commit SHA to cross-check against preview")
+    cli.add_argument("--date", help="ISO date YYYY-MM-DD")
+    cli.add_argument("--json", action="store_true")
+
     args = parser.parse_args(argv)
     try:
         if args.command == "docs-read":
@@ -1278,6 +1589,35 @@ def main(argv=None):
                 print(json.dumps(report_data, indent=2, ensure_ascii=False))
             else:
                 print(markdown, end="")
+        elif args.command == "deploy-preview":
+            result = deploy_preview(
+                root,
+                args.slug,
+                args.source.expanduser(),
+                preview_dir=args.preview_dir.expanduser() if args.preview_dir else None,
+                preview_url=args.preview_url,
+                commit_sha=args.commit,
+                date_str=args.date,
+            )
+            if args.json:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            else:
+                print(f"Static preview verified: {result['buildDigest']} ({result['project']})")
+        elif args.command == "deploy-promote":
+            result = deploy_promote(
+                root,
+                args.slug,
+                args.source.expanduser(),
+                args.digest,
+                prod_dir=args.prod_dir.expanduser() if args.prod_dir else None,
+                prod_url=args.prod_url,
+                commit_sha=args.commit,
+                date_str=args.date,
+            )
+            if args.json:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            else:
+                print(f"Static production promoted: {result['buildDigest']} ({result['project']})")
         else:
             check(root)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
