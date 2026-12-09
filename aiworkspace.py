@@ -748,6 +748,56 @@ def check_github_remote(url):
         )
 
 
+def _inspect_deploy_stage(stage):
+    if stage is None:
+        return None
+    target_dir = stage.get("targetDir")
+    local_status = "none"
+    if target_dir is not None:
+        try:
+            manifest = deploy.build_manifest(Path(target_dir))
+            local_status = "verified" if manifest["buildDigest"] == stage["buildDigest"] else "drifted"
+        except (OSError, ValueError):
+            local_status = "invalid"
+    return {
+        "date": stage["date"],
+        "buildDigest": stage["buildDigest"],
+        "commitSha": stage.get("commitSha"),
+        "targetDir": target_dir,
+        "url": stage.get("url"),
+        "localVerified": stage["localVerified"],
+        "urlVerified": stage["urlVerified"],
+        "localStatus": local_status,
+    }
+
+
+def _summarize_deploy_status(project):
+    record = deploy.read_deploy_record(project)
+    if record is None:
+        return {
+            "configured": False,
+            "preview": None,
+            "production": None,
+            "inSync": False,
+            "pendingHandoff": None,
+        }
+    preview = _inspect_deploy_stage(record.get("preview"))
+    production = _inspect_deploy_stage(record.get("production"))
+    in_sync = (
+        preview is not None
+        and production is not None
+        and preview["buildDigest"] == production["buildDigest"]
+    )
+    pending = record.get("pendingHandoff")
+    return {
+        "configured": True,
+        "preview": preview,
+        "production": production,
+        "inSync": in_sync,
+        "pendingHandoff": pending.get("stage") if isinstance(pending, dict) else None,
+    }
+
+
 def doctor(root, workspace_parent, require_git=False, discover_drive=False,
            drive_search_root=None, github=None, check_remote=False):
     failures = []
@@ -768,6 +818,28 @@ def doctor(root, workspace_parent, require_git=False, discover_drive=False,
                     print(f"Checkout ({project.name}): {state} ({recorded})")
                     if not valid:
                         failures.append(f"Recorded checkout is invalid for {project.name}: {recorded}")
+                deploy_info = _summarize_deploy_status(project)
+                if deploy_info["configured"]:
+                    for stage_name in ("preview", "production"):
+                        stage = deploy_info[stage_name]
+                        if stage is None:
+                            continue
+                        short_digest = stage["buildDigest"][:12]
+                        print(
+                            f"Deploy {stage_name} ({project.name}): {short_digest} "
+                            f"(local={stage['localStatus']}, urlVerified={stage['urlVerified']})"
+                        )
+                        if stage["localStatus"] in ("drifted", "invalid"):
+                            failures.append(
+                                f"Recorded {stage_name} deploy target is {stage['localStatus']} "
+                                f"for {project.name}: {stage['targetDir']}"
+                            )
+                    if deploy_info["pendingHandoff"] is not None:
+                        pending_stage = deploy_info["pendingHandoff"]
+                        print(f"Deploy handoff pending recovery ({project.name}): {pending_stage}")
+                        failures.append(
+                            f"Interrupted {pending_stage} deploy handoff pending recovery for {project.name}."
+                        )
         except (OSError, ValueError) as error:
             failures.append(str(error))
     if workspace_parent is not None:
@@ -893,6 +965,7 @@ def workspace_summary(root):
             "active": project.name == selected,
             "repository": repo_url,
             "checkout": checkout_info,
+            "deploy": _summarize_deploy_status(project),
             "taskCounts": counts,
             "openTasks": [item for item in tasks if item["status"].lower() != "done"],
             "handoff": handoff,
@@ -950,9 +1023,26 @@ def format_summary_text(data):
         counts = proj["taskCounts"]
         last = proj["handoff"]["Last verified result"] or "pending"
         next_step = proj["handoff"]["Next action"] or "none"
+        deploy_info = proj.get("deploy")
+        deploy_suffix = ""
+        if deploy_info and deploy_info.get("configured"):
+            preview = deploy_info.get("preview")
+            prod = deploy_info.get("production")
+            if deploy_info.get("pendingHandoff"):
+                deploy_suffix = f" | deploy=recovery-pending({deploy_info['pendingHandoff']})"
+            elif (preview and preview["localStatus"] in ("drifted", "invalid")) or (
+                prod and prod["localStatus"] in ("drifted", "invalid")
+            ):
+                deploy_suffix = " | deploy=drifted"
+            elif prod is not None and deploy_info.get("inSync"):
+                deploy_suffix = f" | deploy=prod:{prod['buildDigest'][:12]}"
+            elif prod is not None and preview is not None:
+                deploy_suffix = f" | deploy=preview:{preview['buildDigest'][:12]}->prod:{prod['buildDigest'][:12]}"
+            elif preview is not None:
+                deploy_suffix = f" | deploy=preview-only:{preview['buildDigest'][:12]}"
         lines.append(
             f"- {proj['slug']}{marker}: open={counts['open']} in_progress={counts['in_progress']} "
-            f"in_review={counts['in_review']} done={counts['done']} | last={last} | next={next_step}"
+            f"in_review={counts['in_review']} done={counts['done']} | last={last} | next={next_step}{deploy_suffix}"
         )
     return "\n".join(lines)
 
@@ -2063,6 +2153,42 @@ def scheduled_report(root, include_github=False, write_inbox=False, output_path=
                 unverified.append(f"Project `{slug}` recorded Git checkout failed verification.")
             else:
                 unverified.append(f"Project `{slug}` has no machine-local Git checkout registered.")
+        deploy_info = proj.get("deploy")
+        if deploy_info and deploy_info.get("configured"):
+            if deploy_info.get("pendingHandoff"):
+                unverified.append(
+                    f"Project `{slug}` has an interrupted {deploy_info['pendingHandoff']} deploy handoff pending recovery."
+                )
+            for stage_name in ("preview", "production"):
+                stage = deploy_info.get(stage_name)
+                if stage is None:
+                    continue
+                short = stage["buildDigest"][:12]
+                if stage["localStatus"] == "verified":
+                    verified.append(f"Project `{slug}` local {stage_name} deploy verified (`{short}`).")
+                elif stage["localStatus"] in ("drifted", "invalid"):
+                    unverified.append(
+                        f"Project `{slug}` local {stage_name} deploy target failed verification ({stage['localStatus']})."
+                    )
+                if stage["url"]:
+                    if stage["urlVerified"]:
+                        verified.append(f"Project `{slug}` {stage_name} URL verified ({stage['url']}, `{short}`).")
+                    else:
+                        unverified.append(f"Project `{slug}` {stage_name} URL ({stage['url']}) was not fetched/verified.")
+            preview = deploy_info.get("preview")
+            prod = deploy_info.get("production")
+            if preview is not None and prod is None:
+                unverified.append(
+                    f"Project `{slug}` preview `{preview['buildDigest'][:12]}` is verified but not yet promoted to production."
+                )
+            elif preview is not None and prod is not None:
+                if deploy_info.get("inSync"):
+                    verified.append(f"Project `{slug}` preview and production digests match (`{prod['buildDigest'][:12]}`).")
+                else:
+                    unverified.append(
+                        f"Project `{slug}` preview `{preview['buildDigest'][:12]}` differs from production "
+                        f"`{prod['buildDigest'][:12]}` (promotion pending)."
+                    )
     queue_data = None
     if linked_repos:
         if include_github:
