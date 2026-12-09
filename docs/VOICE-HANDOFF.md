@@ -4,6 +4,18 @@ AIWA supports passing decisions and next steps from a short spoken session (`"AI
 
 ## Procedure
 
+You can record a verified voice handoff directly with the CLI (which enforces durable ID uniqueness, escaped-pipe Markdown formatting, partial-write recovery, prior-handoff archiving, and readback verification):
+
+```bash
+python3 aiworkspace.py voice-handoff "$workspace" demo \
+  --id VH-20261209-8d41c2f7 \
+  --decision "Store only verified summaries and the durable voice ID in project files." \
+  --next-action "Draft the static preview checklist in text chat." \
+  --json
+```
+
+If you are working from a client without shell access, follow the same rules manually:
+
 1. **Assign a durable voice session ID.**
    Include or generate a short, unique token for the spoken turn (for example, `VH-YYYYMMDD-<8-hex>` or a UUID) so a later text reader or retried delivery can match the exact handoff.
 2. **Check for an existing delivery before writing (idempotent retry guard).**
