@@ -22,6 +22,7 @@ import integrations
 import markdown_docs
 import status_cards
 import skills_bundle
+import workspace_ops
 
 VERSION = "0.5.0"
 PROJECT_SCHEMA_VERSION = 1
@@ -2840,6 +2841,25 @@ def main(argv=None):
     cli.add_argument("--search-root", type=Path)
     cli.add_argument("--json", action="store_true")
 
+    cli = sub.add_parser("discover-sync", help="discover local synced folders across cloud/sync providers without writing")
+    cli.add_argument("--search-root", type=Path, required=True, help="explicit directory to inspect for sync folders")
+    cli.add_argument("--provider", dest="providers", action="append", choices=workspace_ops.KNOWN_SYNC_PROVIDERS, help="filter by sync provider (repeatable)")
+    cli.add_argument("--json", action="store_true")
+
+    cli = sub.add_parser("milestones", help="summarize cross-project milestones, blockers, and dependencies without writing")
+    cli.add_argument("root", type=Path)
+    cli.add_argument("--project", dest="projects", required=True, action="append", help="selected project slug (repeatable)")
+    cli.add_argument("--scope", required=True, type=Path, help="verified local project classification mapping")
+    cli.add_argument("--milestone", help="optional milestone name filter")
+    cli.add_argument("--json", action="store_true")
+
+    cli = sub.add_parser("preview-verify", help="verify a static-site preview URL against expected markers or SHA-256 without writing")
+    cli.add_argument("root", type=Path)
+    cli.add_argument("--project", required=True, help="project with a verified preview record")
+    cli.add_argument("--scope", required=True, type=Path, help="verified local project classification mapping")
+    cli.add_argument("--build-dir", required=True, type=Path, help="expected public build directory")
+    cli.add_argument("--json", action="store_true")
+
     cli = sub.add_parser("setup", help="initialize a workspace and create or reuse one project")
     cli.add_argument("root", type=Path)
     cli.add_argument("slug")
@@ -3294,6 +3314,30 @@ def main(argv=None):
                     else:
                         print(f"{entry['error']} Path: {entry['path']}", file=sys.stderr)
             return 0 if all(entry["accessible"] for entry in drives) else 1
+        if args.command == "discover-sync":
+            folders = workspace_ops.discover_sync_folders(
+                search_root=args.search_root.expanduser() if args.search_root else None,
+                providers=args.providers,
+            )
+            if args.json:
+                print(json.dumps({"syncFolders": folders}, indent=2, ensure_ascii=False))
+            elif not folders:
+                print("No local synced folders detected.")
+            else:
+                for entry in folders:
+                    if entry["accessible"]:
+                        ws_note = f" (workspaces: {len(entry['workspaceCandidates'])})" if entry["workspaceCandidates"] else ""
+                        print(f"[{entry['provider']}] available: {entry['path']}{ws_note}")
+                    else:
+                        print(f"[{entry['provider']}] {entry['error']} Path: {entry['path']}", file=sys.stderr)
+            return 0 if all(entry["accessible"] for entry in folders) else 1
+        if args.command == "preview-verify":
+            result = workspace_ops.verify_project_preview(
+                args.root.expanduser(), args.project, workspace_ops.read_project_scope(args.scope.expanduser()),
+                args.build_dir.expanduser(),
+            )
+            print(json.dumps(result, indent=2) if args.json else f"Verified preview for {args.project}: {result['buildDigest']}")
+            return 0
         if args.command == "doctor":
             if args.check_remote and not args.github and not (args.json or args.hints):
                 raise ValueError("--check-remote requires --github.")
@@ -3376,6 +3420,9 @@ def main(argv=None):
         elif args.command == "summary":
             data = workspace_summary(root)
             print(json.dumps(data, indent=2, ensure_ascii=False) if args.json else format_summary_text(data))
+        elif args.command == "milestones":
+            rollup = workspace_ops.build_milestone_rollup(root, projects=args.projects, scope=workspace_ops.read_project_scope(args.scope.expanduser()), milestone_filter=args.milestone)
+            print(json.dumps(rollup, indent=2, ensure_ascii=False) if args.json else workspace_ops.render_milestone_markdown(rollup), end="" if not args.json else "\n")
         elif args.command == "start":
             data = start_session(root, args.slug)
             print(json.dumps(data, indent=2, ensure_ascii=False) if args.json else format_start_text(data))
