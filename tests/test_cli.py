@@ -487,6 +487,85 @@ class WorkspaceTest(unittest.TestCase):
         self.assertFalse(by_repo["example/denied"]["ok"])
         self.assertEqual(by_repo["example/open"]["pullRequests"][0]["headRefOid"], "e" * 40)
 
+    def test_task_table_examples_in_indented_and_fenced_code(self):
+        tasks = self.root / "TASKS.md"
+        tasks.parent.mkdir(parents=True, exist_ok=True)
+        rows = ["| Task | Owner | Evidence | Status | Next action |",
+                "| --- | --- | --- | --- | --- |",
+                "| Real | Owner | Test | Open | Review |"]
+        table = "\n".join(rows)
+        for indent in ("    ", "\t", "  \t"):
+            with self.subTest(indent=indent):
+                example = "\n".join(indent + row for row in rows)
+                tasks.write_text(
+                    f"{example}\n\n{indent}```\n\n"
+                    f"   ~~~~text\n{indent}~~~~\n{table}\n"
+                    f"~~~\n{table}\n~~~~ ~~~~\n{table}\n"
+                    f"  ~~~~~ \t\n{table}\n", encoding="utf-8")
+                items, counts = aiworkspace.parse_tasks(tasks)
+                self.assertEqual([item["task"] for item in items], ["Real"])
+                self.assertEqual(counts["open"], 1)
+
+    def test_parse_tasks_limits_to_task_schema_and_supports_escaped_pipes(self):
+        self.assertEqual(self.call("setup", self.root, "demo").returncode, 0)
+        tasks_file = self.root / "10 Projects" / "demo" / "TASKS.md"
+
+        # Shipped template still parses cleanly with zero real tasks
+        template_items, template_counts = aiworkspace.parse_tasks(tasks_file)
+        self.assertEqual(template_items, [])
+        self.assertEqual(
+            template_counts,
+            {"open": 0, "in_progress": 0, "in_review": 0, "done": 0, "other": 0},
+        )
+
+        # Fixture with two tasks, an escaped pipe in a task name, and separate notes tables
+        tasks_file.write_text(
+            "# Tasks\n\n"
+            "| Task | Owner | Evidence of completion | Status | Blocker or next action |\n"
+            "| :--- | --- | --- | :---: | ---: |\n"
+            "| Example | Owner | One verified result file | Open | Define the first small task |\n"
+            "| Parse `A \\| B` rows | AIWA | `tests/test_cli.py` | In Progress | Check notes \\| legend table |\n"
+            "| Verify template compatibility | Owner | `templates/TASKS.md` | Done | Completed |\n\n"
+            "## Notes\n\n"
+            "| Note | Owner | Reference | Status | Follow-up |\n"
+            "| --- | --- | --- | --- | --- |\n"
+            "| Non-task 5-column table | Team | Design doc | Open | Keep out of task counts |\n\n"
+            "| Command | Meaning |\n"
+            "| --- | --- |\n"
+            "| `aiwa-start` | Read project files |\n",
+            encoding="utf-8",
+        )
+        items, counts = aiworkspace.parse_tasks(tasks_file)
+        self.assertEqual(len(items), 2)
+        self.assertEqual(items[0], {
+            "task": "Parse `A | B` rows",
+            "owner": "AIWA",
+            "evidence": "`tests/test_cli.py`",
+            "status": "In Progress",
+            "nextAction": "Check notes | legend table",
+        })
+        self.assertEqual(items[1], {
+            "task": "Verify template compatibility",
+            "owner": "Owner",
+            "evidence": "`templates/TASKS.md`",
+            "status": "Done",
+            "nextAction": "Completed",
+        })
+        self.assertEqual(
+            counts,
+            {"open": 0, "in_progress": 1, "in_review": 0, "done": 1, "other": 0},
+        )
+
+        summary_res = self.call("summary", self.root, "--json")
+        self.assertEqual(summary_res.returncode, 0, summary_res.stderr)
+        summary_data = json.loads(summary_res.stdout)
+        self.assertEqual(summary_data["taskTotals"], counts)
+        self.assertEqual(len(summary_data["projects"][0]["openTasks"]), 1)
+        self.assertEqual(
+            summary_data["projects"][0]["openTasks"][0]["task"],
+            "Parse `A | B` rows",
+        )
+
     def test_scheduled_report_distinguishes_four_ci_states_and_preserves_partial_results(self):
         url_open = "https://github.com/example/open"
         url_denied = "https://github.com/example/denied"
