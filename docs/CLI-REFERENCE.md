@@ -16,7 +16,7 @@ See [QUICKSTART.md](QUICKSTART.md), [ONBOARDING.md](ONBOARDING.md), and [ARCHITE
 | `check` | Read-only | Validate workspace layout, project metadata, and active-project pointers |
 | `doctor` | Read-only | Diagnose local Python, Git, GitHub CLI, checkout, and Drive setup |
 | `discover-drive` | Read-only | Discover local Google Drive for desktop mount paths |
-| `discover-sync` | Read-only | Discover local synced folders across Google Drive, iCloud, OneDrive, Dropbox, and Syncthing |
+| `discover-sync` | Read-only | Inspect only the supplied `--search-root` and return relative sync folder locations |
 | `select` | Writes workspace | Record the default active project in `99 System/ACTIVE_PROJECT` |
 | `upgrade` | Writes workspace or previews with `--dry-run` | Upgrade an existing workspace layout without overwriting user project files |
 
@@ -41,7 +41,7 @@ See [RESUMPTION-REHEARSAL.md](RESUMPTION-REHEARSAL.md) and [SCHEDULED-REPORTS.md
 | `close` | Writes workspace | Run verified `aiwa-close`: update `TASKS.md`, archive and write `HANDOFF.md`, and run `check` |
 | `archive-handoff` | Writes workspace | Copy a verified project `HANDOFF.md` into `90 Archive/<slug>/` |
 | `summary` | Read-only | Summarize tasks, handoffs, and local checkouts across projects |
-| `milestones` | Read-only | Summarize cross-project milestones, blockers, and dependency cycles |
+| `milestones` | Read-only | Summarize selected `--project` entries using `--scope`; dependencies outside the selection appear anonymously |
 | `report` | Prints by default | Generate a cross-project report. Save with `--write-inbox` or `--output` |
 
 ## Task Management
@@ -100,7 +100,7 @@ See [STATIC-DEPLOY.md](STATIC-DEPLOY.md).
 | --- | --- | --- |
 | `deploy-preview` | Writes local evidence and optional preview directory | Verify a build and record preview evidence. Use `--verify-url` to read back an already published preview |
 | `deploy-promote` | Writes local evidence and optional production directory | Require matching preview proof, then stage locally or read back an already published site with `--verify-url` |
-| `preview-verify` | Read-only | Verify a static-site preview URL against expected markers or SHA-256 without writing |
+| `preview-verify` | Read-only | Verify the selected project’s previously verified preview against `--build-dir` and its recorded digest. Requires `--project` and `--scope` |
 
 ## Portable Skills Distribution
 
@@ -111,3 +111,5 @@ See [SKILLS-BUNDLE.md](SKILLS-BUNDLE.md).
 | `skills-bundle` | Writes bundle output | Build a deterministic portable skills bundle with a SHA-256 manifest |
 | `skills-install` | Preview or writes target dir | Install or update a verified portable skills bundle locally with conflict preservation |
 | `skills-mirror` | Prints by default | Render a verified skills bundle as Markdown. Save to a file with `--output` |
+
+For `milestones` and `preview-verify`, supply an existing local classification file with `--scope FILE`. Its JSON object maps each authorized project slug to a verified class, for example `{"demo":"public"}`. The operator selects authorized projects explicitly. The commands accept public and personal entries, reject conflicting passport labels, and skip unselected projects. Keep this file outside untrusted project edits.

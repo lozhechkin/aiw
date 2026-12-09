@@ -2,23 +2,16 @@
 
 from __future__ import annotations
 
-import hashlib
+import deploy
+import markdown_docs
 import json
 import os
 from pathlib import Path
 import re
-import urllib.error
-import urllib.parse
-import urllib.request
 
 KNOWN_SYNC_PROVIDERS = ("google-drive", "icloud", "onedrive", "dropbox", "syncthing")
 SLUG_RE = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", re.ASCII)
-SHA256_RE = re.compile(r"^[0-9a-f]{64}$", re.ASCII)
-DONE_STATUSES = {"done", "completed", "closed"}
 EMPTY_BLOCKERS = {"", "none", "none.", "-", "—"}
-LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
-DEFAULT_MAX_BYTES = 2 * 1024 * 1024
-DEFAULT_TIMEOUT = 15.0
 
 
 def _classify_sync_provider(entry: Path) -> str | None:
@@ -120,51 +113,27 @@ def discover_sync_folders(
         raise ValueError(f"Unknown sync provider(s): {', '.join(unknown)}")
 
     raw_candidates: list[tuple[str, Path]] = []
-    if search_root is not None:
-        if search_root.is_symlink() or not search_root.is_dir():
-            raise ValueError(f"Search root must be a real directory: {search_root}")
-        try:
-            entries = sorted(search_root.iterdir(), key=lambda p: p.name)
-        except OSError as exc:
-            return [{
-                "provider": "unknown",
-                "path": str(search_root),
-                "accessible": False,
-                "error": f"Cannot list search root ({exc.__class__.__name__}).",
-                "workspaceCandidates": [],
-            }]
-        for entry in entries:
-            if entry.is_symlink() or not entry.is_dir():
-                continue
-            provider = _classify_sync_provider(entry)
-            if provider is not None and provider in allowed:
-                raw_candidates.append((provider, entry))
-    else:
-        home = Path.home()
-        cloud_storage = home / "Library" / "CloudStorage"
-        if not cloud_storage.is_symlink() and cloud_storage.is_dir():
-            try:
-                for entry in sorted(cloud_storage.iterdir(), key=lambda p: p.name):
-                    if entry.is_symlink() or not entry.is_dir():
-                        continue
-                    provider = _classify_sync_provider(entry)
-                    if provider is not None and provider in allowed:
-                        raw_candidates.append((provider, entry))
-            except OSError:
-                pass
-        icloud_docs = home / "Library" / "Mobile Documents" / "com~apple~CloudDocs"
-        if "icloud" in allowed and not icloud_docs.is_symlink() and icloud_docs.is_dir():
-            raw_candidates.append(("icloud", icloud_docs))
-        try:
-            for entry in sorted(home.iterdir(), key=lambda p: p.name):
-                if entry.is_symlink() or not entry.is_dir():
-                    continue
-                provider = _classify_sync_provider(entry)
-                if provider is not None and provider in allowed:
-                    raw_candidates.append((provider, entry))
-        except OSError:
-            pass
-
+    if search_root is None:
+        raise ValueError("Select one sync search root explicitly.")
+    _check_path_ancestors(search_root)
+    if search_root.is_symlink() or not search_root.is_dir():
+        raise ValueError(f"Search root must be a real directory: {search_root}")
+    try:
+        entries = sorted(search_root.iterdir(), key=lambda p: p.name)
+    except OSError as exc:
+        return [{
+            "provider": "unknown",
+            "path": ".",
+            "accessible": False,
+            "error": f"Cannot list search root ({exc.__class__.__name__}).",
+            "workspaceCandidates": [],
+        }]
+    for entry in entries:
+        if entry.is_symlink() or not entry.is_dir():
+            continue
+        provider = _classify_sync_provider(entry)
+        if provider is not None and provider in allowed:
+            raw_candidates.append((provider, entry))
     results: list[dict] = []
     seen_paths: set[str] = set()
     for provider, candidate in raw_candidates:
@@ -172,6 +141,8 @@ def discover_sync_folders(
         if probed is None or probed["path"] in seen_paths:
             continue
         seen_paths.add(probed["path"])
+        probed["path"] = str(Path(probed["path"]).relative_to(search_root))
+        probed["workspaceCandidates"] = [str(Path(value).relative_to(search_root)) for value in probed["workspaceCandidates"]]
         results.append(probed)
     results.sort(key=lambda item: (item["provider"], item["path"]))
     return results
@@ -201,36 +172,61 @@ def _parse_frontmatter(text: str) -> dict[str, object]:
     return meta if end_idx is not None else {}
 
 
-def _parse_task_counts(path: Path) -> tuple[int, int]:
+def _check_path_ancestors(path):
+    path = Path(path)
+    if any(parent.is_symlink() for parent in (path, *path.absolute().parents)):
+        raise ValueError("Selected path must not pass through a symlink.")
+
+
+def read_project_scope(path):
+    _check_path_ancestors(path)
+    if not path.is_file():
+        raise ValueError("Select a regular project scope JSON file.")
+    def unique_keys(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate project in scope file.")
+            result[key] = value
+        return result
+    data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_keys)
+    if not isinstance(data, dict) or not all(isinstance(value, str) for value in data.values()):
+        raise ValueError("Expected a mapping of project slugs to their verified sensitivity classes.")
+    return data
+
+
+def _selected_project(root, slug, scope):
+    if not isinstance(slug, str) or not SLUG_RE.fullmatch(slug) or scope.get(slug) not in ("public", "personal"):
+        raise ValueError("Project is outside the authorized scope.")
+    entry = root / "10 Projects" / slug
+    _check_path_ancestors(entry)
+    if not entry.is_dir():
+        raise ValueError("Selected project directory is unavailable.")
+    project_md = entry / "PROJECT.md"
+    if project_md.is_symlink() or not project_md.is_file():
+        raise ValueError("Selected project passport is unavailable.")
+    with project_md.open(encoding="utf-8") as handle:
+        lines = []
+        for line in handle:
+            lines.append(line)
+            if len(lines) == 1 and line.strip() != "---":
+                break
+            if len(lines) > 1 and line.strip() == "---":
+                break
+    meta = _parse_frontmatter("".join(lines))
+    declarations = [line for line in lines if line.lstrip().lower().startswith("sensitivity:")]
+    if declarations and (len(declarations) != 1 or meta.get("sensitivity") != scope[slug]):
+        raise ValueError("Project passport conflicts with the selected scope.")
+    return entry, meta
+
+
+def _parse_task_counts(path):
     if not path.exists():
         return 0, 0
     if path.is_symlink() or not path.is_file():
-        raise ValueError(f"TASKS.md must be a regular file: {path}")
-    open_count = 0
-    done_count = 0
-    headers: list[str] | None = None
-    for line in path.read_text(encoding="utf-8").splitlines():
-        stripped = line.strip()
-        if not (stripped.startswith("|") and stripped.endswith("|")):
-            continue
-        cells = [c.strip() for c in stripped.strip("|").split("|")]
-        if headers is None:
-            headers = [c.lower() for c in cells]
-            continue
-        if all(set(c) <= set("-: ") for c in cells):
-            continue
-        if len(cells) < 2:
-            continue
-        row = {headers[i]: cells[i] for i in range(min(len(headers), len(cells)))}
-        task_name = row.get("task") or cells[0]
-        if not task_name or task_name.lower().startswith("example"):
-            continue
-        status = (row.get("status") or "open").strip().lower()
-        if status in DONE_STATUSES:
-            done_count += 1
-        else:
-            open_count += 1
-    return open_count, done_count
+        raise ValueError("Selected task list must be a regular file.")
+    items, counts = markdown_docs.parse_tasks_text(path.read_text(encoding="utf-8"))
+    return len(items) - counts["done"], counts["done"]
 
 
 def _parse_handoff_blocker(path: Path) -> str:
@@ -294,35 +290,19 @@ def _find_cycles(graph: dict[str, list[str]]) -> list[list[str]]:
     return cycles
 
 
-def build_milestone_rollup(root: Path, *, milestone_filter: str | None = None) -> dict:
-    if root.is_symlink() or not root.is_dir():
+def build_milestone_rollup(root: Path, *, projects, scope, milestone_filter: str | None = None) -> dict:
+    _check_path_ancestors(root)
+    if not root.is_dir():
         raise ValueError(f"Workspace root must be a real directory: {root}")
     projects_dir = root / "10 Projects"
     if projects_dir.is_symlink() or not projects_dir.is_dir():
         raise ValueError(f"Projects directory must be a real directory: {projects_dir}")
 
     all_projects: dict[str, dict] = {}
-    omitted_confidential = 0
-    for entry in sorted(projects_dir.iterdir(), key=lambda p: p.name):
-        if entry.name.startswith("."):
-            continue
-        if entry.is_symlink() or not entry.is_dir():
-            raise ValueError(f"Expected real project directory under 10 Projects: {entry}")
-        slug = entry.name
-        if not SLUG_RE.fullmatch(slug):
-            continue
-
-        project_md = entry / "PROJECT.md"
-        meta: dict[str, object] = {}
-        if project_md.exists():
-            if project_md.is_symlink() or not project_md.is_file():
-                raise ValueError(f"PROJECT.md must be a regular file: {project_md}")
-            meta = _parse_frontmatter(project_md.read_text(encoding="utf-8"))
-
-        if str(meta.get("sensitivity", "")).lower() == "confidential":
-            omitted_confidential += 1
-            continue
-
+    if not projects:
+        raise ValueError("Select at least one project.")
+    for slug in dict.fromkeys(projects):
+        entry, meta = _selected_project(root, slug, scope)
         cfg: dict[str, object] = {}
         project_json = entry / "project.json"
         if project_json.exists():
@@ -338,6 +318,8 @@ def build_milestone_rollup(root: Path, *, milestone_filter: str | None = None) -
         open_tasks, done_tasks = _parse_task_counts(entry / "TASKS.md")
         blocker = _parse_handoff_blocker(entry / "HANDOFF.md")
 
+        if not SLUG_RE.fullmatch(milestone.lower().replace(".", "-")):
+            milestone = "unassigned"
         all_projects[slug] = {
             "slug": slug,
             "milestone": milestone,
@@ -345,18 +327,20 @@ def build_milestone_rollup(root: Path, *, milestone_filter: str | None = None) -
             "openTasks": open_tasks,
             "doneTasks": done_tasks,
             "hasBlocker": bool(blocker),
-            "blocker": blocker or None,
+
         }
 
-    graph = {slug: info["dependsOn"] for slug, info in all_projects.items()}
+    graph = {slug: [dep for dep in info["dependsOn"] if dep in all_projects] for slug, info in all_projects.items()}
     cycles = _find_cycles(graph)
     cycle_nodes = {node for cyc in cycles for node in cyc}
 
     missing_deps: list[dict[str, str]] = []
     for slug, info in sorted(all_projects.items()):
-        missing = [dep for dep in info["dependsOn"] if dep not in all_projects]
-        for dep in missing:
-            missing_deps.append({"project": slug, "missingDependency": dep})
+        unknown = any(dep not in all_projects for dep in info["dependsOn"])
+        info["dependsOn"] = graph[slug]
+        missing = ["outside selected scope"] if unknown else []
+        if unknown:
+            missing_deps.append({"project": slug, "missingDependency": "outside selected scope"})
         upstream_incomplete = [
             dep
             for dep in info["dependsOn"]
@@ -406,7 +390,6 @@ def build_milestone_rollup(root: Path, *, milestone_filter: str | None = None) -
 
     return {
         "projectCount": sum(m["projectCount"] for m in milestones),
-        "omittedConfidentialCount": omitted_confidential,
         "missingDependencies": missing_deps,
         "dependencyCycles": cycles,
         "milestones": milestones,
@@ -418,7 +401,6 @@ def render_milestone_markdown(rollup: dict) -> str:
         "# Cross-Project Milestone Rollup",
         "",
         f"- **Projects included:** {rollup['projectCount']}",
-        f"- **Confidential projects omitted:** {rollup['omittedConfidentialCount']}",
         f"- **Missing dependencies:** {len(rollup['missingDependencies'])}",
         f"- **Dependency cycles:** {len(rollup['dependencyCycles'])}",
         "",
@@ -441,115 +423,19 @@ def render_milestone_markdown(rollup: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _validate_preview_url(url: str) -> urllib.parse.ParseResult:
-    parsed = urllib.parse.urlparse(url)
-    scheme = parsed.scheme.lower()
-    host = (parsed.hostname or "").lower()
-    if parsed.username is not None or parsed.password is not None:
-        raise ValueError("URL must not contain embedded credentials.")
-    if not host:
-        raise ValueError(f"URL is missing a hostname: {url}")
-    if scheme == "https":
-        return parsed
-    if scheme == "http" and host in LOOPBACK_HOSTS:
-        return parsed
-    raise ValueError("Only https:// URLs (or http:// loopback URLs for local testing) are allowed.")
-
-
-class _SameOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def __init__(self, origin_scheme: str, origin_netloc: str) -> None:
-        super().__init__()
-        self._origin_scheme = origin_scheme.lower()
-        self._origin_netloc = origin_netloc.lower()
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        target = urllib.parse.urljoin(req.full_url, newurl)
-        parsed = _validate_preview_url(target)
-        if parsed.scheme.lower() != self._origin_scheme or parsed.netloc.lower() != self._origin_netloc:
-            raise ValueError(f"Refusing cross-origin or scheme-changing redirect to {target}")
-        return super().redirect_request(req, fp, code, msg, headers, target)
-
-
-def verify_preview_url(
-    url: str,
-    *,
-    expect_markers: list[str] | None = None,
-    expect_sha256: str | None = None,
-    expect_file: Path | None = None,
-    timeout: float = DEFAULT_TIMEOUT,
-    max_bytes: int = DEFAULT_MAX_BYTES,
-) -> dict:
-    parsed = _validate_preview_url(url)
-    if timeout <= 0:
-        raise ValueError("--timeout must be positive.")
-    if max_bytes <= 0:
-        raise ValueError("--max-bytes must be positive.")
-
-    expected_digest = expect_sha256
-    if expected_digest is not None and not SHA256_RE.fullmatch(expected_digest):
-        raise ValueError("--expect-sha256 must be a 64-character lowercase hexadecimal digest.")
-    if expect_file is not None:
-        if expect_file.is_symlink() or not expect_file.is_file():
-            raise ValueError(f"--expect-file must be a real regular file: {expect_file}")
-        file_digest = hashlib.sha256(expect_file.read_bytes()).hexdigest()
-        if expected_digest is not None and expected_digest != file_digest:
-            raise ValueError("--expect-sha256 conflicts with --expect-file digest.")
-        expected_digest = file_digest
-
-    opener = urllib.request.build_opener(_SameOriginRedirectHandler(parsed.scheme, parsed.netloc))
-    req = urllib.request.Request(url, method="GET", headers={"User-Agent": "aiwa-preview-verify/1"})
-
-    status_code = None
-    body = b""
-    errors: list[str] = []
+def verify_project_preview(root, slug, scope, build_dir):
+    project, _ = _selected_project(root, slug, scope)
+    record = deploy.read_deploy_record(project)
+    preview = record.get("preview") if record else None
+    if not preview or not preview.get("url") or not preview.get("urlVerified"):
+        raise ValueError("Select a project with a previously verified HTTPS preview.")
+    deploy.validate_https_url(preview["url"])
+    _check_path_ancestors(build_dir)
+    manifest = deploy.build_manifest(build_dir)
+    if manifest["buildDigest"] != preview["buildDigest"]:
+        raise ValueError("Selected build differs from the recorded preview.")
     try:
-        with opener.open(req, timeout=timeout) as resp:
-            status_code = getattr(resp, "status", resp.getcode())
-            chunks: list[bytes] = []
-            total = 0
-            while True:
-                chunk = resp.read(65536)
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > max_bytes:
-                    raise ValueError(f"Response exceeded max size limit ({max_bytes} bytes).")
-                chunks.append(chunk)
-            body = b"".join(chunks)
-    except urllib.error.HTTPError as exc:
-        status_code = exc.code
-        errors.append(f"HTTP error status {exc.code}.")
-    except urllib.error.URLError as exc:
-        errors.append(f"Network error: {exc.reason}")
-    except ValueError as exc:
-        errors.append(str(exc))
-
-    actual_sha256 = hashlib.sha256(body).hexdigest() if not errors else None
-    checks: dict[str, bool] = {"http200": status_code == 200 and not errors}
-
-    if not errors and status_code != 200:
-        errors.append(f"Expected HTTP 200, got {status_code}.")
-
-    if not errors and expected_digest is not None:
-        digest_ok = actual_sha256 == expected_digest
-        checks["sha256"] = digest_ok
-        if not digest_ok:
-            errors.append(f"SHA-256 mismatch: expected {expected_digest}, got {actual_sha256}.")
-
-    if not errors and expect_markers:
-        decoded = body.decode("utf-8", errors="replace")
-        missing = [marker for marker in expect_markers if marker not in decoded]
-        checks["markers"] = not missing
-        if missing:
-            errors.append(f"Missing expected marker(s): {', '.join(missing)}")
-
-    return {
-        "ok": not errors,
-        "url": url,
-        "statusCode": status_code,
-        "contentLength": len(body) if not errors else 0,
-        "sha256": actual_sha256,
-        "expectedSha256": expected_digest,
-        "checks": checks,
-        "errors": errors,
-    }
+        deploy.verify_published_url(preview["url"], manifest)
+    except (ValueError, OSError):
+        raise ValueError("Recorded preview could not be verified against the selected build.") from None
+    return {"ok": True, "project": slug, "buildDigest": manifest["buildDigest"], "fileCount": manifest["fileCount"]}
