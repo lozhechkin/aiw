@@ -2,7 +2,7 @@
 
 `aiworkspace.py` (or the installed `aiwa` console script) is a pure Python 3.9+ standard-library CLI. Run `python3 aiworkspace.py <command> --help` (or `aiwa <command> --help`) for exact flags and defaults.
 
-Commands marked **Read-only** never modify workspace files or remote state. Commands marked **Writes workspace** update local workspace files with readback verification and never overwrite existing user content silently.
+The mode column describes the default side effects and any flags that enable writes.
 
 ## Bootstrap, Layout, and Diagnostics
 
@@ -17,7 +17,7 @@ See [QUICKSTART.md](QUICKSTART.md), [ONBOARDING.md](ONBOARDING.md), and [ARCHITE
 | `doctor` | Read-only | Diagnose local Python, Git, GitHub CLI, checkout, and Drive setup |
 | `discover-drive` | Read-only | Discover local Google Drive for desktop mount paths |
 | `select` | Writes workspace | Record the default active project in `99 System/ACTIVE_PROJECT` |
-| `upgrade` | Writes workspace | Safely upgrade an existing workspace layout without overwriting user project files |
+| `upgrade` | Writes workspace or previews with `--dry-run` | Upgrade an existing workspace layout without overwriting user project files |
 
 ## Git Checkouts
 
@@ -25,7 +25,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) and [INTEGRATIONS.md](INTEGRATIONS.md).
 
 | Command | Mode | Purpose |
 | --- | --- | --- |
-| `clone` | Writes local checkout | Clone a project's linked GitHub repository outside the synced workspace |
+| `clone` | Writes local checkout and machine-local registry | Clone a project's linked GitHub repository outside the synced workspace and record its local path |
 | `checkout-path` | Read-only | Print and verify the machine-local Git checkout path for a project |
 
 ## Daily Session, Notes, and Handoffs
@@ -40,7 +40,7 @@ See [RESUMPTION-REHEARSAL.md](RESUMPTION-REHEARSAL.md) and [SCHEDULED-REPORTS.md
 | `close` | Writes workspace | Run verified `aiwa-close`: update `TASKS.md`, archive and write `HANDOFF.md`, and run `check` |
 | `archive-handoff` | Writes workspace | Copy a verified project `HANDOFF.md` into `90 Archive/<slug>/` |
 | `summary` | Read-only | Summarize tasks, handoffs, and local checkouts across projects |
-| `report` | Writes workspace | Generate an idempotent cross-project verification report |
+| `report` | Prints by default | Generate a cross-project report. Save with `--write-inbox` or `--output` |
 
 ## Task Management
 
@@ -96,8 +96,8 @@ See [STATIC-DEPLOY.md](STATIC-DEPLOY.md).
 
 | Command | Mode | Purpose |
 | --- | --- | --- |
-| `deploy-preview` | Writes staging & `DEPLOY.json` | Verify and stage a static-site preview build and record proof in `DEPLOY.json` |
-| `deploy-promote` | Writes production & `DEPLOY.json` | Promote a static-site build to production only after matching preview proof |
+| `deploy-preview` | Writes local evidence and optional preview directory | Verify a build and record preview evidence. Use `--verify-url` to read back an already published preview |
+| `deploy-promote` | Writes local evidence and optional production directory | Require matching preview proof, then stage locally or read back an already published site with `--verify-url` |
 
 ## Portable Skills Distribution
 
@@ -107,4 +107,4 @@ See [SKILLS-BUNDLE.md](SKILLS-BUNDLE.md).
 | --- | --- | --- |
 | `skills-bundle` | Writes bundle output | Build a deterministic portable skills bundle with a SHA-256 manifest |
 | `skills-install` | Preview or writes target dir | Install or update a verified portable skills bundle locally with conflict preservation |
-| `skills-mirror` | Writes Markdown output | Generate a deterministic single-file Markdown mirror of a verified skills bundle |
+| `skills-mirror` | Prints by default | Render a verified skills bundle as Markdown. Save to a file with `--output` |
