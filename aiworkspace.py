@@ -779,11 +779,12 @@ def _summarize_deploy_status(project):
             "preview": None,
             "production": None,
             "inSync": False,
+            "recordedDigestsMatch": False,
             "pendingHandoff": None,
         }
     preview = _inspect_deploy_stage(record.get("preview"))
     production = _inspect_deploy_stage(record.get("production"))
-    in_sync = (
+    recorded_digests_match = (
         preview is not None
         and production is not None
         and preview["buildDigest"] == production["buildDigest"]
@@ -793,7 +794,8 @@ def _summarize_deploy_status(project):
         "configured": True,
         "preview": preview,
         "production": production,
-        "inSync": in_sync,
+        "inSync": recorded_digests_match and preview["localStatus"] == production["localStatus"] == "verified",
+        "recordedDigestsMatch": recorded_digests_match,
         "pendingHandoff": pending.get("stage") if isinstance(pending, dict) else None,
     }
 
@@ -1036,6 +1038,8 @@ def format_summary_text(data):
                 deploy_suffix = " | deploy=drifted"
             elif prod is not None and deploy_info.get("inSync"):
                 deploy_suffix = f" | deploy=prod:{prod['buildDigest'][:12]}"
+            elif prod is not None and deploy_info["recordedDigestsMatch"]:
+                deploy_suffix = f" | deploy=recorded-prod:{prod['buildDigest'][:12]}"
             elif prod is not None and preview is not None:
                 deploy_suffix = f" | deploy=preview:{preview['buildDigest'][:12]}->prod:{prod['buildDigest'][:12]}"
             elif preview is not None:
@@ -2172,18 +2176,23 @@ def scheduled_report(root, include_github=False, write_inbox=False, output_path=
                     )
                 if stage["url"]:
                     if stage["urlVerified"]:
-                        verified.append(f"Project `{slug}` {stage_name} URL verified ({stage['url']}, `{short}`).")
+                        verified.append(f"Project `{slug}` {stage_name} URL verification recorded on {stage['date']} ({stage['url']}, `{short}`); not fetched by this report.")
                     else:
                         unverified.append(f"Project `{slug}` {stage_name} URL ({stage['url']}) was not fetched/verified.")
             preview = deploy_info.get("preview")
             prod = deploy_info.get("production")
             if preview is not None and prod is None:
                 unverified.append(
-                    f"Project `{slug}` preview `{preview['buildDigest'][:12]}` is verified but not yet promoted to production."
+                    f"Project `{slug}` preview `{preview['buildDigest'][:12]}` is recorded but not yet promoted to production."
                 )
             elif preview is not None and prod is not None:
                 if deploy_info.get("inSync"):
                     verified.append(f"Project `{slug}` preview and production digests match (`{prod['buildDigest'][:12]}`).")
+                elif deploy_info["recordedDigestsMatch"]:
+                    unverified.append(
+                        f"Project `{slug}` has matching recorded digests but current preview-production parity "
+                        "could not be verified."
+                    )
                 else:
                     unverified.append(
                         f"Project `{slug}` preview `{preview['buildDigest'][:12]}` differs from production "

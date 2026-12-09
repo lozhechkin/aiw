@@ -96,6 +96,8 @@ class DeployVisibilityTests(unittest.TestCase):
         (prod_dir / "index.html").write_text("<!doctype html><title>Tampered</title>\n", encoding="utf-8")
         s3 = json.loads(self.call("summary", self.root, "--json").stdout)["projects"][0]["deploy"]
         self.assertEqual(s3["production"]["localStatus"], "drifted")
+        self.assertFalse(s3["inSync"])
+        self.assertTrue(s3["recordedDigestsMatch"])
         self.assertIn("deploy=drifted", self.call("summary", self.root).stdout)
 
         doc3 = self.call("doctor", "--root", self.root)
@@ -104,6 +106,9 @@ class DeployVisibilityTests(unittest.TestCase):
 
         rep3 = json.loads(self.call("report", self.root, "--date", "2026-12-09", "--json").stdout)
         self.assertTrue(any("local production deploy target failed verification (drifted)" in line for line in rep3["unverified"]))
+
+        self.assertFalse(any("preview and production digests match" in line for line in rep3["verified"]))
+        self.assertTrue(any("current preview-production parity" in line for line in rep3["unverified"]))
 
         # Restore prod_dir and test interrupted pendingHandoff visibility
         write_site(prod_dir, "V1")
