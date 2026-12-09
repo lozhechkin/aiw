@@ -753,3 +753,286 @@ def handoff_lookup(repository, number, expected_head_sha, sender, receiver, base
         "resultCommentUrl": result_comment_url,
     })
     return base_payload
+
+
+def _authenticated_gh_login():
+    try:
+        res = subprocess.run(
+            ["gh", "api", "user"],
+            capture_output=True, text=True, timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise ValueError("GitHub CLI is unavailable or timed out.") from None
+    if res.returncode:
+        raise ValueError(_classify_gh_error(res.stderr, "verify authenticated GitHub user for", "github.com"))
+    try:
+        data = json.loads(res.stdout)
+    except ValueError:
+        raise ValueError("GitHub API returned invalid JSON for authenticated user.") from None
+    login = data.get("login") if isinstance(data, dict) else None
+    if not isinstance(login, str) or not login.strip():
+        raise ValueError("GitHub API returned no login for authenticated user.")
+    return login.strip()
+
+
+def _post_pr_comment(repository, number, body):
+    try:
+        res = subprocess.run(
+            ["gh", "api", "--method", "POST", f"repos/{repository}/issues/{number}/comments", "--input", "-"],
+            input=json.dumps({"body": body}),
+            capture_output=True, text=True, timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise ValueError("GitHub CLI is unavailable or timed out.") from None
+    if res.returncode:
+        raise ValueError(_classify_gh_error(res.stderr, f"post comment on PR #{number} in", repository))
+    try:
+        data = json.loads(res.stdout)
+    except ValueError:
+        raise ValueError(f"GitHub API returned invalid JSON after posting comment on PR #{number} in {repository}.") from None
+    if not isinstance(data, dict) or type(data.get("id")) is not int:
+        raise ValueError(f"GitHub API returned unexpected comment payload for PR #{number} in {repository}.")
+    return data
+
+
+def handoff_ack(
+    repository,
+    number,
+    expected_head_sha,
+    sender,
+    receiver,
+    base_branch="main",
+    receiver_login=None,
+    dry_run=False,
+):
+    lookup = handoff_lookup(
+        repository,
+        number,
+        expected_head_sha,
+        sender=sender,
+        receiver=receiver,
+        base_branch=base_branch,
+        receiver_login=receiver_login,
+    )
+    effective_receiver_login = lookup["receiverLogin"]
+    body = f"WP58 ACK {expected_head_sha}"
+
+    if lookup["status"] == "superseded":
+        raise ValueError(
+            f"PR #{number} head moved to {lookup['currentHeadSha']} (expected {expected_head_sha}); "
+            "refusing to post WP58 ACK."
+        )
+    if lookup["ackComments"]:
+        return {
+            "repository": repository,
+            "number": number,
+            "expectedHeadSha": expected_head_sha,
+            "receiptKind": "ACK",
+            "receiptBody": body,
+            "dryRun": dry_run,
+            "posted": False,
+            "alreadyPresent": True,
+            "verifiedReadback": True,
+            "status": lookup["status"],
+            "comment": lookup["ackComments"][-1],
+            "ackCount": len(lookup["ackComments"]),
+        }
+    if lookup["status"] == "verified_result":
+        raise ValueError(
+            f"PR #{number} already has a verified WP58 RESULT for {expected_head_sha}; "
+            "refusing to post a late WP58 ACK."
+        )
+
+    auth_login = _authenticated_gh_login()
+    if auth_login != effective_receiver_login:
+        raise ValueError(
+            f"Authenticated GitHub login '{auth_login}' does not match approved receiverLogin "
+            f"'{effective_receiver_login}'; refusing to post WP58 ACK."
+        )
+
+    if dry_run:
+        return {
+            "repository": repository,
+            "number": number,
+            "expectedHeadSha": expected_head_sha,
+            "receiptKind": "ACK",
+            "receiptBody": body,
+            "dryRun": True,
+            "posted": False,
+            "alreadyPresent": False,
+            "verifiedReadback": False,
+            "status": lookup["status"],
+            "authenticatedLogin": auth_login,
+            "comment": None,
+            "ackCount": 0,
+        }
+
+    created = _post_pr_comment(repository, number, body)
+    created_id = created["id"]
+    readback = handoff_lookup(
+        repository,
+        number,
+        expected_head_sha,
+        sender=sender,
+        receiver=receiver,
+        base_branch=base_branch,
+        receiver_login=receiver_login,
+    )
+    matched = next((item for item in readback["ackComments"] if item.get("id") == created_id), None)
+    if readback["status"] not in ("acknowledged", "verified_result") or matched is None:
+        raise ValueError(
+            f"WP58 ACK readback verification failed for PR #{number} in {repository} "
+            f"(comment id {created_id} not observed)."
+        )
+    return {
+        "repository": repository,
+        "number": number,
+        "expectedHeadSha": expected_head_sha,
+        "receiptKind": "ACK",
+        "receiptBody": body,
+        "dryRun": False,
+        "posted": True,
+        "alreadyPresent": False,
+        "verifiedReadback": True,
+        "status": readback["status"],
+        "authenticatedLogin": auth_login,
+        "comment": matched,
+        "ackCount": len(readback["ackComments"]),
+    }
+
+
+def handoff_result(
+    repository,
+    number,
+    expected_head_sha,
+    result_commit_sha,
+    sender,
+    receiver,
+    base_branch="main",
+    receiver_login=None,
+    allow_without_ack=False,
+    dry_run=False,
+):
+    if not isinstance(result_commit_sha, str) or not COMMIT_SHA_RE.fullmatch(result_commit_sha):
+        raise ValueError("Supply a 40-character lowercase hexadecimal result commit SHA.")
+    if result_commit_sha == expected_head_sha:
+        raise ValueError("WP58 RESULT commit SHA must be distinct from the request head SHA.")
+
+    lookup = handoff_lookup(
+        repository,
+        number,
+        expected_head_sha,
+        sender=sender,
+        receiver=receiver,
+        base_branch=base_branch,
+        receiver_login=receiver_login,
+    )
+    effective_receiver_login = lookup["receiverLogin"]
+    body = f"WP58 RESULT {expected_head_sha} {result_commit_sha}"
+
+    if lookup["status"] == "superseded":
+        raise ValueError(
+            f"PR #{number} head moved to {lookup['currentHeadSha']} (expected {expected_head_sha}); "
+            "refusing to post WP58 RESULT."
+        )
+
+    commit_error = _result_commit_error(repository, result_commit_sha)
+    if commit_error is not None:
+        raise ValueError(f"Cannot post WP58 RESULT for {result_commit_sha}: {commit_error}")
+
+    for existing in lookup["resultComments"]:
+        if existing.get("resultCommitSha") == result_commit_sha:
+            return {
+                "repository": repository,
+                "number": number,
+                "expectedHeadSha": expected_head_sha,
+                "resultCommitSha": result_commit_sha,
+                "receiptKind": "RESULT",
+                "receiptBody": body,
+                "dryRun": dry_run,
+                "posted": False,
+                "alreadyPresent": True,
+                "verifiedReadback": True,
+                "status": lookup["status"],
+                "comment": existing,
+                "resultCount": len(lookup["resultComments"]),
+            }
+    if lookup["resultComments"]:
+        existing_sha = lookup["resultComments"][-1].get("resultCommitSha")
+        raise ValueError(
+            f"PR #{number} already has a verified WP58 RESULT for {expected_head_sha} "
+            f"pointing to {existing_sha}; refusing to post conflicting result {result_commit_sha}."
+        )
+    if not lookup["ackComments"] and not allow_without_ack:
+        raise ValueError(
+            f"PR #{number} has no WP58 ACK for {expected_head_sha}; "
+            "acknowledge first with 'inbox-ack' or pass --allow-without-ack."
+        )
+
+    auth_login = _authenticated_gh_login()
+    if auth_login != effective_receiver_login:
+        raise ValueError(
+            f"Authenticated GitHub login '{auth_login}' does not match approved receiverLogin "
+            f"'{effective_receiver_login}'; refusing to post WP58 RESULT."
+        )
+
+    if dry_run:
+        return {
+            "repository": repository,
+            "number": number,
+            "expectedHeadSha": expected_head_sha,
+            "resultCommitSha": result_commit_sha,
+            "receiptKind": "RESULT",
+            "receiptBody": body,
+            "dryRun": True,
+            "posted": False,
+            "alreadyPresent": False,
+            "verifiedReadback": False,
+            "resultCommitVerified": True,
+            "status": lookup["status"],
+            "authenticatedLogin": auth_login,
+            "comment": None,
+            "resultCount": 0,
+        }
+
+    created = _post_pr_comment(repository, number, body)
+    created_id = created["id"]
+    readback = handoff_lookup(
+        repository,
+        number,
+        expected_head_sha,
+        sender=sender,
+        receiver=receiver,
+        base_branch=base_branch,
+        receiver_login=receiver_login,
+    )
+    matched = next(
+        (
+            item
+            for item in readback["resultComments"]
+            if item.get("id") == created_id and item.get("resultCommitSha") == result_commit_sha
+        ),
+        None,
+    )
+    if readback["status"] != "verified_result" or matched is None:
+        raise ValueError(
+            f"WP58 RESULT readback verification failed for PR #{number} in {repository} "
+            f"(comment id {created_id} not observed as verified_result)."
+        )
+    return {
+        "repository": repository,
+        "number": number,
+        "expectedHeadSha": expected_head_sha,
+        "resultCommitSha": result_commit_sha,
+        "receiptKind": "RESULT",
+        "receiptBody": body,
+        "dryRun": False,
+        "posted": True,
+        "alreadyPresent": False,
+        "verifiedReadback": True,
+        "resultCommitVerified": True,
+        "status": readback["status"],
+        "authenticatedLogin": auth_login,
+        "comment": matched,
+        "resultCount": len(readback["resultComments"]),
+    }

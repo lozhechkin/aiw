@@ -2617,6 +2617,34 @@ def main(argv=None):
     cli.add_argument("--base", help="approved base branch (default: saved config or main)")
     cli.add_argument("--json", action="store_true")
 
+    cli = sub.add_parser("inbox-ack", help="idempotently post and readback-verify a WP58 ACK receipt for an exact PR head")
+    cli.add_argument("--pr", dest="pr_number", type=int, required=True, help="pull request number")
+    cli.add_argument("--head", required=True, help="exact 40-char request head SHA")
+    cli.add_argument("--repo", help="GitHub owner/repository (optional when configured in --workspace project.json)")
+    cli.add_argument("--workspace", type=Path, help="workspace root to resolve repository and saved inbox settings")
+    cli.add_argument("--project", help="project slug inside --workspace (defaults to ACTIVE_PROJECT or sole project)")
+    cli.add_argument("--sender", help="approved sender GitHub login (optional when saved in project.json)")
+    cli.add_argument("--receiver", help="designated receiver name (optional when saved in project.json)")
+    cli.add_argument("--receiver-login", help="approved receiver GitHub login for receipts")
+    cli.add_argument("--base", help="approved base branch (default: saved config or main)")
+    cli.add_argument("--dry-run", action="store_true", help="validate PR head, trust rules, and login without posting")
+    cli.add_argument("--json", action="store_true")
+
+    cli = sub.add_parser("inbox-result", help="idempotently post and readback-verify a WP58 RESULT receipt for an exact PR head")
+    cli.add_argument("--pr", dest="pr_number", type=int, required=True, help="pull request number")
+    cli.add_argument("--head", required=True, help="exact 40-char request head SHA")
+    cli.add_argument("--result-sha", required=True, help="exact 40-char verified result commit SHA in the repository")
+    cli.add_argument("--repo", help="GitHub owner/repository (optional when configured in --workspace project.json)")
+    cli.add_argument("--workspace", type=Path, help="workspace root to resolve repository and saved inbox settings")
+    cli.add_argument("--project", help="project slug inside --workspace (defaults to ACTIVE_PROJECT or sole project)")
+    cli.add_argument("--sender", help="approved sender GitHub login (optional when saved in project.json)")
+    cli.add_argument("--receiver", help="designated receiver name (optional when saved in project.json)")
+    cli.add_argument("--receiver-login", help="approved receiver GitHub login for receipts")
+    cli.add_argument("--base", help="approved base branch (default: saved config or main)")
+    cli.add_argument("--allow-without-ack", action="store_true", help="allow posting WP58 RESULT even if no WP58 ACK exists")
+    cli.add_argument("--dry-run", action="store_true", help="validate PR head, result commit, and login without posting")
+    cli.add_argument("--json", action="store_true")
+
     cli = sub.add_parser("inbox-config", help="configure, preview, or inspect read-only project inbox settings in project.json")
     cli.add_argument("root", type=Path)
     cli.add_argument("slug", nargs="?", help="optional project slug (defaults to ACTIVE_PROJECT or sole project)")
@@ -2871,6 +2899,70 @@ def main(argv=None):
                 print(json.dumps(lookup, indent=2, ensure_ascii=False))
             else:
                 print(format_handoff_lookup_text(lookup))
+            return 0
+        if args.command == "inbox-ack":
+            if args.repo is not None and args.workspace is not None:
+                raise ValueError("Pass either --repo or --workspace, not both.")
+            settings = resolve_inbox_settings(
+                repo=args.repo,
+                workspace=args.workspace.expanduser() if args.workspace else None,
+                project_slug_arg=args.project,
+                sender=args.sender,
+                receiver=args.receiver,
+                receiver_login=args.receiver_login,
+                base_branch=args.base,
+            )
+            ack = integrations.handoff_ack(
+                settings["repository"],
+                args.pr_number,
+                args.head,
+                sender=settings["sender"],
+                receiver=settings["receiver"],
+                base_branch=settings["baseBranch"],
+                receiver_login=settings["receiverLogin"],
+                dry_run=args.dry_run,
+            )
+            if args.json:
+                print(json.dumps(ack, indent=2, ensure_ascii=False))
+            elif ack["alreadyPresent"]:
+                print(f"WP58 ACK already present on PR #{ack['number']}: {ack['comment']['url']}")
+            elif ack["dryRun"]:
+                print(f"WP58 ACK dry-run for PR #{ack['number']}: would post '{ack['receiptBody']}'")
+            else:
+                print(f"WP58 ACK posted and verified on PR #{ack['number']}: {ack['comment']['url']}")
+            return 0
+        if args.command == "inbox-result":
+            if args.repo is not None and args.workspace is not None:
+                raise ValueError("Pass either --repo or --workspace, not both.")
+            settings = resolve_inbox_settings(
+                repo=args.repo,
+                workspace=args.workspace.expanduser() if args.workspace else None,
+                project_slug_arg=args.project,
+                sender=args.sender,
+                receiver=args.receiver,
+                receiver_login=args.receiver_login,
+                base_branch=args.base,
+            )
+            res = integrations.handoff_result(
+                settings["repository"],
+                args.pr_number,
+                args.head,
+                args.result_sha,
+                sender=settings["sender"],
+                receiver=settings["receiver"],
+                base_branch=settings["baseBranch"],
+                receiver_login=settings["receiverLogin"],
+                allow_without_ack=args.allow_without_ack,
+                dry_run=args.dry_run,
+            )
+            if args.json:
+                print(json.dumps(res, indent=2, ensure_ascii=False))
+            elif res["alreadyPresent"]:
+                print(f"WP58 RESULT already present on PR #{res['number']}: {res['comment']['url']}")
+            elif res["dryRun"]:
+                print(f"WP58 RESULT dry-run for PR #{res['number']}: would post '{res['receiptBody']}'")
+            else:
+                print(f"WP58 RESULT posted and verified on PR #{res['number']}: {res['comment']['url']}")
             return 0
         if args.command == "skills-bundle":
             manifest = skills_bundle.build_skills_bundle(
