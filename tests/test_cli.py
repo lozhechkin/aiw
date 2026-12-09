@@ -566,6 +566,133 @@ class WorkspaceTest(unittest.TestCase):
             "Parse `A | B` rows",
         )
 
+    def test_scheduled_report_distinguishes_four_ci_states_and_preserves_partial_results(self):
+        url_open = "https://github.com/example/open"
+        url_denied = "https://github.com/example/denied"
+        self.assertEqual(self.call("setup", self.root, "demo", "--github", url_open).returncode, 0)
+        self.assertEqual(self.call("new", self.root, "restricted", "--github", url_denied).returncode, 0)
+
+        sha_fail = "1" * 40
+        sha_pending = "2" * 40
+        sha_pass = "3" * 40
+        sha_none = "4" * 40
+        prs_open = [
+            {
+                "number": 21,
+                "title": "Failing PR",
+                "url": "https://github.com/example/open/pull/21",
+                "state": "OPEN",
+                "isDraft": False,
+                "mergeable": "MERGEABLE",
+                "headRefOid": sha_fail,
+                "statusCheckRollup": [
+                    {"name": "lint", "status": "COMPLETED", "conclusion": "SUCCESS"},
+                    {"name": "tests", "status": "COMPLETED", "conclusion": "FAILURE"},
+                ],
+            },
+            {
+                "number": 22,
+                "title": "Pending PR",
+                "url": "https://github.com/example/open/pull/22",
+                "state": "OPEN",
+                "isDraft": False,
+                "mergeable": "MERGEABLE",
+                "headRefOid": sha_pending,
+                "statusCheckRollup": [
+                    {"name": "lint", "status": "COMPLETED", "conclusion": "SUCCESS"},
+                    {"name": "build", "status": "IN_PROGRESS", "conclusion": ""},
+                ],
+            },
+            {
+                "number": 23,
+                "title": "Passing PR",
+                "url": "https://github.com/example/open/pull/23",
+                "state": "OPEN",
+                "isDraft": False,
+                "mergeable": "MERGEABLE",
+                "headRefOid": sha_pass,
+                "statusCheckRollup": [
+                    {"name": "tests", "status": "COMPLETED", "conclusion": "SUCCESS"},
+                    {"context": "ci/docs", "state": "SUCCESS"},
+                ],
+            },
+            {
+                "number": 24,
+                "title": "Unchecked PR",
+                "url": "https://github.com/example/open/pull/24",
+                "state": "OPEN",
+                "isDraft": True,
+                "mergeable": "UNKNOWN",
+                "headRefOid": sha_none,
+                "statusCheckRollup": [],
+            },
+        ]
+
+        def fake_gh(cmd, *args, **kwargs):
+            if "github.com/example/denied" in cmd:
+                return subprocess.CompletedProcess(cmd, 1, "", "HTTP 403 Forbidden")
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(prs_open), "")
+
+        json_buf = io.StringIO()
+        with patch.object(aiworkspace.integrations.subprocess, "run", side_effect=fake_gh), \
+             contextlib.redirect_stdout(json_buf):
+            code_json = aiworkspace.main([
+                "report", str(self.root), "--include-github", "--date", "2026-12-09", "--json",
+            ])
+        self.assertEqual(code_json, 0)
+        report_json = json.loads(json_buf.getvalue())
+
+        # Partial repository results preserved
+        self.assertFalse(report_json["pullRequestQueue"]["complete"])
+        repos = {r["repository"]: r for r in report_json["pullRequestQueue"]["repositories"]}
+        self.assertFalse(repos["example/denied"]["ok"])
+        self.assertTrue(repos["example/open"]["ok"])
+        by_num = {pr["number"]: pr for pr in repos["example/open"]["pullRequests"]}
+
+        # JSON distinguishes all four CI states with exact PR number and head SHA
+        self.assertTrue(by_num[21]["checksReported"])
+        self.assertEqual(by_num[21]["checksState"], "failing")
+        self.assertEqual(by_num[21]["headRefOid"], sha_fail)
+        self.assertEqual(by_num[21]["failingChecks"], ["tests=FAILURE"])
+
+        self.assertTrue(by_num[22]["checksReported"])
+        self.assertEqual(by_num[22]["checksState"], "pending")
+        self.assertEqual(by_num[22]["headRefOid"], sha_pending)
+        self.assertEqual(by_num[22]["pendingChecks"], ["build=IN_PROGRESS"])
+
+        self.assertTrue(by_num[23]["checksReported"])
+        self.assertEqual(by_num[23]["checksState"], "passing")
+        self.assertEqual(by_num[23]["headRefOid"], sha_pass)
+
+        self.assertFalse(by_num[24]["checksReported"])
+        self.assertEqual(by_num[24]["checksState"], "no_checks")
+        self.assertEqual(by_num[24]["headRefOid"], sha_none)
+
+        # Failed check is visible as a blocker in unverified even though checksReported is True
+        unverified_text = "\n".join(report_json["unverified"])
+        verified_text = "\n".join(report_json["verified"])
+        self.assertIn(f"Blocker: `example/open` PR #21 (`{sha_fail}`) has failing CI checks (tests=FAILURE).", unverified_text)
+        self.assertIn(f"`example/open` PR #22 (`{sha_pending}`) has pending CI checks (build=IN_PROGRESS).", unverified_text)
+        self.assertIn(f"`example/open` PR #23 (`{sha_pass}`) passed CI checks (tests=SUCCESS, ci/docs=SUCCESS).", verified_text)
+        self.assertIn(f"`example/open` PR #24 (`{sha_none}`) has no CI checks reported.", unverified_text)
+        self.assertIn("GitHub queue for `example/denied` failed:", unverified_text)
+
+        # Markdown output also identifies PR and exact head for all four cases and unreadable repo
+        md_buf = io.StringIO()
+        with patch.object(aiworkspace.integrations.subprocess, "run", side_effect=fake_gh), \
+             contextlib.redirect_stdout(md_buf):
+            code_md = aiworkspace.main([
+                "report", str(self.root), "--include-github", "--date", "2026-12-09",
+            ])
+        self.assertEqual(code_md, 0)
+        md = md_buf.getvalue()
+        self.assertIn(f"Blocker: `example/open` PR #21 (`{sha_fail}`)", md)
+        self.assertIn(f"`example/open` #21 (`{sha_fail}`): Failing PR (CI failing — blocker: tests=FAILURE)", md)
+        self.assertIn(f"`example/open` #22 (`{sha_pending}`): Pending PR (CI pending: build=IN_PROGRESS)", md)
+        self.assertIn(f"`example/open` #23 (`{sha_pass}`): Passing PR (CI passing: tests=SUCCESS, ci/docs=SUCCESS)", md)
+        self.assertIn(f"`example/open` #24 (`{sha_none}`): Unchecked PR (no CI checks reported)", md)
+        self.assertIn("`example/denied`: ERROR —", md)
+
 
 if __name__ == "__main__":
     unittest.main()

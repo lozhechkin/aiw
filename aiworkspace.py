@@ -990,7 +990,20 @@ def render_report_markdown(report_data):
                 lines.append(f"- `{repo}`: 0 open pull requests")
             else:
                 for pr in entry["pullRequests"]:
-                    checks = "checks reported" if pr["checksReported"] else "no checks reported"
+                    checks_state = pr.get("checksState") or (
+                        "passing" if pr.get("checksReported") else "no_checks"
+                    )
+                    if checks_state == "failing":
+                        details = ", ".join(pr.get("failingChecks") or ("FAILURE",))
+                        checks = f"CI failing — blocker: {details}"
+                    elif checks_state == "pending":
+                        details = ", ".join(pr.get("pendingChecks") or ("PENDING",))
+                        checks = f"CI pending: {details}"
+                    elif checks_state == "passing":
+                        details = ", ".join(pr.get("passingChecks") or ("SUCCESS",))
+                        checks = f"CI passing: {details}"
+                    else:
+                        checks = "no CI checks reported"
                     lines.append(f"- `{repo}` #{pr['number']} (`{pr['headRefOid']}`): {pr.get('title', '').strip()} ({checks})")
     return "\n".join(lines) + "\n"
 
@@ -1030,9 +1043,28 @@ def scheduled_report(root, include_github=False, write_inbox=False, output_path=
                         f"GitHub queue for `{repo}` read ({len(entry['pullRequests'])} open PR(s))."
                     )
                     for pr in entry["pullRequests"]:
-                        if not pr["checksReported"]:
+                        pr_ref = f"`{repo}` PR #{pr['number']} (`{pr['headRefOid']}`)"
+                        checks_state = pr.get("checksState") or (
+                            "passing" if pr.get("checksReported") else "no_checks"
+                        )
+                        if checks_state == "failing":
+                            details = ", ".join(pr.get("failingChecks") or ("FAILURE",))
                             unverified.append(
-                                f"`{repo}` PR #{pr['number']} (`{pr['headRefOid']}`) has no CI checks reported."
+                                f"Blocker: {pr_ref} has failing CI checks ({details})."
+                            )
+                        elif checks_state == "pending":
+                            details = ", ".join(pr.get("pendingChecks") or ("PENDING",))
+                            unverified.append(
+                                f"{pr_ref} has pending CI checks ({details})."
+                            )
+                        elif checks_state == "passing":
+                            details = ", ".join(pr.get("passingChecks") or ("SUCCESS",))
+                            verified.append(
+                                f"{pr_ref} passed CI checks ({details})."
+                            )
+                        else:
+                            unverified.append(
+                                f"{pr_ref} has no CI checks reported."
                             )
         else:
             unverified.append("Remote GitHub PR status was not queried (pass --include-github to opt in).")
