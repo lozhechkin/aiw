@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -404,7 +405,7 @@ class StaticDeployTests(unittest.TestCase):
         def flaky_manifest(path):
             calls["count"] += 1
             res = real_manifest(path)
-            if calls["count"] == 3:
+            if path == prod_dir and calls["count"] > 1:
                 return dict(res, buildDigest="f" * 64)
             return res
 
@@ -454,6 +455,210 @@ class StaticDeployTests(unittest.TestCase):
         bad_check = self.call("check", self.root)
         self.assertEqual(bad_check.returncode, 1)
         self.assertIn("without local directory or HTTPS readback proof", bad_check.stderr)
+
+    def test_concurrent_operator_edit_during_staging_aborts_and_preserves_edits(self):
+        self.assertEqual(self.call("setup", self.root, "site").returncode, 0)
+        build_dir = self.temp / "dist"
+        preview_dir = self.temp / "preview-out"
+        prod_dir = self.temp / "prod-out"
+
+        # Initial V1 deploy + promote
+        write_site(build_dir, "V1")
+        digest_v1 = deploy.build_manifest(build_dir)["buildDigest"]
+        self.assertEqual(
+            self.call("deploy-preview", self.root, "site", "--source", build_dir, "--preview-dir", preview_dir).returncode,
+            0,
+        )
+        self.assertEqual(
+            self.call("deploy-promote", self.root, "site", "--source", build_dir, "--digest", digest_v1, "--prod-dir", prod_dir).returncode,
+            0,
+        )
+
+        # Prepare V2 preview
+        write_site(build_dir, "V2")
+        digest_v2 = deploy.build_manifest(build_dir)["buildDigest"]
+        self.assertEqual(
+            self.call("deploy-preview", self.root, "site", "--source", build_dir, "--preview-dir", preview_dir).returncode,
+            0,
+        )
+
+        # Case 1: Operator edits prod_dir during staging -> switch aborts and restores edits cleanly
+        real_copy = deploy._copy_tree_regular
+        operator_note = "Emergency hotfix banner\n"
+
+        def copy_with_concurrent_edit(src, dst):
+            real_copy(src, dst)
+            (prod_dir / "operator-hotfix.txt").write_text(operator_note, encoding="utf-8")
+
+        with patch.object(deploy, "_copy_tree_regular", side_effect=copy_with_concurrent_edit):
+            with self.assertRaisesRegex(ValueError, "Target directory changed during staging; aborted switch"):
+                deploy.mirror_static_site(build_dir, prod_dir, digest_v2, managed_digest=digest_v1)
+
+        self.assertEqual((prod_dir / "operator-hotfix.txt").read_text(encoding="utf-8"), operator_note)
+        self.assertEqual((prod_dir / "index.html").read_text(encoding="utf-8"), "<!doctype html><title>V1</title>\n")
+
+        # Repeat promote still refuses to overwrite and preserves operator edits
+        repeat_blocked = self.call(
+            "deploy-promote", self.root, "site",
+            "--source", build_dir, "--digest", digest_v2, "--prod-dir", prod_dir,
+        )
+        self.assertEqual(repeat_blocked.returncode, 1)
+        self.assertEqual((prod_dir / "operator-hotfix.txt").read_text(encoding="utf-8"), operator_note)
+
+        # Case 2: Concurrent edit AND restore rename fails -> recovery copy preserved on disk and on repeat
+        (prod_dir / "operator-hotfix.txt").unlink()
+        real_rename = Path.rename
+
+        def fail_restore(self_path, target):
+            if self_path.name == "previous":
+                raise OSError("simulated restore rename failure")
+            return real_rename(self_path, target)
+
+        with patch.object(deploy, "_copy_tree_regular", side_effect=copy_with_concurrent_edit), \
+             patch.object(Path, "rename", fail_restore):
+            with self.assertRaises(ValueError) as ctx:
+                deploy.mirror_static_site(build_dir, prod_dir, digest_v2, managed_digest=digest_v1)
+        match = re.search(r"edited contents preserved at: (.+)$", str(ctx.exception))
+        self.assertIsNotNone(match, str(ctx.exception))
+        recovery_path = Path(match.group(1))
+        self.assertTrue(recovery_path.is_dir())
+        self.assertEqual((recovery_path / "operator-hotfix.txt").read_text(encoding="utf-8"), operator_note)
+
+        # Repeat promote after failed restore leaves the recovery copy untouched
+        self.call(
+            "deploy-promote", self.root, "site",
+            "--source", build_dir, "--digest", digest_v2, "--prod-dir", prod_dir,
+        )
+        self.assertTrue(recovery_path.is_dir())
+        self.assertEqual((recovery_path / "operator-hotfix.txt").read_text(encoding="utf-8"), operator_note)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX mode bits")
+    def test_managed_update_cleans_read_only_retired_tree_and_records_result(self):
+        self.assertEqual(self.call("setup", self.root, "site").returncode, 0)
+        build, target = self.temp / "build", self.temp / "preview"
+        write_site(build, "V1")
+        args = ("deploy-preview", self.root, "site", "--source", build, "--preview-dir", target)
+        self.assertEqual(self.call(*args).returncode, 0)
+        (target / "assets").chmod(0o555)
+        self.addCleanup(lambda: (target / "assets").chmod(0o700))
+        write_site(build, "V2")
+        updated = self.call(*args, "--json")
+        self.assertEqual(updated.returncode, 0, updated.stderr)
+        digest = deploy.build_manifest(build)["buildDigest"]
+        project = self.root / "10 Projects" / "site"
+        self.assertEqual(json.loads((project / "DEPLOY.json").read_text())["preview"]["buildDigest"], digest)
+        self.assertIn(digest, (project / "HANDOFF.md").read_text())
+        self.assertEqual(stat.S_IMODE((target / "assets").stat().st_mode), 0o555)
+        self.assertEqual(list(self.temp.glob(".aiwa-deploy-backup-*")), [])
+
+    def test_cleanup_warning_does_not_hide_successful_switch(self):
+        self.assertEqual(self.call("setup", self.root, "site").returncode, 0)
+        build, target = self.temp / "build", self.temp / "preview"
+        write_site(build, "V1")
+        args = (self.root, "site", build, target)
+        aiworkspace.deploy_preview(*args)
+        write_site(build, "V2")
+        with patch.object(deploy, "_remove_retired_backup", side_effect=OSError("busy")), \
+             patch.object(sys, "stderr", new_callable=io.StringIO) as diagnostic:
+            updated = aiworkspace.deploy_preview(*args)
+        backup, = self.temp.glob(".aiwa-deploy-backup-*")
+        self.assertIn(str(backup), diagnostic.getvalue())
+        self.assertTrue(updated["targetChanged"])
+        self.assertEqual(deploy.build_manifest(target)["buildDigest"], updated["buildDigest"])
+        record = json.loads(Path(updated["recordFile"]).read_text())
+        self.assertEqual(record["preview"]["buildDigest"], updated["buildDigest"])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX mode bits")
+    def test_managed_update_keeps_operator_mode_changes_and_removal(self):
+        build, target = self.temp / "build", self.temp / "site"
+        write_site(build, "V1")
+        target.mkdir(mode=0o755)
+        old = deploy.build_manifest(build)["buildDigest"]
+        deploy.mirror_static_site(build, target, old)
+        write_site(build, "V2")
+        new = deploy.build_manifest(build)["buildDigest"]
+        copy = deploy._copy_tree_regular
+
+        def edit_modes(src, dst):
+            copy(src, dst)
+            (target / "index.html").chmod(0o600)
+            (target / "assets").chmod(0o750)
+
+        with patch.object(deploy, "_copy_tree_regular", side_effect=edit_modes):
+            deploy.mirror_static_site(build, target, new, managed_digest=old)
+        self.assertEqual(stat.S_IMODE((target / "index.html").stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE((target / "assets").stat().st_mode), 0o750)
+        write_site(build, "V3")
+        newest = deploy.build_manifest(build)["buildDigest"]
+        moved = self.temp / "moved-site"
+
+        def move_target(src, dst):
+            copy(src, dst)
+            target.rename(moved)
+
+        with patch.object(deploy, "_copy_tree_regular", side_effect=move_target):
+            with self.assertRaisesRegex(ValueError, "changed during staging"):
+                deploy.mirror_static_site(build, target, newest, managed_digest=new)
+        self.assertFalse(target.exists())
+        self.assertEqual(deploy.build_manifest(moved)["buildDigest"], new)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permission bits check")
+    def test_posix_serving_permissions_preserved_without_broadening(self):
+        self.assertEqual(self.call("setup", self.root, "site").returncode, 0)
+        build_dir = self.temp / "dist"
+        preview_dir = self.temp / "preview-out"
+
+        # First deploy to a brand-new destination stays restrictive (0700 dir / 0600 files)
+        write_site(build_dir, "V1")
+        digest_v1 = deploy.build_manifest(build_dir)["buildDigest"]
+        self.assertEqual(
+            self.call("deploy-preview", self.root, "site", "--source", build_dir, "--preview-dir", preview_dir).returncode,
+            0,
+        )
+        self.assertEqual(stat.S_IMODE(preview_dir.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE((preview_dir / "assets").stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE((preview_dir / "index.html").stat().st_mode), 0o600)
+
+        # Test restrictive (0700), group-readable (0750), and shared-readable (0755) production targets
+        for idx, (dir_mode, expected_file_mode) in enumerate(
+            ((0o700, 0o600), (0o750, 0o640), (0o755, 0o644)), start=1
+        ):
+            with self.subTest(mode=oct(dir_mode)):
+                prod_dir = self.temp / f"prod-{idx}"
+                prod_dir.mkdir(mode=dir_mode)
+                os.chmod(prod_dir, dir_mode)
+
+                # First deploy into pre-created empty destination inherits its serving mode
+                write_site(build_dir, f"M{idx}-V1")
+                d1 = deploy.build_manifest(build_dir)["buildDigest"]
+                self.assertEqual(
+                    self.call("deploy-preview", self.root, "site", "--source", build_dir, "--preview-dir", preview_dir).returncode,
+                    0,
+                )
+                self.assertEqual(
+                    self.call("deploy-promote", self.root, "site", "--source", build_dir, "--digest", d1, "--prod-dir", prod_dir).returncode,
+                    0,
+                )
+                self.assertEqual(stat.S_IMODE(prod_dir.stat().st_mode), dir_mode)
+                self.assertEqual(stat.S_IMODE((prod_dir / "assets").stat().st_mode), dir_mode)
+                self.assertEqual(stat.S_IMODE((prod_dir / "index.html").stat().st_mode), expected_file_mode)
+                self.assertEqual(stat.S_IMODE((prod_dir / "assets" / "site.css").stat().st_mode), expected_file_mode)
+
+                # Managed update V1 -> V2 preserves exact serving permission bits without broadening
+                write_site(build_dir, f"M{idx}-V2")
+                d2 = deploy.build_manifest(build_dir)["buildDigest"]
+                self.assertEqual(
+                    self.call("deploy-preview", self.root, "site", "--source", build_dir, "--preview-dir", preview_dir).returncode,
+                    0,
+                )
+                self.assertEqual(
+                    self.call("deploy-promote", self.root, "site", "--source", build_dir, "--digest", d2, "--prod-dir", prod_dir).returncode,
+                    0,
+                )
+                self.assertEqual(stat.S_IMODE(prod_dir.stat().st_mode), dir_mode)
+                self.assertEqual(stat.S_IMODE((prod_dir / "assets").stat().st_mode), dir_mode)
+                self.assertEqual(stat.S_IMODE((prod_dir / "index.html").stat().st_mode), expected_file_mode)
+                self.assertEqual(stat.S_IMODE((prod_dir / "assets" / "site.css").stat().st_mode), expected_file_mode)
 
 
 if __name__ == "__main__":
