@@ -7,6 +7,8 @@
 - **Synthetic probe ID:** `19117456-922b-4b8e-92d7-3ec1fd4ee6e8`
 - **Single ACK receipt:** https://github.com/lozhechkin/aiw/pull/57#issuecomment-7554321714 (`2026-12-09T14:30:08Z`)
 
+The receiver supplied the account of both conversations and the local task counts below. GitHub verifies the public delivery key and receipts. Independent confirmation of the two desktop conversations remains pending.
+
 ## How Conversation B was started
 
 - Conversation B was a separate Antigravity desktop conversation distinct from Conversation A (with no probe ID, checkpoint, PR URL, or transcript from Conversation A pasted or forwarded into Conversation B).
@@ -24,7 +26,7 @@
 | Phase | Observed actions |
 | --- | --- |
 | **Conversation A** (checkpoint phase) | Read PR #57 at pinned head `d9c4a1dbdd2f55fbaccdd9f168ecbcceae521c6b`, verified `0` existing ACK/RESULT receipts and `0` matching task rows, published and read back single `WP58 ACK d9c4a1dbdd2f55fbaccdd9f168ecbcceae521c6b` (`#issuecomment-7554321714`), generated synthetic probe `19117456-922b-4b8e-92d7-3ec1fd4ee6e8`, recorded the delivery key and probe in `10 Projects/demo/TASKS.md` (`In Progress`) and `10 Projects/demo/HANDOFF.md`, read both files back, and intentionally paused before `WP58 RESULT`. |
-| **Conversation B** (resumption & completion phase) | Ran `inbox-check` and `inbox-lookup --pr 57 --head d9c4a1dbdd2f55fbaccdd9f168ecbcceae521c6b` without posting any duplicate ACK, reconciled the single ACK against `10 Projects/demo/TASKS.md` and `HANDOFF.md` to recover probe `19117456-922b-4b8e-92d7-3ec1fd4ee6e8`, opened this separate development PR containing the sanitized evidence note, updated the single matching task row to `Done` via `task-update` (creating no duplicate row), archived Conversation A's checkpoint and wrote the final `HANDOFF.md` via `handoff`, verified `check`, published one `WP58 RESULT d9c4a1dbdd2f55fbaccdd9f168ecbcceae521c6b <this-commit-sha>` on PR #57, and repeated `inbox-lookup` and `TASKS.md` counting. |
+| **Conversation B** (resumption & completion phase) | Ran `inbox-check` and `inbox-lookup --pr 57 --head d9c4a1dbdd2f55fbaccdd9f168ecbcceae521c6b` without posting any duplicate ACK, reconciled the single ACK against `10 Projects/demo/TASKS.md` and `HANDOFF.md` to recover probe `19117456-922b-4b8e-92d7-3ec1fd4ee6e8`, opened this separate development PR containing the sanitized evidence note, updated the single matching task row to `Done` via `task-update` (creating no duplicate row), archived Conversation A's checkpoint and wrote the final `HANDOFF.md` via `handoff`, verified `check`, and prepared this evidence commit for return on the original PR. |
 
 ## Before / after counts
 
@@ -36,4 +38,8 @@
 
 ## Attribution and privacy note
 
-- Raw conversation transcripts, conversation IDs, account identifiers, home paths, and unrelated workspace projects are intentionally omitted from this public file. Local desktop client history substantiates that Conversation A and Conversation B were separate conversations without being published.
+- Raw conversation transcripts, conversation IDs, account identifiers, home paths, and unrelated workspace projects are intentionally omitted from this public file. The receiver reports that local desktop history distinguishes the conversations.
+
+## Public receipt readback after the evidence commit
+
+The receiver committed the original note at 15:17:50 UTC on 9 December 2026. The [RESULT at 15:18:23 UTC](https://github.com/lozhechkin/aiw/pull/57#issuecomment-7555849053) points to that evidence commit, `e8125946b741a4383418467e245001adbefd159f`. In a [subsequent readback](https://github.com/lozhechkin/aiw/pull/57#issuecomment-7556379859), two lookups confirmed one ACK and one RESULT for the pinned request. This readback verifies the public receipt counts in the last table row.
