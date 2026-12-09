@@ -17,6 +17,7 @@ import unicodedata
 
 import deploy
 import integrations
+import status_cards
 
 VERSION = "0.4.0"
 PROJECT_SCHEMA_VERSION = 1
@@ -1405,6 +1406,50 @@ def _extract_project_goal(text):
     return "\n".join(collected).strip()
 
 
+def project_status_card(root, slug=None):
+    target_slug = resolve_target_project(root, slug)
+    project = root / "10 Projects" / target_slug
+    project_text = (project / "PROJECT.md").read_text(encoding="utf-8")
+    tasks, counts = parse_tasks(project / "TASKS.md")
+    handoff = parse_handoff(project / "HANDOFF.md")
+    repo_url = project_repository(project)
+    card = status_cards.build_status_card(
+        target_slug,
+        _extract_project_goal(project_text),
+        project_text,
+        tasks,
+        counts,
+        handoff,
+        repository_url=repo_url,
+    )
+    return card, status_cards.render_status_card_markdown(card)
+
+
+def project_status_index(root, slugs, observed_date=None, stale_days=status_cards.DEFAULT_STALE_DAYS, card_base_url=None):
+    if not slugs:
+        raise ValueError("Specify at least one project slug with --project.")
+    observed = validate_iso_date(observed_date) if observed_date is not None else datetime.date.today().isoformat()
+    _validate_workspace(root)
+    ordered_slugs = []
+    seen = set()
+    for raw_slug in slugs:
+        slug = project_slug(raw_slug)
+        if slug not in seen:
+            seen.add(slug)
+            ordered_slugs.append(slug)
+    cards = []
+    for slug in ordered_slugs:
+        card, _ = project_status_card(root, slug)
+        cards.append(card)
+    index_data = status_cards.build_status_index(
+        cards,
+        observed_date_str=observed,
+        stale_days=stale_days,
+        card_base_url=card_base_url,
+    )
+    return index_data, status_cards.render_status_index_markdown(index_data)
+
+
 def start_session(root, slug=None):
     target_slug = resolve_target_project(root, slug)
     selected = active_project(root)
@@ -2216,6 +2261,21 @@ def main(argv=None):
     cli.add_argument("slug", nargs="?", help="optional project slug (defaults to ACTIVE_PROJECT or sole project)")
     cli.add_argument("--json", action="store_true")
 
+    cli = sub.add_parser("status-card", help="render a phone-friendly shareable status card for one project without local paths")
+    cli.add_argument("root", type=Path)
+    cli.add_argument("slug", nargs="?", help="optional project slug (defaults to ACTIVE_PROJECT or sole project)")
+    cli.add_argument("--output", type=Path, help="optional output path for the rendered Markdown card")
+    cli.add_argument("--json", action="store_true")
+
+    cli = sub.add_parser("status-index", help="render a read-only one-page index of explicitly selected project status cards")
+    cli.add_argument("root", type=Path)
+    cli.add_argument("--project", dest="projects", action="append", required=True, help="explicit project slug to include (repeatable)")
+    cli.add_argument("--observed-at", help="observation ISO date YYYY-MM-DD (defaults to today)")
+    cli.add_argument("--stale-days", type=int, default=status_cards.DEFAULT_STALE_DAYS, help="days after which a project update is marked stale (default: 7)")
+    cli.add_argument("--card-base-url", help="optional HTTPS base URL prefix for card links (default: relative cards/)")
+    cli.add_argument("--output", type=Path, help="optional output path for the rendered Markdown index")
+    cli.add_argument("--json", action="store_true")
+
     cli = sub.add_parser("note", help="create a readback-verified dated note in 00 Inbox without overwriting")
     cli.add_argument("root", type=Path)
     cli.add_argument("slug", help="note slug for 00 Inbox/<date>-<slug>.md")
@@ -2415,6 +2475,32 @@ def main(argv=None):
         elif args.command == "start":
             data = start_session(root, args.slug)
             print(json.dumps(data, indent=2, ensure_ascii=False) if args.json else format_start_text(data))
+        elif args.command == "status-card":
+            card, markdown = project_status_card(root, args.slug)
+            if args.output is not None:
+                target = args.output.expanduser()
+                if not target.exists() or target.read_text(encoding="utf-8") != markdown:
+                    write_verified_text(target, markdown, overwrite=True)
+            if args.json:
+                print(json.dumps(card, indent=2, ensure_ascii=False))
+            else:
+                print(markdown, end="")
+        elif args.command == "status-index":
+            index_data, markdown = project_status_index(
+                root,
+                args.projects,
+                observed_date=args.observed_at,
+                stale_days=args.stale_days,
+                card_base_url=args.card_base_url,
+            )
+            if args.output is not None:
+                target = args.output.expanduser()
+                if not target.exists() or target.read_text(encoding="utf-8") != markdown:
+                    write_verified_text(target, markdown, overwrite=True)
+            if args.json:
+                print(json.dumps(index_data, indent=2, ensure_ascii=False))
+            else:
+                print(markdown, end="")
         elif args.command == "note":
             if args.stdin and args.body is not None:
                 raise ValueError("Pass either --body or --stdin, not both.")
