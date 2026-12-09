@@ -239,6 +239,49 @@ class StaticDeployTests(unittest.TestCase):
         self.assertEqual(promo_v2.returncode, 0, promo_v2.stderr)
         self.assertEqual((prod_dir / "index.html").read_text(encoding="utf-8"), "<!doctype html><title>V2</title>\n")
 
+    def test_replay_keeps_promoted_and_unrelated_handoffs(self):
+        self.assertEqual(self.call("setup", self.root, "site").returncode, 0)
+        source, preview, prod = (self.temp / name for name in ("build", "preview", "prod"))
+        write_site(source)
+        preview_args = (self.root, "site", source, preview)
+        digest = aiworkspace.deploy_preview(*preview_args)["buildDigest"]
+        aiworkspace.deploy_promote(self.root, "site", source, digest, prod)
+        handoff = self.root / "10 Projects/site/HANDOFF.md"
+        archives = self.root / "90 Archive/site"
+        with self.assertRaisesRegex(ValueError, "overlap the recorded production"):
+            aiworkspace.deploy_preview(self.root, "site", source, prod)
+        before = (handoff.read_bytes(), set(archives.iterdir()))
+        self.assertFalse(aiworkspace.deploy_preview(*preview_args)["updated"])
+        self.assertEqual(before, (handoff.read_bytes(), set(archives.iterdir())))
+        handoff.write_text("# Independent milestone\n")
+        self.assertFalse(aiworkspace.deploy_preview(*preview_args)["updated"])
+        self.assertEqual(handoff.read_text(), "# Independent milestone\n")
+        self.assertEqual(before[1], set(archives.iterdir()))
+
+    def test_interrupted_preview_resumes_only_with_original_handoff(self):
+        for superseded in (False, True):
+            with self.subTest(superseded=superseded):
+                slug = "second" if superseded else "first"
+                self.assertEqual(self.call("setup", self.root, slug).returncode, 0)
+                source, preview = self.temp / "build", self.temp / slug
+                write_site(source)
+                args = (self.root, slug, source, preview)
+                project = self.root / "10 Projects" / slug
+                with patch.object(aiworkspace, "_write_deploy_handoff", side_effect=OSError("interrupted")):
+                    with self.assertRaisesRegex(OSError, "interrupted"):
+                        aiworkspace.deploy_preview(*args)
+                self.assertIn("pendingHandoff", json.loads((project / "DEPLOY.json").read_text()))
+                handoff = project / "HANDOFF.md"
+                if superseded:
+                    handoff.write_text("# Later milestone\n")
+                self.assertTrue(aiworkspace.deploy_preview(*args)["updated"])
+                self.assertNotIn("pendingHandoff", json.loads((project / "DEPLOY.json").read_text()))
+                if superseded:
+                    self.assertEqual(handoff.read_text(), "# Later milestone\n")
+                else:
+                    self.assertIn("local directory readback", handoff.read_text())
+                self.assertFalse(aiworkspace.deploy_preview(*args)["updated"])
+
     def test_url_only_requires_https_readback_and_verifies_published_bytes(self):
         self.assertEqual(self.call("setup", self.root, "site").returncode, 0)
         build_dir = self.temp / "dist"
@@ -270,6 +313,11 @@ class StaticDeployTests(unittest.TestCase):
         self.assertFalse(preview_res["localVerified"])
         self.assertTrue(preview_res["urlVerified"])
         self.assertEqual(self.call("check", self.root).returncode, 0)
+
+        prod_dir = self.temp / "local-prod"
+        with self.assertRaisesRegex(ValueError, "verified local preview"):
+            aiworkspace.deploy_promote(self.root, "site", build_dir, digest, prod_dir=prod_dir)
+        self.assertFalse(prod_dir.exists())
 
         # URL-only promote without --verify-url MUST be rejected
         with self.assertRaisesRegex(ValueError, "URL and local hash alone"):

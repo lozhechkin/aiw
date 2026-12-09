@@ -37,6 +37,8 @@ python3 aiworkspace.py deploy-preview "$workspace" demo \
   --json
 ```
 
+A local production switch requires a verified local preview. The preview directory must remain separate from any recorded production directory. Completed retries preserve later project handoffs. Interrupted handoff delivery resumes only if the prior handoff still matches.
+
 This writes `10 Projects/demo/DEPLOY.json`, updates `10 Projects/demo/HANDOFF.md` with the verified `buildDigest` and proof mode, and prints the JSON receipt. Rerunning the command on an unchanged build is idempotent (`"updated": false`).
 
 ## 2. Promote the verified digest to production

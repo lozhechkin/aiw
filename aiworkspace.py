@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import tempfile
 import argparse
 import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -940,6 +941,33 @@ def _write_deploy_handoff(root, slug, content, date_str_explicit):
     return archived_path, True
 
 
+def _deliver_deploy_stage(root, slug, stage, record, existing_record, same_stage, handoff_content, explicit_date):
+    project = root / "10 Projects" / slug
+    record_file = project / "DEPLOY.json"
+    handoff_file = project / "HANDOFF.md"
+    if same_stage:
+        record = dict(existing_record)
+        pending = record.get("pendingHandoff")
+        if pending is None or pending["stage"] != stage:
+            return None, False
+    else:
+        # Persist the previous handoff fingerprint before delivering this milestone.
+        pending = {
+            "stage": stage,
+            "previousHandoffDigest": hashlib.sha256(handoff_file.read_bytes()).hexdigest(),
+        }
+        record["pendingHandoff"] = pending
+        write_verified_text(record_file, deploy.format_deploy_record(record), overwrite=True)
+
+    archived = None
+    if hashlib.sha256(handoff_file.read_bytes()).hexdigest() == pending["previousHandoffDigest"]:
+        archived, _ = _write_deploy_handoff(root, slug, handoff_content, explicit_date)
+    # A different handoff either completed delivery or superseded it.
+    del record["pendingHandoff"]
+    write_verified_text(record_file, deploy.format_deploy_record(record), overwrite=True)
+    return archived, True
+
+
 def deploy_preview(
     root,
     slug,
@@ -984,6 +1012,11 @@ def deploy_preview(
     digest = manifest["buildDigest"]
     existing_record = deploy.read_deploy_record(project)
 
+    if preview_dir is not None and existing_record and existing_record.get("production"):
+        production_dir = existing_record["production"].get("targetDir")
+        if production_dir and deploy.paths_overlap(preview_dir, Path(production_dir)):
+            raise ValueError("Preview target directory must not overlap the recorded production directory.")
+
     url_verified = False
     if verify_url:
         deploy.verify_published_url(preview_url, manifest)
@@ -1025,7 +1058,6 @@ def deploy_preview(
         slug,
     )
     record_file = project / "DEPLOY.json"
-    record_payload = deploy.format_deploy_record(record)
     same_preview = (
         existing_record is not None
         and existing_record.get("preview") is not None
@@ -1034,19 +1066,22 @@ def deploy_preview(
         and (date_str is None or existing_record["preview"]["date"] == chosen_date)
     )
 
+    if same_preview:
+        chosen_date = existing_record["preview"]["date"]
+
     verified_targets = []
     if local_verified:
         verified_targets.append(f"`{resolved_preview_dir}`")
     if url_verified:
         verified_targets.append(preview_url)
     location_text = ", ".join(verified_targets)
-    commit_text = f" from commit `{commit_sha}`" if commit_sha else ""
+    commit_text = f" (supplied commit `{commit_sha}`)" if commit_sha else ""
     proof_modes = []
     if local_verified:
         proof_modes.append("local directory readback")
     if url_verified:
         proof_modes.append("HTTPS published-file readback")
-    blockers = ["Production switch not yet promoted for this build digest."]
+    blockers = []
     if preview_url and not url_verified:
         blockers.append(
             f"Unverified: remote preview URL {preview_url} was not fetched (pass --verify-url to verify live publication)."
@@ -1056,17 +1091,15 @@ def deploy_preview(
         f"- Date: {chosen_date}\n"
         f"- Last verified result: Verified static preview deploy digest `{digest}` ({manifest['fileCount']} file(s), {manifest['totalBytes']} bytes){commit_text} at {location_text}.\n"
         f"- Evidence: Verified via {' and '.join(proof_modes)}; recorded in `10 Projects/{slug}/DEPLOY.json` (`{digest}`).\n"
-        f"- Decisions: Preview build `{digest}` verified prior to production switch.\n"
-        f"- Open questions or blockers: {' '.join(blockers)}\n"
+        f"- Decisions: Preview build `{digest}` verified.\n"
+        f"- Open questions or blockers: {' '.join(blockers) or 'None.'}\n"
         f"- Next action: Inspect preview ({location_text}) and promote with `deploy-promote {slug} --digest {digest}`.\n\n"
         "Keep earlier handoffs as dated files when they are needed for history.\n"
     )
 
-    archived_path, handoff_updated = _write_deploy_handoff(root, slug, handoff_content, date_str is not None)
-    record_updated = False
-    if not same_preview or not record_file.exists():
-        write_verified_text(record_file, record_payload, overwrite=True)
-        record_updated = True
+    archived_path, record_updated = _deliver_deploy_stage(
+        root, slug, "preview", record, existing_record, same_preview, handoff_content, date_str is not None,
+    )
 
     return {
         "stage": "preview",
@@ -1080,7 +1113,7 @@ def deploy_preview(
         "commitSha": commit_sha,
         "targetDir": resolved_preview_dir,
         "url": preview_url,
-        "updated": target_changed or record_updated or handoff_updated,
+        "updated": target_changed or record_updated,
         "targetChanged": target_changed,
         "recordFile": str(record_file),
         "archivedHandoff": str(archived_path) if archived_path is not None else None,
@@ -1135,6 +1168,8 @@ def deploy_promote(
             "Production promotion blocked: run and verify deploy-preview before switching production."
         )
     preview = existing_record["preview"]
+    if prod_dir is not None and not preview["localVerified"]:
+        raise ValueError("A local production switch requires a verified local preview directory.")
     if preview["buildDigest"] != expected_digest:
         raise ValueError(
             f"Production promotion blocked: requested digest {expected_digest} does not match "
@@ -1208,7 +1243,6 @@ def deploy_promote(
         slug,
     )
     record_file = project / "DEPLOY.json"
-    record_payload = deploy.format_deploy_record(record)
     same_production = (
         existing_record.get("production") is not None
         and {k: v for k, v in existing_record["production"].items() if k != "date"}
@@ -1216,13 +1250,16 @@ def deploy_promote(
         and (date_str is None or existing_record["production"]["date"] == chosen_date)
     )
 
+    if same_production:
+        chosen_date = existing_record["production"]["date"]
+
     verified_targets = []
     if local_verified:
         verified_targets.append(f"`{resolved_prod_dir}`")
     if url_verified:
         verified_targets.append(prod_url)
     location_text = ", ".join(verified_targets)
-    commit_text = f" from commit `{effective_commit}`" if effective_commit else ""
+    commit_text = f" (supplied commit `{effective_commit}`)" if effective_commit else ""
     proof_modes = []
     if local_verified:
         proof_modes.append("local production directory readback")
@@ -1245,11 +1282,9 @@ def deploy_promote(
         "Keep earlier handoffs as dated files when they are needed for history.\n"
     )
 
-    archived_path, handoff_updated = _write_deploy_handoff(root, slug, handoff_content, date_str is not None)
-    record_updated = False
-    if not same_production:
-        write_verified_text(record_file, record_payload, overwrite=True)
-        record_updated = True
+    archived_path, record_updated = _deliver_deploy_stage(
+        root, slug, "production", record, existing_record, same_production, handoff_content, date_str is not None,
+    )
 
     return {
         "stage": "production",
@@ -1264,7 +1299,7 @@ def deploy_promote(
         "commitSha": effective_commit,
         "targetDir": resolved_prod_dir,
         "url": prod_url,
-        "updated": target_changed or record_updated or handoff_updated,
+        "updated": target_changed or record_updated,
         "targetChanged": target_changed,
         "recordFile": str(record_file),
         "archivedHandoff": str(archived_path) if archived_path is not None else None,

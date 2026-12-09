@@ -75,6 +75,10 @@ def _check_forbidden_component(name, rel_path):
         raise ValueError(f"Refusing to publish key or credential file: {rel_path}")
 
 
+def _raise_walk_error(error):
+    raise error
+
+
 def build_manifest(source_dir):
     if source_dir.is_symlink() or not source_dir.is_dir():
         raise ValueError(f"Expected a real static site directory: {source_dir}")
@@ -84,7 +88,7 @@ def build_manifest(source_dir):
 
     files = {}
     total_bytes = 0
-    for dirpath, dirnames, filenames in os.walk(source_dir, topdown=True, followlinks=False):
+    for dirpath, dirnames, filenames in os.walk(source_dir, topdown=True, followlinks=False, onerror=_raise_walk_error):
         current = Path(dirpath)
         dirnames.sort()
         filenames.sort()
@@ -172,7 +176,7 @@ def verify_published_url(base_url, manifest):
 
 
 def _copy_tree_regular(source_dir, dest_dir):
-    for dirpath, dirnames, filenames in os.walk(source_dir, topdown=True, followlinks=False):
+    for dirpath, dirnames, filenames in os.walk(source_dir, topdown=True, followlinks=False, onerror=_raise_walk_error):
         current = Path(dirpath)
         rel_dir = current.relative_to(source_dir)
         out_dir = dest_dir / rel_dir
@@ -320,12 +324,20 @@ def validate_deploy_record(data, expected_slug):
             raise ValueError("DEPLOY.json cannot record production without a verified preview.")
         if production.get("previewDigest") != production["buildDigest"]:
             raise ValueError("DEPLOY.json production record must cite the matching verified preview digest.")
-    return {
+    record = {
         "schemaVersion": DEPLOY_SCHEMA_VERSION,
         "slug": expected_slug,
         "preview": preview,
         "production": production,
     }
+
+    if "pendingHandoff" in data:
+        pending = data["pendingHandoff"]
+        if not isinstance(pending, dict) or pending.get("stage") not in ("preview", "production"):
+            raise ValueError("Invalid pending deploy handoff.")
+        validate_digest(pending.get("previousHandoffDigest"))
+        record["pendingHandoff"] = pending
+    return record
 
 
 def read_deploy_record(project_dir):
