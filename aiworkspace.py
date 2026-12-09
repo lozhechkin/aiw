@@ -15,7 +15,7 @@ import sys
 
 import integrations
 
-VERSION = "0.2.0"
+VERSION = "0.4.0"
 PROJECT_SCHEMA_VERSION = 1
 CHECKOUTS_SCHEMA_VERSION = 1
 TEMPLATES = Path(__file__).resolve().parent / "templates"
