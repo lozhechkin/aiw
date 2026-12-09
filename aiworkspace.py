@@ -144,12 +144,38 @@ def owner_repo_slug(value):
     return value
 
 
-def format_project_config(slug, github=None):
-    return json.dumps({
+def validate_inbox_config(data, context="inbox configuration"):
+    if not isinstance(data, dict):
+        raise ValueError(f"Invalid {context}.")
+    repo = data.get("repository")
+    sender = data.get("sender")
+    receiver = data.get("receiver")
+    receiver_login = data.get("receiverLogin")
+    base_branch = data.get("baseBranch")
+    effective_receiver_login = integrations._validate_inbox_params(
+        repo, sender, receiver, base_branch=base_branch, receiver_login=receiver_login
+    )
+    return {
+        "repository": repo,
+        "sender": sender,
+        "receiver": receiver,
+        "receiverLogin": effective_receiver_login,
+        "baseBranch": base_branch,
+    }
+
+
+def format_project_config(slug, github=None, inbox=None, existing=None):
+    payload = {
+        **(existing or {}),
         "schemaVersion": PROJECT_SCHEMA_VERSION,
         "slug": slug,
         "repository": github,
-    }, indent=2) + "\n"
+    }
+    if inbox is not None:
+        payload["inbox"] = validate_inbox_config(inbox)
+    else:
+        payload.pop("inbox", None)
+    return json.dumps(payload, indent=2) + "\n"
 
 
 def read_project_config(project):
@@ -168,6 +194,10 @@ def read_project_config(project):
         if not isinstance(repo, str):
             raise ValueError(f"Invalid repository value in {config_file}")
         github_url(repo)
+    if "inbox" in data and data["inbox"] is not None:
+        data["inbox"] = validate_inbox_config(data["inbox"], f"inbox configuration in {config_file}")
+    else:
+        data.setdefault("inbox", None)
     return data
 
 
@@ -739,8 +769,14 @@ def setup(root, slug, github=None, destination=None, claude_md=False):
                 write_verified_text(link, github + "\n")
         target_repo = github if github is not None else existing_repo
         config_file = project / "project.json"
-        if not config_file.exists() or read_project_config(project)["repository"] != target_repo:
-            write_verified_text(config_file, format_project_config(slug, target_repo), overwrite=True)
+        existing_cfg = read_project_config(project) if config_file.exists() else None
+        existing_inbox = existing_cfg.get("inbox") if existing_cfg is not None else None
+        if existing_cfg is None or existing_cfg["repository"] != target_repo:
+            write_verified_text(
+                config_file,
+                format_project_config(slug, target_repo, inbox=existing_inbox, existing=existing_cfg),
+                overwrite=True,
+            )
     if destination is not None:
         if existing_checkout:
             record_checkout(root, slug, destination)
@@ -818,6 +854,178 @@ def format_inbox_text(data):
         for receipt in item["unverifiedResultComments"]:
             lines.append(f"  Unverified RESULT {receipt['resultCommitSha']}: {receipt['error']}")
     return "\n".join(lines)
+
+
+def format_handoff_lookup_text(data):
+    lines = [
+        f"Handoff PR #{data['number']} ({data['repository']} -> {data['receiver']}): {data['status']}",
+        f"- Expected head: {data['expectedHeadSha']}",
+        f"- Current head: {data['currentHeadSha']}",
+        f"- PR URL: {data['url']}",
+    ]
+    if data["status"] == "verified_result":
+        lines.append(f"- Result commit: {data['resultCommitSha']} ({data['resultCommitUrl']})")
+        if data["resultCommentUrl"]:
+            lines.append(f"- Result receipt: {data['resultCommentUrl']}")
+    elif data["status"] == "unavailable_result":
+        for receipt in data["unverifiedResultComments"]:
+            lines.append(f"- Unverified result {receipt['resultCommitSha']}: {receipt['error']}")
+    elif data["status"] == "acknowledged":
+        lines.append(f"- ACK receipts: {len(data['ackComments'])}")
+    return "\n".join(lines)
+
+
+def resolve_inbox_settings(
+    repo=None,
+    workspace=None,
+    project_slug_arg=None,
+    sender=None,
+    receiver=None,
+    receiver_login=None,
+    base_branch=None,
+):
+    saved = None
+    linked_repo = None
+    if workspace is not None:
+        slug = resolve_target_project(workspace, project_slug_arg)
+        project = workspace / "10 Projects" / slug
+        if (project / "project.json").exists():
+            saved = read_project_config(project).get("inbox")
+        url = project_repository(project)
+        if url is not None:
+            linked_repo = url[len("https://github.com/"):]
+    elif project_slug_arg is not None:
+        raise ValueError("--project requires --workspace.")
+
+    if repo is not None:
+        target_repo = owner_repo_slug(repo)
+    elif saved is not None:
+        target_repo = saved["repository"]
+    elif linked_repo is not None:
+        target_repo = linked_repo
+    else:
+        raise ValueError("Pass --repo owner/repository or --workspace <root> with a linked or configured project.")
+
+    final_sender = sender if sender is not None else (saved["sender"] if saved else None)
+    final_receiver = receiver if receiver is not None else (saved["receiver"] if saved else None)
+    if final_sender is None or final_receiver is None:
+        raise ValueError(
+            "Pass --sender and --receiver, or configure a project inbox first with 'inbox-config'."
+        )
+    if receiver_login is not None:
+        final_receiver_login = receiver_login
+    elif saved is not None and final_sender == saved["sender"]:
+        final_receiver_login = saved["receiverLogin"]
+    else:
+        final_receiver_login = final_sender
+    final_base = base_branch if base_branch is not None else (saved["baseBranch"] if saved else "main")
+    return {
+        "repository": target_repo,
+        "sender": final_sender,
+        "receiver": final_receiver,
+        "receiverLogin": final_receiver_login,
+        "baseBranch": final_base,
+    }
+
+
+def configure_project_inbox(
+    root,
+    slug=None,
+    repo=None,
+    sender=None,
+    receiver=None,
+    receiver_login=None,
+    base_branch=None,
+    dry_run=False,
+    disable=False,
+    show=False,
+):
+    target_slug = resolve_target_project(root, slug)
+    project = root / "10 Projects" / target_slug
+    config_file = project / "project.json"
+    existing_repo_url = project_repository(project)
+    existing_cfg = read_project_config(project) if config_file.exists() else None
+    before_inbox = existing_cfg.get("inbox") if existing_cfg is not None else None
+
+    if show:
+        return {
+            "project": target_slug,
+            "configFile": str(config_file),
+            "configured": before_inbox is not None,
+            "inbox": before_inbox,
+            "dryRun": False,
+            "updated": False,
+            "changes": [],
+        }
+
+    if disable:
+        after_inbox = None
+    else:
+        linked_repo = existing_repo_url[len("https://github.com/"):] if existing_repo_url else None
+        chosen_repo = (
+            owner_repo_slug(repo)
+            if repo is not None
+            else (before_inbox["repository"] if before_inbox else linked_repo)
+        )
+        if chosen_repo is None:
+            raise ValueError("Pass --repo owner/repository or link a GitHub repository to the project first.")
+        chosen_sender = sender if sender is not None else (before_inbox["sender"] if before_inbox else None)
+        chosen_receiver = receiver if receiver is not None else (before_inbox["receiver"] if before_inbox else None)
+        if chosen_sender is None or chosen_receiver is None:
+            raise ValueError("Configuring a project inbox requires --sender and --receiver.")
+        if receiver_login is not None:
+            chosen_receiver_login = receiver_login
+        elif before_inbox is not None and chosen_sender == before_inbox["sender"]:
+            chosen_receiver_login = before_inbox["receiverLogin"]
+        else:
+            chosen_receiver_login = chosen_sender
+        chosen_base = base_branch if base_branch is not None else (before_inbox["baseBranch"] if before_inbox else "main")
+        after_inbox = validate_inbox_config({
+            "repository": chosen_repo,
+            "sender": chosen_sender,
+            "receiver": chosen_receiver,
+            "receiverLogin": chosen_receiver_login,
+            "baseBranch": chosen_base,
+        })
+
+    changes = []
+    if before_inbox != after_inbox:
+        for key in ("repository", "sender", "receiver", "receiverLogin", "baseBranch"):
+            old_val = before_inbox.get(key) if before_inbox else None
+            new_val = after_inbox.get(key) if after_inbox else None
+            if old_val != new_val:
+                changes.append({"field": key, "before": old_val, "after": new_val})
+
+    if dry_run or not changes:
+        return {
+            "project": target_slug,
+            "configFile": str(config_file),
+            "configured": after_inbox is not None,
+            "before": before_inbox,
+            "after": after_inbox,
+            "inbox": after_inbox if not dry_run else before_inbox,
+            "dryRun": dry_run,
+            "updated": False,
+            "changes": changes,
+        }
+
+    write_verified_text(
+        config_file,
+        format_project_config(target_slug, existing_repo_url, inbox=after_inbox, existing=existing_cfg),
+        overwrite=True,
+    )
+    _validate_workspace(root)
+    return {
+        "project": target_slug,
+        "configFile": str(config_file),
+        "configured": after_inbox is not None,
+        "before": before_inbox,
+        "after": after_inbox,
+        "inbox": after_inbox,
+        "dryRun": False,
+        "updated": True,
+        "changes": changes,
+    }
 
 
 def resolve_inbox_repository(repo=None, workspace=None, project_slug_arg=None):
@@ -2333,14 +2541,39 @@ def main(argv=None):
     cli.add_argument("--repo", action="append", default=[], help="explicit owner/repository target (repeatable)")
 
     cli = sub.add_parser("inbox-check", help="read-only discovery of WP58 inter-assistant handoff PRs and receipts")
-    cli.add_argument("--repo", help="GitHub owner/repository")
-    cli.add_argument("--workspace", type=Path, help="workspace root to resolve repository from a linked project")
-    cli.add_argument("--project", help="project slug inside --workspace (defaults to 99 System/ACTIVE_PROJECT)")
-    cli.add_argument("--sender", required=True, help="approved sender GitHub login")
-    cli.add_argument("--receiver", required=True, help="designated receiver name in '[handoff to RECEIVER] '")
-    cli.add_argument("--receiver-login", help="approved receiver GitHub login for receipts (defaults to --sender)")
-    cli.add_argument("--base", default="main", help="approved base branch (default: main)")
+    cli.add_argument("--repo", help="GitHub owner/repository (optional when configured in --workspace project.json)")
+    cli.add_argument("--workspace", type=Path, help="workspace root to resolve repository and saved inbox settings")
+    cli.add_argument("--project", help="project slug inside --workspace (defaults to ACTIVE_PROJECT or sole project)")
+    cli.add_argument("--sender", help="approved sender GitHub login (optional when saved in project.json)")
+    cli.add_argument("--receiver", help="designated receiver name in '[handoff to RECEIVER] ' (optional when saved in project.json)")
+    cli.add_argument("--receiver-login", help="approved receiver GitHub login for receipts")
+    cli.add_argument("--base", help="approved base branch (default: saved config or main)")
     cli.add_argument("--pending-only", action="store_true", help="only include handoffs without a verified WP58 RESULT")
+    cli.add_argument("--json", action="store_true")
+
+    cli = sub.add_parser("inbox-lookup", help="read-only lookup of one WP58 handoff PR at an exact request head SHA")
+    cli.add_argument("--pr", dest="pr_number", type=int, required=True, help="pull request number")
+    cli.add_argument("--head", required=True, help="exact 40-char request head SHA")
+    cli.add_argument("--repo", help="GitHub owner/repository (optional when configured in --workspace project.json)")
+    cli.add_argument("--workspace", type=Path, help="workspace root to resolve repository and saved inbox settings")
+    cli.add_argument("--project", help="project slug inside --workspace (defaults to ACTIVE_PROJECT or sole project)")
+    cli.add_argument("--sender", help="approved sender GitHub login (optional when saved in project.json)")
+    cli.add_argument("--receiver", help="designated receiver name (optional when saved in project.json)")
+    cli.add_argument("--receiver-login", help="approved receiver GitHub login for receipts")
+    cli.add_argument("--base", help="approved base branch (default: saved config or main)")
+    cli.add_argument("--json", action="store_true")
+
+    cli = sub.add_parser("inbox-config", help="configure, preview, or inspect read-only project inbox settings in project.json")
+    cli.add_argument("root", type=Path)
+    cli.add_argument("slug", nargs="?", help="optional project slug (defaults to ACTIVE_PROJECT or sole project)")
+    cli.add_argument("--repo", help="GitHub owner/repository (defaults to project's linked repository)")
+    cli.add_argument("--sender", help="approved sender GitHub login")
+    cli.add_argument("--receiver", help="designated receiver name in '[handoff to RECEIVER] '")
+    cli.add_argument("--receiver-login", help="approved receiver GitHub login for receipts (defaults to --sender)")
+    cli.add_argument("--base", help="approved base branch (default: main)")
+    cli.add_argument("--dry-run", action="store_true", help="preview configuration changes without writing")
+    cli.add_argument("--disable", action="store_true", help="remove saved inbox settings so the project stays local-only")
+    cli.add_argument("--show", action="store_true", help="print saved inbox settings without writing")
     cli.add_argument("--json", action="store_true")
 
     cli = sub.add_parser("summary", help="summarize tasks, handoffs, and checkouts across projects")
@@ -2499,17 +2732,23 @@ def main(argv=None):
             print(json.dumps(queue, indent=2))
             return 0 if queue["complete"] else 1
         if args.command == "inbox-check":
-            target_repo = resolve_inbox_repository(
+            if args.repo is not None and args.workspace is not None:
+                raise ValueError("Pass either --repo or --workspace, not both.")
+            settings = resolve_inbox_settings(
                 repo=args.repo,
                 workspace=args.workspace.expanduser() if args.workspace else None,
                 project_slug_arg=args.project,
-            )
-            inbox = integrations.handoff_inbox(
-                target_repo,
                 sender=args.sender,
                 receiver=args.receiver,
-                base_branch=args.base,
                 receiver_login=args.receiver_login,
+                base_branch=args.base,
+            )
+            inbox = integrations.handoff_inbox(
+                settings["repository"],
+                sender=settings["sender"],
+                receiver=settings["receiver"],
+                base_branch=settings["baseBranch"],
+                receiver_login=settings["receiverLogin"],
             )
             if args.pending_only:
                 inbox = dict(
@@ -2520,6 +2759,32 @@ def main(argv=None):
                 print(json.dumps(inbox, indent=2, ensure_ascii=False))
             else:
                 print(format_inbox_text(inbox))
+            return 0
+        if args.command == "inbox-lookup":
+            if args.repo is not None and args.workspace is not None:
+                raise ValueError("Pass either --repo or --workspace, not both.")
+            settings = resolve_inbox_settings(
+                repo=args.repo,
+                workspace=args.workspace.expanduser() if args.workspace else None,
+                project_slug_arg=args.project,
+                sender=args.sender,
+                receiver=args.receiver,
+                receiver_login=args.receiver_login,
+                base_branch=args.base,
+            )
+            lookup = integrations.handoff_lookup(
+                settings["repository"],
+                args.pr_number,
+                args.head,
+                sender=settings["sender"],
+                receiver=settings["receiver"],
+                base_branch=settings["baseBranch"],
+                receiver_login=settings["receiverLogin"],
+            )
+            if args.json:
+                print(json.dumps(lookup, indent=2, ensure_ascii=False))
+            else:
+                print(format_handoff_lookup_text(lookup))
             return 0
         if args.command == "discover-drive":
             drives = discover_drive_paths(args.search_root.expanduser() if args.search_root else None)
@@ -2565,6 +2830,45 @@ def main(argv=None):
             clone_project(root, args.slug, args.destination.expanduser())
         elif args.command == "select":
             select_project(root, args.slug)
+        elif args.command == "inbox-config":
+            if args.show and (args.disable or args.dry_run):
+                raise ValueError("Pass --show by itself without --disable or --dry-run.")
+            result = configure_project_inbox(
+                root,
+                slug=args.slug,
+                repo=args.repo,
+                sender=args.sender,
+                receiver=args.receiver,
+                receiver_login=args.receiver_login,
+                base_branch=args.base,
+                dry_run=args.dry_run,
+                disable=args.disable,
+                show=args.show,
+            )
+            if args.json:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            elif args.show:
+                if result["configured"]:
+                    cfg = result["inbox"]
+                    print(
+                        f"Project inbox ({result['project']}): repo={cfg['repository']} "
+                        f"sender={cfg['sender']} receiver={cfg['receiver']} "
+                        f"receiverLogin={cfg['receiverLogin']} base={cfg['baseBranch']}"
+                    )
+                else:
+                    print(f"Project inbox ({result['project']}): not configured (local-only)")
+            elif args.dry_run:
+                if not result["changes"]:
+                    print(f"Project inbox ({result['project']}): no changes planned.")
+                else:
+                    print(f"Project inbox dry-run ({result['project']}):")
+                    for change in result["changes"]:
+                        print(f"- {change['field']}: {change['before']} -> {change['after']}")
+            elif result["updated"]:
+                state = "configured" if result["configured"] else "disabled"
+                print(f"Project inbox {state}: {result['project']}")
+            else:
+                print(f"Project inbox unchanged: {result['project']}")
         elif args.command == "checkout-path":
             checkout_path(root, args.slug)
         elif args.command == "archive-handoff":
