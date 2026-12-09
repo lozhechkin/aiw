@@ -22,15 +22,14 @@ import markdown_docs
 VERSION = "0.4.0"
 PROJECT_SCHEMA_VERSION = 1
 CHECKOUTS_SCHEMA_VERSION = 1
+
+
 def _resolve_templates_dir():
     base = Path(__file__).resolve().parent
-    local = base / "templates"
-    if local.is_dir():
-        return local
     packaged = base / "aiwa_templates"
     if packaged.is_dir():
         return packaged
-    return local
+    return base / "templates"
 
 
 TEMPLATES = _resolve_templates_dir()

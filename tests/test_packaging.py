@@ -1,6 +1,8 @@
 from pathlib import Path
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
 try:
     import tomllib
@@ -36,6 +38,17 @@ class ModularityAndPackagingTests(unittest.TestCase):
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0]["task"], "Parse A | B")
         self.assertEqual(counts["done"], 1)
+
+    def test_template_resolution_prefers_own_installed_data(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            local = base / "templates"
+            local.mkdir()
+            packaged = base / "aiwa_templates"
+            with patch.object(aiworkspace, "__file__", str(base / "aiworkspace.py")):
+                self.assertEqual(aiworkspace._resolve_templates_dir(), local)
+                packaged.mkdir()
+                self.assertEqual(aiworkspace._resolve_templates_dir(), packaged)
 
     def test_pyproject_metadata_and_module_inventory(self):
         pyproject = ROOT / "pyproject.toml"
