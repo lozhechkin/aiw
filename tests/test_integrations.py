@@ -213,6 +213,100 @@ class GitHubTests(unittest.TestCase):
         self.assertIn("permission or authentication failed", second_repo["error"])
         self.assertEqual(second_repo["projects"], ["secret-proj"])
 
+    def test_handoff_inbox_paginates_filters_and_parses_strict_wp58_receipts(self):
+        sha_done = "1" * 40
+        sha_ack = "2" * 40
+        sha_pending = "3" * 40
+        sha_stale = "4" * 40
+        sha_result = "5" * 40
+
+        def make_pr(number, title, sha, sender="owner", base_ref="main", head_repo="owner/repo", state="open", merged=False):
+            return {
+                "number": number,
+                "title": title,
+                "html_url": f"https://github.com/owner/repo/pull/{number}",
+                "state": state,
+                "merged_at": "2026-12-09T00:00:00Z" if merged else None,
+                "user": {"login": sender},
+                "base": {"ref": base_ref, "repo": {"full_name": "owner/repo"}},
+                "head": {"ref": f"branch-{number}", "sha": sha, "repo": {"full_name": head_repo} if head_repo else None},
+            }
+
+        # Two paginated PR pages including noise (fork, wrong sender, wrong base, wrong prefix)
+        pr_page_1 = [
+            make_pr(10, "[handoff to antigravity] Completed task", sha_done, state="closed", merged=True),
+            make_pr(11, "[handoff to antigravity] Fork spoof", sha_pending, head_repo="attacker/repo"),
+            make_pr(12, "[handoff to antigravity] Wrong sender", sha_pending, sender="stranger"),
+            make_pr(13, "[handoff to other] Wrong receiver", sha_pending),
+        ]
+        pr_page_2 = [
+            make_pr(14, "[handoff to antigravity] Wrong base", sha_pending, base_ref="dev"),
+            make_pr(15, "[handoff to antigravity] Acknowledged task", sha_ack),
+            make_pr(16, "[handoff to antigravity] Pending task", sha_pending),
+        ]
+
+        # Multi-page comments for PR #10 (valid ACK + valid RESULT on page 2)
+        c10_p1 = [
+            {"id": 1, "html_url": "https://github.com/owner/repo/pull/10#c1", "created_at": "2026-12-09T01:00:00Z",
+             "user": {"login": "receiver-bot"}, "body": f"WP58 ACK {sha_done}\n"},
+            {"id": 2, "html_url": "https://github.com/owner/repo/pull/10#c2", "created_at": "2026-12-09T01:05:00Z",
+             "user": {"login": "stranger"}, "body": f"WP58 RESULT {sha_done} {sha_stale}"},
+        ]
+        c10_p2 = [
+            {"id": 3, "html_url": "https://github.com/owner/repo/pull/10#c3", "created_at": "2026-12-09T02:00:00Z",
+             "user": {"login": "receiver-bot"}, "body": f"WP58 RESULT {sha_done} {sha_result}\r\n"},
+        ]
+        # PR #15 has valid ACK + invalid multiline/prose/Unicode-separator RESULT attempts
+        c15 = [
+            {"id": 4, "html_url": "https://github.com/owner/repo/pull/15#c4", "created_at": "2026-12-09T03:00:00Z",
+             "user": {"login": "receiver-bot"}, "body": f"WP58 ACK {sha_ack}"},
+            {"id": 5, "html_url": "https://github.com/owner/repo/pull/15#c5", "created_at": "2026-12-09T03:05:00Z",
+             "user": {"login": "receiver-bot"}, "body": f"WP58 RESULT {sha_ack} {sha_result}\nExtra line"},
+            {"id": 6, "html_url": "https://github.com/owner/repo/pull/15#c6", "created_at": "2026-12-09T03:06:00Z",
+             "user": {"login": "receiver-bot"}, "body": f"WP58 RESULT {sha_ack} {sha_result}\u2028"},
+        ]
+        # PR #16 only has a stale ACK for an older head SHA -> still pending
+        c16 = [
+            {"id": 7, "html_url": "https://github.com/owner/repo/pull/16#c7", "created_at": "2026-12-09T04:00:00Z",
+             "user": {"login": "receiver-bot"}, "body": f"WP58 ACK {sha_stale}"},
+        ]
+
+        responses = [
+            subprocess.CompletedProcess([], 0, json.dumps(pr_page_1) + "\n" + json.dumps(pr_page_2), ""),
+            subprocess.CompletedProcess([], 0, json.dumps(c10_p1) + json.dumps(c10_p2), ""),
+            subprocess.CompletedProcess([], 0, json.dumps(c15), ""),
+            subprocess.CompletedProcess([], 0, json.dumps(c16), ""),
+        ]
+        with patch.object(integrations.subprocess, "run", side_effect=responses):
+            inbox = integrations.handoff_inbox(
+                "owner/repo",
+                sender="owner",
+                receiver="antigravity",
+                base_branch="main",
+                receiver_login="receiver-bot",
+            )
+        self.assertEqual(inbox["pendingCount"], 1)
+        self.assertEqual(inbox["acknowledgedCount"], 1)
+        self.assertEqual(inbox["completedCount"], 1)
+        by_num = {item["number"]: item for item in inbox["handoffs"]}
+        self.assertEqual(sorted(by_num), [10, 15, 16])
+        self.assertEqual(by_num[10]["status"], "completed")
+        self.assertEqual(by_num[10]["resultComments"][0]["resultCommitSha"], sha_result)
+        self.assertEqual(by_num[15]["status"], "acknowledged")
+        self.assertEqual(by_num[15]["resultComments"], [])
+        self.assertEqual(by_num[16]["status"], "pending")
+        self.assertEqual(by_num[16]["ackComments"], [])
+
+        # Invalid inputs fail before calling gh
+        with patch.object(integrations.subprocess, "run") as gh_mock:
+            with self.assertRaises(ValueError):
+                integrations.handoff_inbox("owner/..", "owner", "antigravity")
+            with self.assertRaises(ValueError):
+                integrations.handoff_inbox("owner/repo", "bad login", "antigravity")
+            with self.assertRaises(ValueError):
+                integrations.handoff_inbox("owner/repo", "owner", "antigravity", base_branch="main\u2028dev")
+        gh_mock.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

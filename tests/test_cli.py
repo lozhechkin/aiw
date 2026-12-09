@@ -693,6 +693,69 @@ class WorkspaceTest(unittest.TestCase):
         self.assertIn(f"`example/open` #24 (`{sha_none}`): Unchecked PR (no CI checks reported)", md)
         self.assertIn("`example/denied`: ERROR —", md)
 
+    def test_inbox_check_workspace_resolution_and_pending_only(self):
+        url = "https://github.com/example/pilot"
+        self.assertEqual(self.call("setup", self.root, "demo", "--github", url).returncode, 0)
+        self.assertEqual(self.call("select", self.root, "demo").returncode, 0)
+
+        # Reject conflicting --repo + --workspace before calling GitHub
+        self.assertEqual(
+            self.call(
+                "inbox-check", "--repo", "example/pilot", "--workspace", self.root,
+                "--sender", "example", "--receiver", "antigravity",
+            ).returncode,
+            1,
+        )
+
+        sha_done = "a" * 40
+        sha_open = "b" * 40
+        sha_res = "c" * 40
+        pulls = [
+            {
+                "number": 1,
+                "title": "[handoff to antigravity] Done item",
+                "html_url": "https://github.com/example/pilot/pull/1",
+                "state": "closed",
+                "merged_at": "2026-12-09T00:00:00Z",
+                "user": {"login": "example"},
+                "base": {"ref": "main", "repo": {"full_name": "example/pilot"}},
+                "head": {"ref": "h1", "sha": sha_done, "repo": {"full_name": "example/pilot"}},
+            },
+            {
+                "number": 2,
+                "title": "[handoff to antigravity] Pending item",
+                "html_url": "https://github.com/example/pilot/pull/2",
+                "state": "open",
+                "merged_at": None,
+                "user": {"login": "example"},
+                "base": {"ref": "main", "repo": {"full_name": "example/pilot"}},
+                "head": {"ref": "h2", "sha": sha_open, "repo": {"full_name": "example/pilot"}},
+            },
+        ]
+        responses = [
+            subprocess.CompletedProcess([], 0, json.dumps(pulls), ""),
+            subprocess.CompletedProcess([], 0, json.dumps([
+                {"id": 10, "html_url": "https://github.com/example/pilot/pull/1#c10",
+                 "created_at": "2026-12-09T01:00:00Z",
+                 "user": {"login": "example"}, "body": f"WP58 RESULT {sha_done} {sha_res}"},
+            ]), ""),
+            subprocess.CompletedProcess([], 0, json.dumps([]), ""),
+        ]
+        buf = io.StringIO()
+        with patch.object(aiworkspace.integrations.subprocess, "run", side_effect=responses), \
+             contextlib.redirect_stdout(buf):
+            code = aiworkspace.main([
+                "inbox-check", "--workspace", str(self.root),
+                "--sender", "example", "--receiver", "antigravity",
+                "--pending-only", "--json",
+            ])
+        self.assertEqual(code, 0)
+        data = json.loads(buf.getvalue())
+        self.assertEqual(data["repository"], "example/pilot")
+        self.assertEqual(data["completedCount"], 1)
+        self.assertEqual(data["pendingCount"], 1)
+        self.assertEqual([h["number"] for h in data["handoffs"]], [2])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -50,7 +50,13 @@ An owner can use a project's existing GitHub pull requests to pass work between 
 3. **Acknowledge.** Read all pages of comments on the same PR. Count only whole one-line receipts from the approved receiver login for that exact head. If a verified RESULT already exists, return it. Reuse an existing matching ACK. Otherwise post `WP58 ACK <full-head-sha>` and read it back. Use one designated receiver at a time. If an ACK already exists without a result, check the project handoff and any prior action before resuming. After an uncertain write, read back before retrying.
 4. **Return a result.** Verify the result commit in the same repository as the handoff PR, then check for an existing matching RESULT. Reuse it if verified. Otherwise post and read back `WP58 RESULT <full-head-sha> <full-result-commit-sha>`. The sender verifies the commit and the acceptance check independently. A verified result ends the delivery. If the head changes, review the new request and check whether the previous action already satisfies it before acting again. When clients share a GitHub login, client-specific attribution needs evidence from the receiving client.
 
-For discovery, this read-only example follows every page. Replace OWNER/REPO, LOGIN, BRANCH and the receiver prefix with the approved settings. It returns references to inspect, even if a PR has already merged. A GitHub connector can perform the same lookup.
+For discovery, you can run the read-only `inbox-check` command (which paginates both PRs and comments and counts only whole one-line WP58 receipts from the approved receiver login for each exact head SHA):
+
+```bash
+python3 aiworkspace.py inbox-check --repo OWNER/REPO --sender LOGIN --receiver antigravity --base BRANCH --json
+```
+
+Or run the equivalent read-only `gh api` lookup directly. Replace OWNER/REPO, LOGIN, BRANCH and the receiver prefix with the approved settings. It returns references to inspect, even if a PR has already merged. A GitHub connector can perform the same lookup.
 
 ```bash
 gh api --paginate 'repos/OWNER/REPO/pulls?state=all&per_page=100' \
