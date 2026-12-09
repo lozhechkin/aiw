@@ -220,12 +220,20 @@ def validate_deploy_record(data, expected_slug):
             raise ValueError("DEPLOY.json cannot record production without a verified preview.")
         if production.get("previewDigest") != production["buildDigest"]:
             raise ValueError("DEPLOY.json production record must cite the matching verified preview digest.")
-    return {
+    record = {
         "schemaVersion": DEPLOY_SCHEMA_VERSION,
         "slug": expected_slug,
         "preview": preview,
         "production": production,
     }
+
+    if "pendingHandoff" in data:
+        pending = data["pendingHandoff"]
+        if not isinstance(pending, dict) or pending.get("stage") not in ("preview", "production"):
+            raise ValueError("Invalid pending deploy handoff.")
+        validate_digest(pending.get("previousHandoffDigest"))
+        record["pendingHandoff"] = pending
+    return record
 
 
 def read_deploy_record(project_dir):

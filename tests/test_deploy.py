@@ -186,6 +186,47 @@ class StaticDeployTests(unittest.TestCase):
         self.assertFalse(promo2_data["targetChanged"])
         self.assertIsNone(promo2_data["archivedHandoff"])
 
+    def test_replay_keeps_promoted_and_unrelated_handoffs(self):
+        self.assertEqual(self.call("setup", self.root, "site").returncode, 0)
+        source, preview, prod = (self.temp / name for name in ("build", "preview", "prod"))
+        write_site(source)
+        preview_args = (self.root, "site", source, preview)
+        digest = aiworkspace.deploy_preview(*preview_args)["buildDigest"]
+        aiworkspace.deploy_promote(self.root, "site", source, digest, prod)
+        handoff = self.root / "10 Projects/site/HANDOFF.md"
+        archives = self.root / "90 Archive/site"
+        before = (handoff.read_bytes(), set(archives.iterdir()))
+        self.assertFalse(aiworkspace.deploy_preview(*preview_args)["updated"])
+        self.assertEqual(before, (handoff.read_bytes(), set(archives.iterdir())))
+        handoff.write_text("# Independent milestone\n")
+        self.assertFalse(aiworkspace.deploy_preview(*preview_args)["updated"])
+        self.assertEqual(handoff.read_text(), "# Independent milestone\n")
+        self.assertEqual(before[1], set(archives.iterdir()))
+
+    def test_interrupted_preview_resumes_only_with_original_handoff(self):
+        for superseded in (False, True):
+            with self.subTest(superseded=superseded):
+                slug = "second" if superseded else "first"
+                self.assertEqual(self.call("setup", self.root, slug).returncode, 0)
+                source, preview = self.temp / "build", self.temp / slug
+                write_site(source)
+                args = (self.root, slug, source, preview)
+                project = self.root / "10 Projects" / slug
+                with patch.object(aiworkspace, "_write_deploy_handoff", side_effect=OSError("interrupted")):
+                    with self.assertRaisesRegex(OSError, "interrupted"):
+                        aiworkspace.deploy_preview(*args)
+                self.assertIn("pendingHandoff", json.loads((project / "DEPLOY.json").read_text()))
+                handoff = project / "HANDOFF.md"
+                if superseded:
+                    handoff.write_text("# Later milestone\n")
+                self.assertTrue(aiworkspace.deploy_preview(*args)["updated"])
+                self.assertNotIn("pendingHandoff", json.loads((project / "DEPLOY.json").read_text()))
+                if superseded:
+                    self.assertEqual(handoff.read_text(), "# Later milestone\n")
+                else:
+                    self.assertIn("Verified local preview", handoff.read_text())
+                self.assertFalse(aiworkspace.deploy_preview(*args)["updated"])
+
     def test_remote_only_targets_cannot_supply_local_evidence(self):
         self.assertEqual(self.call("setup", self.root, "site").returncode, 0)
         source = self.temp / "build"
