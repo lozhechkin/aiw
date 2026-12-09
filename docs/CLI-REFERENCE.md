@@ -79,6 +79,8 @@ See [INTEGRATIONS.md](INTEGRATIONS.md) and [RECEIVER-RESTART-ACCEPTANCE.md](RECE
 | `review-handoff` | Writes workspace | Record verified GitHub PR evidence into a project's `HANDOFF.md` |
 | `inbox-check` | Read-only | Discover WP58 inter-assistant handoff PRs and ACK/RESULT receipts |
 | `inbox-lookup` | Read-only | Look up one WP58 handoff PR at an exact request head SHA |
+| `inbox-ack` | Writes GitHub comment or previews with `--dry-run` | Acknowledge an exact handoff revision and verify the receipt |
+| `inbox-result` | Writes GitHub comment or previews with `--dry-run` | Record and verify the result commit on the handoff PR |
 | `inbox-config` | Read-only or writes `project.json` | Inspect, preview, or update per-project inbox settings in `project.json` |
 
 ## Google Docs (Optional)
