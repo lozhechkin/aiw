@@ -51,18 +51,23 @@ def require_file(path):
         raise ValueError(f"Expected a regular file: {path}")
 
 
-def write_verified_text(path, content, overwrite=False):
+def write_verified_text(path, content, overwrite=False, *, newline=None):
     if path.is_symlink():
         raise ValueError(f"Refusing to write through a symlink: {path}")
     require_directory(path.parent)
     if overwrite:
         if path.exists() and not path.is_file():
             raise ValueError(f"Expected a regular file: {path}")
-        path.write_text(content, encoding="utf-8")
+        with path.open("w", encoding="utf-8", newline=newline) as handle:
+            handle.write(content)
     else:
         with path.open("x", encoding="utf-8") as handle:
             handle.write(content)
-    if path.is_symlink() or path.read_text(encoding="utf-8") != content:
+    if path.is_symlink():
+        raise ValueError(f"Readback verification failed: {path}")
+    with path.open(encoding="utf-8", newline=newline) as handle:
+        verified = handle.read() == content
+    if not verified:
         raise ValueError(f"Readback verification failed: {path}")
 
 
@@ -545,9 +550,17 @@ def _insert_task_table_row(text, row_line):
             break
     if insert_at is None:
         raise ValueError("TASKS.md does not contain a valid task table.")
-    lines = text.splitlines()
-    lines.insert(insert_at, row_line)
-    return "\n".join(lines) + "\n"
+    lines = text.splitlines(keepends=True)
+    contents = text.splitlines()
+    previous = lines[insert_at - 1]
+    ending = previous[len(contents[insert_at - 1]):]
+    if ending:
+        lines.insert(insert_at, row_line + ending)
+    else:
+        # Preserve the absence of a final newline, using the header's line ending.
+        header_ending = lines[insert_at - 2][len(contents[insert_at - 2]):]
+        lines.append(header_ending + row_line)
+    return "".join(lines)
 
 
 def parse_tasks(path):
@@ -985,7 +998,8 @@ def task_add(root, slug, task, owner, evidence, next_action, status="Open"):
         "status": clean_status,
         "nextAction": clean_next_action,
     }
-    existing_text = tasks_file.read_text(encoding="utf-8")
+    with tasks_file.open(encoding="utf-8", newline="") as handle:
+        existing_text = handle.read()
     existing_rows = _iter_task_rows_with_lines(existing_text)
     matches = [item for _, item in existing_rows if item["task"] == clean_task]
     if len(matches) > 1:
@@ -1005,7 +1019,7 @@ def task_add(root, slug, task, owner, evidence, next_action, status="Open"):
 
     row_line = _format_task_row(clean_task, clean_owner, clean_evidence, clean_status, clean_next_action)
     updated_text = _insert_task_table_row(existing_text, row_line)
-    write_verified_text(tasks_file, updated_text, overwrite=True)
+    write_verified_text(tasks_file, updated_text, overwrite=True, newline="")
     reloaded, _ = parse_tasks(tasks_file)
     if expected not in reloaded:
         raise ValueError(f"Task readback verification failed in {tasks_file}")
@@ -1035,7 +1049,8 @@ def task_update(root, slug, task, status=None, owner=None, evidence=None, next_a
     tasks_file = project / "TASKS.md"
     require_file(tasks_file)
 
-    existing_text = tasks_file.read_text(encoding="utf-8")
+    with tasks_file.open(encoding="utf-8", newline="") as handle:
+        existing_text = handle.read()
     existing_rows = _iter_task_rows_with_lines(existing_text)
     matches = [(line_idx, item) for line_idx, item in existing_rows if item["task"] == clean_task]
     if not matches:
@@ -1063,16 +1078,20 @@ def task_update(root, slug, task, status=None, owner=None, evidence=None, next_a
             "item": updated_item,
         }
 
-    lines = existing_text.splitlines()
-    lines[line_idx] = _format_task_row(
+    lines = existing_text.splitlines(keepends=True)
+    old_line = existing_text.splitlines()[line_idx]
+    ending = lines[line_idx][len(old_line):]
+    indent = old_line[:len(old_line) - len(old_line.lstrip(" "))]
+    lines[line_idx] = indent + _format_task_row(
         updated_item["task"],
         updated_item["owner"],
         updated_item["evidence"],
         updated_item["status"],
         updated_item["nextAction"],
     )
-    updated_text = "\n".join(lines) + "\n"
-    write_verified_text(tasks_file, updated_text, overwrite=True)
+    lines[line_idx] += ending
+    updated_text = "".join(lines)
+    write_verified_text(tasks_file, updated_text, overwrite=True, newline="")
     reloaded, _ = parse_tasks(tasks_file)
     if updated_item not in reloaded:
         raise ValueError(f"Task readback verification failed in {tasks_file}")

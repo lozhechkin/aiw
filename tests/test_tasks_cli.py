@@ -135,6 +135,19 @@ class TaskCliTests(unittest.TestCase):
         self.assertFalse(json.loads(upd2.stdout)["updated"])
         self.assertEqual(tasks_file.read_bytes(), after_update_bytes)
 
+    def test_changes_preserve_existing_line_endings_and_unrelated_bytes(self):
+        self.assertEqual(self.call("setup", self.root, "demo").returncode, 0)
+        path = self.root / "10 Projects" / "demo" / "TASKS.md"
+        template = path.read_bytes().rstrip(b"\r\n").replace(b"\n", b"\r\n")
+        for suffix in (b"", b"\r\n\r\n## Notes\nKeep this exact"):
+            with self.subTest(suffix=suffix):
+                path.write_bytes(template + suffix)
+                aiworkspace.task_add(self.root, "demo", "Check", "Owner", "File", "Next")
+                row = b"| Check | Owner | File | Open | Next |"
+                self.assertEqual(path.read_bytes(), template + b"\r\n" + row + suffix)
+                aiworkspace.task_update(self.root, "demo", "Check", status="Done")
+                self.assertEqual(path.read_bytes(), template + b"\r\n" + row.replace(b"Open", b"Done") + suffix)
+
     def test_task_validation_guards_and_duplicate_protection(self):
         self.assertEqual(self.call("setup", self.root, "demo").returncode, 0)
         tasks_file = self.root / "10 Projects" / "demo" / "TASKS.md"
