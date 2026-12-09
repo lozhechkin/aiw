@@ -532,6 +532,40 @@ class StaticDeployTests(unittest.TestCase):
         self.assertTrue(recovery_path.is_dir())
         self.assertEqual((recovery_path / "operator-hotfix.txt").read_text(encoding="utf-8"), operator_note)
 
+    @unittest.skipUnless(os.name == "posix", "POSIX mode bits")
+    def test_managed_update_keeps_operator_mode_changes_and_removal(self):
+        build, target = self.temp / "build", self.temp / "site"
+        write_site(build, "V1")
+        target.mkdir(mode=0o755)
+        old = deploy.build_manifest(build)["buildDigest"]
+        deploy.mirror_static_site(build, target, old)
+        write_site(build, "V2")
+        new = deploy.build_manifest(build)["buildDigest"]
+        copy = deploy._copy_tree_regular
+
+        def edit_modes(src, dst):
+            copy(src, dst)
+            (target / "index.html").chmod(0o600)
+            (target / "assets").chmod(0o750)
+
+        with patch.object(deploy, "_copy_tree_regular", side_effect=edit_modes):
+            deploy.mirror_static_site(build, target, new, managed_digest=old)
+        self.assertEqual(stat.S_IMODE((target / "index.html").stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE((target / "assets").stat().st_mode), 0o750)
+        write_site(build, "V3")
+        newest = deploy.build_manifest(build)["buildDigest"]
+        moved = self.temp / "moved-site"
+
+        def move_target(src, dst):
+            copy(src, dst)
+            target.rename(moved)
+
+        with patch.object(deploy, "_copy_tree_regular", side_effect=move_target):
+            with self.assertRaisesRegex(ValueError, "changed during staging"):
+                deploy.mirror_static_site(build, target, newest, managed_digest=new)
+        self.assertFalse(target.exists())
+        self.assertEqual(deploy.build_manifest(moved)["buildDigest"], new)
+
     @unittest.skipUnless(os.name == "posix", "POSIX permission bits check")
     def test_posix_serving_permissions_preserved_without_broadening(self):
         self.assertEqual(self.call("setup", self.root, "site").returncode, 0)

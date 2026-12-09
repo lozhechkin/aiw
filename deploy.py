@@ -192,27 +192,27 @@ def _copy_tree_regular(source_dir, dest_dir):
             shutil.copyfile(src_file, dst_file)
 
 
-def _apply_posix_serving_modes(stage_dir, root_mode):
+def _apply_posix_serving_modes(stage_dir, previous_dir):
     if os.name != "posix":
         return None
-    dir_mode = (root_mode & 0o775) | 0o700
-    file_mode = (dir_mode & 0o664) | 0o600
-    for dirpath, dirnames, filenames in os.walk(stage_dir, topdown=True, followlinks=False, onerror=_raise_walk_error):
+    root_mode = 0o700
+    if previous_dir is not None:
+        root_mode = stat.S_IMODE(previous_dir.stat().st_mode) & 0o775
+    for dirpath, _, filenames in os.walk(stage_dir, onerror=_raise_walk_error):
         current = Path(dirpath)
-        os.chmod(current, dir_mode)
-        for fname in filenames:
-            os.chmod(current / fname, file_mode)
-    return dir_mode
-
-
-def _capture_expected_posix_mode(target_dir):
-    if os.name != "posix":
-        return None
-    if target_dir.exists():
-        # Preserve owner/group/other serving bits without special bits or world-writable bits.
-        return (stat.S_IMODE(target_dir.stat().st_mode) & 0o775) | 0o700
-    # First deploy to a new destination stays owner-only by default (no access broadening).
-    return 0o700
+        rel = current.relative_to(stage_dir)
+        previous = previous_dir / rel if previous_dir is not None else None
+        mode = root_mode if current == stage_dir else stat.S_IMODE(current.parent.stat().st_mode)
+        if previous is not None and previous.is_dir():
+            mode = stat.S_IMODE(previous.stat().st_mode) & 0o775
+        os.chmod(current, mode)
+        for name in filenames:
+            old_file = previous / name if previous is not None else None
+            file_mode = mode & 0o664
+            if old_file is not None and old_file.is_file():
+                file_mode = stat.S_IMODE(old_file.stat().st_mode) & 0o664
+            os.chmod(current / name, file_mode)
+    return root_mode
 
 
 def _revalidate_captured_previous(backup_dir, has_existing_files, managed_digest):
@@ -264,7 +264,7 @@ def mirror_static_site(source_dir, target_dir, expected_digest, managed_digest=N
                 f"Refusing to replace target directory whose contents differ from DEPLOY.json: {target_dir}."
             )
 
-    expected_posix_mode = _capture_expected_posix_mode(target_dir)
+    expected_target = target_dir.stat() if target_dir.exists() else None
     stage_dir = Path(tempfile.mkdtemp(prefix=".aiwa-deploy-stage-", dir=target_dir.parent))
     backup_parent = None
     backup_dir = None
@@ -274,13 +274,15 @@ def mirror_static_site(source_dir, target_dir, expected_digest, managed_digest=N
         staged_manifest = build_manifest(stage_dir)
         if staged_manifest["buildDigest"] != expected_digest:
             raise ValueError("Staged static site digest mismatch before switch.")
-        applied_posix_mode = _apply_posix_serving_modes(stage_dir, expected_posix_mode)
 
-        if target_dir.exists():
+        if target_dir.exists() != (expected_target is not None):
+            raise ValueError("Target directory changed during staging; leaving the current destination untouched.")
+        if expected_target is not None:
             backup_parent = Path(tempfile.mkdtemp(prefix=".aiwa-deploy-backup-", dir=target_dir.parent))
             backup_dir = backup_parent / "previous"
             target_dir.rename(backup_dir)
-            if not _revalidate_captured_previous(backup_dir, has_existing_files, managed_digest):
+            same_target = os.path.samestat(backup_dir.lstat(), expected_target)
+            if not same_target or not _revalidate_captured_previous(backup_dir, has_existing_files, managed_digest):
                 try:
                     backup_dir.rename(target_dir)
                 except Exception as restore_error:
@@ -293,6 +295,8 @@ def mirror_static_site(source_dir, target_dir, expected_digest, managed_digest=N
                     f"Target directory changed during staging; aborted switch and restored edited contents at: {target_dir}"
                 )
         try:
+            # Use the captured tree so permission changes made during staging survive.
+            applied_posix_mode = _apply_posix_serving_modes(stage_dir, backup_dir)
             stage_dir.rename(target_dir)
             stage_dir = None
             switched = True
