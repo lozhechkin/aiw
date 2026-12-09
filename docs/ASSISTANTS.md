@@ -9,7 +9,7 @@ AIWA keeps project state in plain files so different clients can share the same 
 | `CLAUDE.md`-based coding agent (Claude Code) | Pass `--claude-md` to `init` or `setup` so `CLAUDE.md` delegates to `AGENTS.md` | Uses local file tools under the same workspace rules |
 | Cloud Drive connector (read-only or read/write) | Authorize only the scoped workspace folder or project subfolder | If read-only, the assistant prepares updated text and names which file (`TASKS.md` or `HANDOFF.md`) the owner should save |
 | Web or mobile chat with attachments only | Attach `AGENTS.md`, `PROJECT.md`, `TASKS.md`, and `HANDOFF.md` (plus an exported `git diff` if code review is needed) | Owner pastes or saves the prepared handoff back into Drive and confirms sync |
-| Spoken or mobile voice session (`AIWA close` / «Айва, закрыть») | Name the project slug and a durable voice session ID; follow [voice-to-text handoff](VOICE-HANDOFF.md) | Assistant checks for an existing matching ID before writing `TASKS.md` and `HANDOFF.md` (or prepares blocks for manual Drive save) |
+| Spoken or mobile voice session (`AIWA close` / «Айва, закрыть») | Name the project slug and a durable voice session ID; follow [voice-to-text handoff](VOICE-HANDOFF.md) | Run `voice-handoff` (or check for an existing matching ID before writing `TASKS.md` and `HANDOFF.md`, or prepare blocks for manual Drive save) |
 
 ## Multiple projects in one workspace
 

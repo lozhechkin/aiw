@@ -307,6 +307,40 @@ class GitHubTests(unittest.TestCase):
                 integrations.handoff_inbox("owner/repo", "owner", "antigravity", base_branch="main\u2028dev")
         gh_mock.assert_not_called()
 
+    def test_pull_request_queue_stops_at_max_limit(self):
+        def fake_gh(cmd, *args, **kwargs):
+            limit_idx = cmd.index("--limit") + 1
+            limit = int(cmd[limit_idx])
+            items = [
+                {
+                    "number": i + 1,
+                    "title": f"PR {i + 1}",
+                    "url": f"https://github.com/example/huge/pull/{i + 1}",
+                    "state": "OPEN",
+                    "isDraft": False,
+                    "mergeable": "MERGEABLE",
+                    "headRefOid": "a" * 40,
+                    "statusCheckRollup": [],
+                }
+                for i in range(min(limit, total))
+            ]
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(items), "")
+
+        maximum = integrations.MAX_PR_QUEUE_LIMIT
+        for total in (maximum - 1, maximum, maximum + 1):
+            with self.subTest(total=total), patch.object(
+                integrations.subprocess, "run", side_effect=fake_gh
+            ) as gh_run:
+                entry = integrations.repository_pull_requests("example/huge")
+                if total <= maximum:
+                    self.assertTrue(entry["ok"])
+                    self.assertEqual(len(entry["pullRequests"]), total)
+                else:
+                    self.assertFalse(entry["ok"])
+                    self.assertIn(str(maximum), entry["error"])
+                    self.assertEqual(entry["pullRequests"], [])
+                self.assertLessEqual(gh_run.call_count, 5)
+
 
 if __name__ == "__main__":
     unittest.main()
