@@ -39,3 +39,21 @@ python3 aiworkspace.py skills-mirror /path/to/out/skills-bundle --output /path/t
 ```
 
 The mirror verifies bundle checksums first, lists the exact `revision`, `bundleDigest`, and every skill and resource SHA-256, and renders every UTF-8 file inside safely escaped code fences so document-reading assistants can retrieve and verify any phrase offline. Same inputs always produce byte-for-byte identical output. No live Drive upload is performed by this command.
+
+## 4. Update a versioned multi-document mirror offline (`skills_mirror.py`)
+
+When a reader follows a stable index document backed by immutable content-addressed parts (`part-<sha256>`), `skills_mirror.py` updates and verifies the mirror using document revision guards (`required_revision`) without overwriting concurrent index edits or leaving partial versions visible:
+
+```bash
+# Publish or update a verified bundle into an offline document fixture
+python3 skills_mirror.py publish /path/to/out/skills-bundle /path/to/mirror-fixture --json
+
+# Independently read and verify the active complete version from the index
+python3 skills_mirror.py read /path/to/mirror-fixture --json
+
+# Inspect stored document revisions and cumulative adapter write counts
+python3 skills_mirror.py status /path/to/mirror-fixture --json
+```
+
+See [the reproducible synthetic mirror update and recovery exercise](SKILLS-MIRROR-UPDATE-EVIDENCE.md) for full commands, write-count proofs, interruption/conflict recovery checks, and how the offline document adapter differs from live Google Drive or Google Docs deployment.
+
