@@ -26,6 +26,7 @@ GITHUB_URL = re.compile(r"https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", re
 OWNER_REPO = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", re.ASCII)
 SLUG = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", re.ASCII)
 ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
+VOICE_SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{2,79}", re.ASCII)
 HANDOFF_KEYS = (
     "Date",
     "Last verified result",
@@ -485,12 +486,14 @@ def _is_task_table_header(cells):
     )
 
 
-def _iter_markdown_tables(text):
+def _iter_markdown_tables_with_spans(text):
     blocks = []
     current = []
+    start_line = None
+    end_line = None
     fence_char = None
     fence_len = 0
-    for raw_line in text.splitlines():
+    for idx, raw_line in enumerate(text.splitlines()):
         # At most three leading spaces are allowed on a Markdown fence or table.
         line = re.sub(r"^ {0,3}", "", raw_line)
         if fence_char is not None:
@@ -503,20 +506,48 @@ def _iter_markdown_tables(text):
             run = len(line) - len(line.lstrip(ch))
             if not (ch == "`" and "`" in line[run:]):
                 if current:
-                    blocks.append(current)
+                    blocks.append((current, start_line, end_line))
                     current = []
+                    start_line = None
+                    end_line = None
                 fence_char = ch
                 fence_len = run
                 continue
         row = _split_markdown_table_row(line) if line.startswith("|") else None
         if row is not None:
+            if not current:
+                start_line = idx
             current.append(row)
+            end_line = idx
         elif current:
-            blocks.append(current)
+            blocks.append((current, start_line, end_line))
             current = []
+            start_line = None
+            end_line = None
     if current:
-        blocks.append(current)
+        blocks.append((current, start_line, end_line))
     return blocks
+
+
+def _iter_markdown_tables(text):
+    return [table for table, _, _ in _iter_markdown_tables_with_spans(text)]
+
+
+def _escape_markdown_table_cell(text):
+    return re.sub(r"(\\*)\|", lambda match: match.group(1) * 2 + r"\|", text)
+
+
+def _insert_task_table_row(text, row_line):
+    insert_at = None
+    for table, _, end_line in _iter_markdown_tables_with_spans(text):
+        if len(table) >= 2 and _is_task_table_header(table[0]) and _is_table_delimiter_row(table[1], 5):
+            insert_at = end_line + 1
+            break
+    if insert_at is None:
+        raise ValueError("TASKS.md does not contain a valid task table.")
+    lines = text.splitlines()
+    lines.insert(insert_at, row_line)
+    return "\n".join(lines) + "\n"
 
 
 def parse_tasks(path):
@@ -875,19 +906,168 @@ def format_summary_text(data):
     return "\n".join(lines)
 
 
-def _validate_single_line_text(value, field_name):
+def _validate_single_line_text(value, field_name, required=True):
     if not isinstance(value, str):
         raise ValueError(f"Expected text for {field_name}.")
     if any(unicodedata.category(c) in {"Cc", "Zl", "Zp", "Cs"} for c in value):
         raise ValueError(f"Use single-line plain text without control characters for {field_name}.")
-    return value.strip()
+    cleaned = value.strip()
+    if required and not cleaned:
+        raise ValueError(f"Provide a non-empty value for {field_name}.")
+    return cleaned
+
+
+def _find_archived_voice_handoff(root, slug, expected_result):
+    archive_dir = root / "90 Archive" / slug
+    if not archive_dir.exists() or archive_dir.is_symlink() or not archive_dir.is_dir():
+        return None
+    for entry in sorted(archive_dir.iterdir()):
+        if entry.is_symlink() or not entry.is_file() or not entry.name.startswith("HANDOFF-"):
+            continue
+        fields = _parse_handoff_text(entry.read_text(encoding="utf-8"))
+        if fields["Last verified result"] == expected_result:
+            return entry, fields
+    return None
+
+
+def voice_handoff(
+    root,
+    slug,
+    session_id,
+    decision,
+    next_action,
+    date_str=None,
+    owner="AIWA / Owner",
+    status="Done",
+    blocker="None.",
+    evidence=None,
+):
+    project_slug(slug)
+    if not isinstance(session_id, str) or not VOICE_SESSION_ID.fullmatch(session_id):
+        raise ValueError(
+            "Use a durable voice session ID (3-80 ASCII letters, digits, '.', '_', ':', or '-')."
+        )
+    clean_decision = _validate_single_line_text(decision, "--decision")
+    clean_next_action = _validate_single_line_text(next_action, "--next-action")
+    clean_owner = _validate_single_line_text(owner, "--owner")
+    clean_status = _validate_single_line_text(status, "--status")
+    clean_blocker = _validate_single_line_text(blocker, "--blocker")
+    clean_evidence = (
+        _validate_single_line_text(evidence, "--evidence")
+        if evidence is not None
+        else f"ID `{session_id}` verified in `TASKS.md` and `HANDOFF.md`"
+    )
+    chosen_date = validate_iso_date(date_str) if date_str is not None else datetime.date.today().isoformat()
+
+    _validate_workspace(root)
+    project = root / "10 Projects" / slug
+    if not project.exists():
+        raise ValueError(f"Project does not exist: {slug}")
+    require_directory(project)
+    tasks_file = project / "TASKS.md"
+    handoff_file = project / "HANDOFF.md"
+    require_file(tasks_file)
+    require_file(handoff_file)
+
+    expected_task = f"Voice handoff `{session_id}`: {clean_decision}"
+    expected_item = {
+        "task": expected_task,
+        "owner": clean_owner,
+        "evidence": clean_evidence,
+        "status": clean_status,
+        "nextAction": clean_next_action,
+    }
+    row_line = (
+        f"| {_escape_markdown_table_cell(expected_task)} "
+        f"| {_escape_markdown_table_cell(clean_owner)} "
+        f"| {_escape_markdown_table_cell(clean_evidence)} "
+        f"| {_escape_markdown_table_cell(clean_status)} "
+        f"| {_escape_markdown_table_cell(clean_next_action)} |"
+    )
+    handoff_content = (
+        "# Latest handoff\n\n"
+        f"- Date: {chosen_date}\n"
+        f"- Last verified result: Recorded voice session handoff `{session_id}`.\n"
+        f"- Evidence: {clean_evidence}\n"
+        f"- Decisions: {clean_decision}\n"
+        f"- Open questions or blockers: {clean_blocker}\n"
+        f"- Next action: {clean_next_action}\n\n"
+        "Keep earlier handoffs as dated files when they are needed for history.\n"
+    )
+
+    existing_tasks_text = tasks_file.read_text(encoding="utf-8")
+    existing_items, _ = parse_tasks(tasks_file)
+    id_token = f"`{session_id}`"
+    task_prefix = f"Voice handoff {id_token}:"
+    matching_items = [item for item in existing_items if item["task"].startswith(task_prefix)]
+    if len(matching_items) > 1:
+        raise ValueError(f"Duplicate task rows already exist for voice session ID: {session_id}")
+    if len(matching_items) == 1 and matching_items[0] != expected_item:
+        raise ValueError(f"Conflicting task row already exists for voice session ID: {session_id}")
+
+    existing_handoff_text = handoff_file.read_text(encoding="utf-8")
+    existing_fields = _parse_handoff_text(existing_handoff_text)
+    expected_fields = _parse_handoff_text(handoff_content)
+    expected_result = expected_fields["Last verified result"]
+    current_matches = existing_fields["Last verified result"] == expected_result
+    archived_path = None
+    recorded_fields = existing_fields if current_matches else None
+    if not current_matches:
+        archived_match = _find_archived_voice_handoff(root, slug, expected_result)
+        if archived_match is not None:
+            archived_path, recorded_fields = archived_match
+    if recorded_fields is not None:
+        for key in HANDOFF_KEYS:
+            if key == "Date" and date_str is None:
+                continue
+            if recorded_fields[key] != expected_fields[key]:
+                source = "archived handoff" if archived_path else "handoff"
+                raise ValueError(f"Conflicting {source} already exists for voice session ID: {session_id}")
+
+    # Validate TASKS.md insert target before archiving or mutating either file.
+    updated_tasks_text = None
+    if not matching_items:
+        updated_tasks_text = _insert_task_table_row(existing_tasks_text, row_line)
+
+    if recorded_fields is None:
+        has_meaningful_handoff = (
+            bool(existing_fields["Last verified result"])
+            or any(existing_fields[k] for k in HANDOFF_KEYS if k != "Date")
+            or existing_handoff_text.strip() != template("HANDOFF.md").strip()
+        )
+        if has_meaningful_handoff:
+            archived_path, _ = _write_handoff_archive(
+                root, slug, existing_handoff_text, existing_fields
+            )
+
+    tasks_updated = False
+    if updated_tasks_text is not None:
+        write_verified_text(tasks_file, updated_tasks_text, overwrite=True)
+        tasks_updated = True
+
+    handoff_updated = False
+    if recorded_fields is None:
+        write_verified_text(handoff_file, handoff_content, overwrite=True)
+        handoff_updated = True
+
+    return {
+        "sessionId": session_id,
+        "project": slug,
+        "date": recorded_fields["Date"] if recorded_fields else chosen_date,
+        "updated": tasks_updated or handoff_updated,
+        "tasksUpdated": tasks_updated,
+        "handoffUpdated": handoff_updated,
+        "archivedHandoff": str(archived_path) if archived_path is not None else None,
+        "tasksFile": str(tasks_file),
+        "handoffFile": str(handoff_file),
+    }
 
 
 def review_handoff(root, slug, number, repository=None, question=None):
     project_slug(slug)
     if number < 1:
         raise ValueError("Use a positive pull request number.")
-    clean_question = _validate_single_line_text(question, "--question") if question is not None else ""
+    clean_question = _validate_single_line_text(question, "--question", required=False) if question is not None else ""
     _validate_workspace(root)
     project = root / "10 Projects" / slug
     if not project.exists():
@@ -1184,6 +1364,19 @@ def main(argv=None):
     cli.add_argument("--repo", help="override owner/repository")
     cli.add_argument("--question", help="open review question to include in HANDOFF.md")
 
+    cli = sub.add_parser("voice-handoff", help="idempotently record a voice-to-text handoff into TASKS.md and HANDOFF.md")
+    cli.add_argument("root", type=Path)
+    cli.add_argument("slug")
+    cli.add_argument("--id", dest="session_id", required=True, help="durable voice session ID (for example VH-YYYYMMDD-<hex>)")
+    cli.add_argument("--decision", required=True, help="recorded spoken decision in plain text")
+    cli.add_argument("--next-action", required=True, help="concrete next action for the follow-up chat")
+    cli.add_argument("--date", help="ISO date YYYY-MM-DD")
+    cli.add_argument("--owner", default="AIWA / Owner", help="task owner label")
+    cli.add_argument("--status", default="Done", help="task status in TASKS.md")
+    cli.add_argument("--blocker", default="None.", help="open questions or blockers")
+    cli.add_argument("--evidence", help="override evidence string")
+    cli.add_argument("--json", action="store_true")
+
     cli = sub.add_parser("report", help="generate an idempotent cross-project verification report")
     cli.add_argument("root", type=Path)
     cli.add_argument("--include-github", action="store_true", help="opt in to read-only GitHub PR queue checks")
@@ -1276,6 +1469,25 @@ def main(argv=None):
         elif args.command == "review-handoff":
             result = review_handoff(root, args.slug, args.number, args.repo, args.question)
             print(json.dumps(result, indent=2))
+        elif args.command == "voice-handoff":
+            result = voice_handoff(
+                root,
+                args.slug,
+                args.session_id,
+                args.decision,
+                args.next_action,
+                date_str=args.date,
+                owner=args.owner,
+                status=args.status,
+                blocker=args.blocker,
+                evidence=args.evidence,
+            )
+            if args.json:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            elif result["updated"]:
+                print(f"Voice handoff recorded: {result['sessionId']} ({result['project']})")
+            else:
+                print(f"Voice handoff already recorded: {result['sessionId']} ({result['project']})")
         elif args.command == "report":
             report_data, markdown = scheduled_report(
                 root,
