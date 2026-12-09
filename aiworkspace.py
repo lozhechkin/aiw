@@ -102,7 +102,7 @@ def write_idempotent_output(path, content):
         with path.open(encoding="utf-8", newline="") as handle:
             if handle.read() == content:
                 return False
-    write_verified_text(path, content, overwrite=True)
+    write_verified_text(path, content, overwrite=True, newline="")
     return True
 
 
@@ -415,7 +415,7 @@ def active_project(root):
     return slug
 
 
-def _validate_workspace(root):
+def _validate_workspace_layout(root):
     require_directory(root)
     require_file(root / "AGENTS.md")
     claude_file = root / "CLAUDE.md"
@@ -423,6 +423,10 @@ def _validate_workspace(root):
         require_file(claude_file)
     for name in DIRECTORIES:
         require_directory(root / name)
+
+
+def _validate_workspace(root):
+    _validate_workspace_layout(root)
     count = 0
     for project in iter_project_dirs(root):
         for name in PROJECT_FILES:
@@ -1496,6 +1500,10 @@ def deploy_promote(
 
 def resolve_target_project(root, slug=None):
     _validate_workspace(root)
+    return _select_target_project(root, slug)
+
+
+def _select_target_project(root, slug):
     if slug is not None:
         project_slug(slug)
         target = root / "10 Projects" / slug
@@ -1518,7 +1526,8 @@ def resolve_target_project(root, slug=None):
 
 
 def project_status_card(root, slug=None):
-    target_slug = resolve_target_project(root, slug)
+    _validate_workspace_layout(root)
+    target_slug = _select_target_project(root, slug)
     project = root / "10 Projects" / target_slug
     for filename in PROJECT_FILES:
         require_file(project / filename)

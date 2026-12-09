@@ -164,6 +164,15 @@ class StatusCardsTests(unittest.TestCase):
         self.assertNotIn("excluded-proj", idx_md.stdout)
         self.assertNotIn(str(self.temp), idx_md.stdout)
 
+    def test_selected_reports_do_not_depend_on_other_project_records(self):
+        self.assertEqual(self.call("setup", self.root, "alpha").returncode, 0)
+        self.assertEqual(self.call("new", self.root, "beta").returncode, 0)
+        (self.root / "10 Projects" / "beta" / "DEPLOY.json").write_text("unfinished", encoding="utf-8")
+        for args in (("status-card", self.root, "alpha"), ("status-index", self.root, "--project", "alpha")):
+            reply = self.call(*args)
+            self.assertEqual(reply.returncode, 0, reply.stderr)
+        self.assertNotEqual(self.call("check", self.root).returncode, 0)
+
     def test_credentialed_urls_redacted_and_output_path_guards(self):
         self.assertEqual(self.call("setup", self.root, "alpha").returncode, 0)
         alpha_dir = self.root / "10 Projects" / "alpha"
@@ -173,7 +182,7 @@ class StatusCardsTests(unittest.TestCase):
             "- Last verified result: Checked staging feed.\n"
             "- Evidence: Fetched https://deploy_user:secret_token_99@internal.example.com/status\n"
             "- Decisions: Keep credentials out of shareable summaries.\n"
-            "- Open questions or blockers: Rotate https://token_abc@git.example.com/org/repo\n"
+            "- Open questions or blockers: Rotate HtTpS://token_abc@git.example.com/org/repo\n"
             "- Next action: Publish sanitized card.\n",
             encoding="utf-8",
         )
@@ -220,6 +229,7 @@ class StatusCardsTests(unittest.TestCase):
 
         # CRLF drift in existing output file is rewritten back to LF
         lf_bytes = card_file.read_bytes()
+        self.assertNotIn(b"\r", lf_bytes)
         card_file.write_bytes(lf_bytes.replace(b"\n", b"\r\n"))
         self.assertEqual(self.call("status-card", self.root, "alpha", "--output", card_file).returncode, 0)
         self.assertEqual(card_file.read_bytes(), lf_bytes)

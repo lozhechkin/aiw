@@ -5,8 +5,8 @@ import re
 from urllib.parse import urlsplit
 
 ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
-MARKDOWN_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^\s<>()]+)\)", re.ASCII)
-BARE_URL_RE = re.compile(r"https?://[^\s<>()\"'`]+", re.ASCII)
+MARKDOWN_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^\s<>()]+)\)", re.ASCII | re.IGNORECASE)
+BARE_URL_RE = re.compile(r"https?://[^\s<>()\"'`]+", re.ASCII | re.IGNORECASE)
 DEFAULT_STALE_DAYS = 7
 
 
