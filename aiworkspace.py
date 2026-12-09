@@ -146,14 +146,17 @@ def validate_inbox_config(data, context="inbox configuration"):
     }
 
 
-def format_project_config(slug, github=None, inbox=None):
+def format_project_config(slug, github=None, inbox=None, existing=None):
     payload = {
+        **(existing or {}),
         "schemaVersion": PROJECT_SCHEMA_VERSION,
         "slug": slug,
         "repository": github,
     }
     if inbox is not None:
         payload["inbox"] = validate_inbox_config(inbox)
+    else:
+        payload.pop("inbox", None)
     return json.dumps(payload, indent=2) + "\n"
 
 
@@ -874,7 +877,7 @@ def setup(root, slug, github=None, destination=None, claude_md=False):
         if existing_cfg is None or existing_cfg["repository"] != target_repo:
             write_verified_text(
                 config_file,
-                format_project_config(slug, target_repo, inbox=existing_inbox),
+                format_project_config(slug, target_repo, inbox=existing_inbox, existing=existing_cfg),
                 overwrite=True,
             )
     if destination is not None:
@@ -1013,7 +1016,7 @@ def resolve_inbox_settings(
         )
     if receiver_login is not None:
         final_receiver_login = receiver_login
-    elif saved is not None and sender is None:
+    elif saved is not None and final_sender == saved["sender"]:
         final_receiver_login = saved["receiverLogin"]
     else:
         final_receiver_login = final_sender
@@ -1074,7 +1077,7 @@ def configure_project_inbox(
             raise ValueError("Configuring a project inbox requires --sender and --receiver.")
         if receiver_login is not None:
             chosen_receiver_login = receiver_login
-        elif before_inbox is not None and sender is None:
+        elif before_inbox is not None and chosen_sender == before_inbox["sender"]:
             chosen_receiver_login = before_inbox["receiverLogin"]
         else:
             chosen_receiver_login = chosen_sender
@@ -1110,7 +1113,7 @@ def configure_project_inbox(
 
     write_verified_text(
         config_file,
-        format_project_config(target_slug, existing_repo_url, inbox=after_inbox),
+        format_project_config(target_slug, existing_repo_url, inbox=after_inbox, existing=existing_cfg),
         overwrite=True,
     )
     _validate_workspace(root)

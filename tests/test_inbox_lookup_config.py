@@ -152,6 +152,19 @@ class InboxLookupAndConfigTests(unittest.TestCase):
                     "owner/repo", 34, sha_cur, sender="owner", receiver="antigravity"
                 )
 
+    def test_reconfiguration_preserves_project_metadata_and_receiver_login(self):
+        self.assertEqual(self.call("setup", self.root, "alpha", "--github", "https://github.com/owner/demo").returncode, 0)
+        cfg = self.root / "10 Projects" / "alpha" / "project.json"
+        data = json.loads(cfg.read_text())
+        data["layout"] = {"version": 1}
+        cfg.write_text(json.dumps(data))
+        args = ("inbox-config", self.root, "alpha", "--sender", "owner", "--receiver", "agent")
+        self.assertEqual(self.call(*args, "--receiver-login", "reviewer").returncode, 0)
+        self.assertEqual(self.call(*args).returncode, 0)
+        updated = json.loads(cfg.read_text())
+        self.assertEqual(updated["inbox"]["receiverLogin"], "reviewer")
+        self.assertEqual(updated["layout"], data["layout"])
+
     def test_dev14_persistent_inbox_config_idempotency_local_isolation_and_preview(self):
         repo_url = "https://github.com/owner/repo"
         self.assertEqual(self.call("setup", self.root, "alpha", "--github", repo_url).returncode, 0)
