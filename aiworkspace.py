@@ -417,43 +417,142 @@ def parse_handoff(path):
     return _parse_handoff_text(path.read_text(encoding="utf-8"))
 
 
+def _split_markdown_table_row(raw_line):
+    stripped = raw_line.strip()
+    if len(stripped) < 2 or not stripped.startswith("|") or not stripped.endswith("|"):
+        return None
+    trailing_slashes = 0
+    idx = len(stripped) - 2
+    while idx >= 1 and stripped[idx] == "\\":
+        trailing_slashes += 1
+        idx -= 1
+    if trailing_slashes % 2 == 1:
+        return None
+    inner = stripped[1:-1]
+    cells = []
+    buf = []
+    pos = 0
+    length = len(inner)
+    while pos < length:
+        if inner[pos] == "\\":
+            run = 0
+            while pos + run < length and inner[pos + run] == "\\":
+                run += 1
+            if pos + run < length and inner[pos + run] == "|":
+                buf.append("\\" * (run // 2))
+                if run % 2 == 1:
+                    buf.append("|")
+                else:
+                    cells.append("".join(buf).strip())
+                    buf = []
+                pos += run + 1
+                continue
+            buf.append("\\" * run)
+            pos += run
+            continue
+        if inner[pos] == "|":
+            cells.append("".join(buf).strip())
+            buf = []
+        else:
+            buf.append(inner[pos])
+        pos += 1
+    cells.append("".join(buf).strip())
+    return cells
+
+
+def _is_table_delimiter_row(cells, expected_columns):
+    if len(cells) != expected_columns:
+        return False
+    for cell in cells:
+        if not cell or not set(cell) <= {"-", ":"} or "-" not in cell:
+            return False
+        if cell.count(":") > 2 or ":" in cell[1:-1]:
+            return False
+    return True
+
+
+def _is_task_table_header(cells):
+    if len(cells) != 5:
+        return False
+    normalized = tuple(" ".join(cell.lower().split()) for cell in cells)
+    return (
+        normalized[0] == "task"
+        and normalized[1] == "owner"
+        and normalized[2] in {"evidence of completion", "evidence"}
+        and normalized[3] == "status"
+        and normalized[4] in {"blocker or next action", "next action"}
+    )
+
+
+def _iter_markdown_tables(text):
+    blocks = []
+    current = []
+    fence_char = None
+    fence_len = 0
+    for raw_line in text.splitlines():
+        stripped = raw_line.lstrip()
+        if fence_char is not None:
+            if stripped.startswith(fence_char * fence_len) and stripped.strip(fence_char).strip() == "":
+                fence_char = None
+                fence_len = 0
+            continue
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            ch = stripped[0]
+            run = len(stripped) - len(stripped.lstrip(ch))
+            if not (ch == "`" and "`" in stripped[run:]):
+                if current:
+                    blocks.append(current)
+                    current = []
+                fence_char = ch
+                fence_len = run
+                continue
+        row = _split_markdown_table_row(raw_line)
+        if row is not None:
+            current.append(row)
+        elif current:
+            blocks.append(current)
+            current = []
+    if current:
+        blocks.append(current)
+    return blocks
+
+
 def parse_tasks(path):
     require_file(path)
     items = []
     counts = {"open": 0, "in_progress": 0, "in_review": 0, "done": 0, "other": 0}
-    table_lines = [
-        line.strip() for line in path.read_text(encoding="utf-8").splitlines()
-        if line.strip().startswith("|") and line.strip().endswith("|")
-    ]
-    for index, line in enumerate(table_lines):
-        cells = [cell.strip() for cell in line.strip("|").split("|")]
-        if len(cells) < 5 or index == 0:
+    for table in _iter_markdown_tables(path.read_text(encoding="utf-8")):
+        if len(table) < 2:
             continue
-        if all(cell and set(cell) <= {"-", ":"} for cell in cells[:5]):
+        header, delimiter = table[0], table[1]
+        if not _is_task_table_header(header) or not _is_table_delimiter_row(delimiter, 5):
             continue
-        task, owner, evidence, status, next_action = cells[:5]
-        if (task == "Example" and owner == "Owner"
-                and evidence == "One verified result file" and status == "Open"):
-            continue
-        lowered = status.lower().replace("-", " ").replace("_", " ")
-        if lowered == "done":
-            bucket = "done"
-        elif lowered == "in review":
-            bucket = "in_review"
-        elif lowered == "in progress":
-            bucket = "in_progress"
-        elif lowered == "open":
-            bucket = "open"
-        else:
-            bucket = "other"
-        counts[bucket] += 1
-        items.append({
-            "task": task,
-            "owner": owner,
-            "evidence": evidence,
-            "status": status,
-            "nextAction": next_action,
-        })
+        for cells in table[2:]:
+            if len(cells) != 5:
+                continue
+            task, owner, evidence, status, next_action = cells
+            if (task == "Example" and owner == "Owner"
+                    and evidence == "One verified result file" and status == "Open"):
+                continue
+            lowered = status.lower().replace("-", " ").replace("_", " ")
+            if lowered == "done":
+                bucket = "done"
+            elif lowered == "in review":
+                bucket = "in_review"
+            elif lowered == "in progress":
+                bucket = "in_progress"
+            elif lowered == "open":
+                bucket = "open"
+            else:
+                bucket = "other"
+            counts[bucket] += 1
+            items.append({
+                "task": task,
+                "owner": owner,
+                "evidence": evidence,
+                "status": status,
+                "nextAction": next_action,
+            })
     return items, counts
 
 
