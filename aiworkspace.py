@@ -917,6 +917,173 @@ def _validate_single_line_text(value, field_name, required=True):
     return cleaned
 
 
+def _format_task_row(task, owner, evidence, status, next_action):
+    return (
+        f"| {_escape_markdown_table_cell(task)} "
+        f"| {_escape_markdown_table_cell(owner)} "
+        f"| {_escape_markdown_table_cell(evidence)} "
+        f"| {_escape_markdown_table_cell(status)} "
+        f"| {_escape_markdown_table_cell(next_action)} |"
+    )
+
+
+def _is_placeholder_task_row(task, owner, evidence, status):
+    return (
+        task == "Example"
+        and owner == "Owner"
+        and evidence == "One verified result file"
+        and status == "Open"
+    )
+
+
+def _iter_task_rows_with_lines(text):
+    rows = []
+    for table, start_line, _ in _iter_markdown_tables_with_spans(text):
+        if len(table) < 2 or not _is_task_table_header(table[0]) or not _is_table_delimiter_row(table[1], 5):
+            continue
+        for offset, cells in enumerate(table[2:]):
+            if len(cells) != 5:
+                continue
+            task, owner, evidence, status, next_action = cells
+            if _is_placeholder_task_row(task, owner, evidence, status):
+                continue
+            rows.append((
+                start_line + 2 + offset,
+                {
+                    "task": task,
+                    "owner": owner,
+                    "evidence": evidence,
+                    "status": status,
+                    "nextAction": next_action,
+                },
+            ))
+    return rows
+
+
+def task_add(root, slug, task, owner, evidence, next_action, status="Open"):
+    project_slug(slug)
+    clean_task = _validate_single_line_text(task, "--task")
+    clean_owner = _validate_single_line_text(owner, "--owner")
+    clean_evidence = _validate_single_line_text(evidence, "--evidence")
+    clean_status = _validate_single_line_text(status, "--status")
+    clean_next_action = _validate_single_line_text(next_action, "--next-action")
+    if _is_placeholder_task_row(clean_task, clean_owner, clean_evidence, clean_status):
+        raise ValueError("Refusing to add the shipped placeholder Example task row.")
+
+    _validate_workspace(root)
+    project = root / "10 Projects" / slug
+    if not project.exists():
+        raise ValueError(f"Project does not exist: {slug}")
+    require_directory(project)
+    tasks_file = project / "TASKS.md"
+    require_file(tasks_file)
+
+    expected = {
+        "task": clean_task,
+        "owner": clean_owner,
+        "evidence": clean_evidence,
+        "status": clean_status,
+        "nextAction": clean_next_action,
+    }
+    existing_text = tasks_file.read_text(encoding="utf-8")
+    existing_rows = _iter_task_rows_with_lines(existing_text)
+    matches = [item for _, item in existing_rows if item["task"] == clean_task]
+    if len(matches) > 1:
+        raise ValueError(f"Duplicate task rows already exist in TASKS.md for task: {clean_task}")
+    if len(matches) == 1:
+        if matches[0] == expected:
+            return {
+                "project": slug,
+                "tasksFile": str(tasks_file),
+                "updated": False,
+                "item": expected,
+            }
+        raise ValueError(
+            f"Task already exists in TASKS.md with different fields: {clean_task}. "
+            "Use task-update to modify it."
+        )
+
+    row_line = _format_task_row(clean_task, clean_owner, clean_evidence, clean_status, clean_next_action)
+    updated_text = _insert_task_table_row(existing_text, row_line)
+    write_verified_text(tasks_file, updated_text, overwrite=True)
+    reloaded, _ = parse_tasks(tasks_file)
+    if expected not in reloaded:
+        raise ValueError(f"Task readback verification failed in {tasks_file}")
+    return {
+        "project": slug,
+        "tasksFile": str(tasks_file),
+        "updated": True,
+        "item": expected,
+    }
+
+
+def task_update(root, slug, task, status=None, owner=None, evidence=None, next_action=None):
+    project_slug(slug)
+    clean_task = _validate_single_line_text(task, "--task")
+    if status is None and owner is None and evidence is None and next_action is None:
+        raise ValueError("Provide at least one field to update (--status, --owner, --evidence, or --next-action).")
+    new_status = _validate_single_line_text(status, "--status") if status is not None else None
+    new_owner = _validate_single_line_text(owner, "--owner") if owner is not None else None
+    new_evidence = _validate_single_line_text(evidence, "--evidence") if evidence is not None else None
+    new_next_action = _validate_single_line_text(next_action, "--next-action") if next_action is not None else None
+
+    _validate_workspace(root)
+    project = root / "10 Projects" / slug
+    if not project.exists():
+        raise ValueError(f"Project does not exist: {slug}")
+    require_directory(project)
+    tasks_file = project / "TASKS.md"
+    require_file(tasks_file)
+
+    existing_text = tasks_file.read_text(encoding="utf-8")
+    existing_rows = _iter_task_rows_with_lines(existing_text)
+    matches = [(line_idx, item) for line_idx, item in existing_rows if item["task"] == clean_task]
+    if not matches:
+        raise ValueError(f"Task not found in TASKS.md: {clean_task}")
+    if len(matches) > 1:
+        raise ValueError(f"Multiple rows match task in TASKS.md: {clean_task}")
+
+    line_idx, current = matches[0]
+    updated_item = {
+        "task": current["task"],
+        "owner": new_owner if new_owner is not None else current["owner"],
+        "evidence": new_evidence if new_evidence is not None else current["evidence"],
+        "status": new_status if new_status is not None else current["status"],
+        "nextAction": new_next_action if new_next_action is not None else current["nextAction"],
+    }
+    if _is_placeholder_task_row(
+        updated_item["task"], updated_item["owner"], updated_item["evidence"], updated_item["status"]
+    ):
+        raise ValueError("Refusing to convert a task into the shipped placeholder Example row.")
+    if updated_item == current:
+        return {
+            "project": slug,
+            "tasksFile": str(tasks_file),
+            "updated": False,
+            "item": updated_item,
+        }
+
+    lines = existing_text.splitlines()
+    lines[line_idx] = _format_task_row(
+        updated_item["task"],
+        updated_item["owner"],
+        updated_item["evidence"],
+        updated_item["status"],
+        updated_item["nextAction"],
+    )
+    updated_text = "\n".join(lines) + "\n"
+    write_verified_text(tasks_file, updated_text, overwrite=True)
+    reloaded, _ = parse_tasks(tasks_file)
+    if updated_item not in reloaded:
+        raise ValueError(f"Task readback verification failed in {tasks_file}")
+    return {
+        "project": slug,
+        "tasksFile": str(tasks_file),
+        "updated": True,
+        "item": updated_item,
+    }
+
+
 def _find_archived_voice_handoff(root, slug, expected_result):
     archive_dir = root / "90 Archive" / slug
     if not archive_dir.exists() or archive_dir.is_symlink() or not archive_dir.is_dir():
@@ -1377,6 +1544,26 @@ def main(argv=None):
     cli.add_argument("--evidence", help="override evidence string")
     cli.add_argument("--json", action="store_true")
 
+    cli = sub.add_parser("task-add", help="idempotently add a task row to a project's TASKS.md")
+    cli.add_argument("root", type=Path)
+    cli.add_argument("slug")
+    cli.add_argument("--task", required=True, help="task description (single line)")
+    cli.add_argument("--owner", required=True, help="task owner")
+    cli.add_argument("--evidence", required=True, help="expected or recorded evidence of completion")
+    cli.add_argument("--next-action", required=True, help="blocker or next action")
+    cli.add_argument("--status", default="Open", help="task status (default: Open)")
+    cli.add_argument("--json", action="store_true")
+
+    cli = sub.add_parser("task-update", help="update an existing task row in a project's TASKS.md")
+    cli.add_argument("root", type=Path)
+    cli.add_argument("slug")
+    cli.add_argument("--task", required=True, help="exact existing task description to update")
+    cli.add_argument("--status", help="updated task status")
+    cli.add_argument("--owner", help="updated task owner")
+    cli.add_argument("--evidence", help="updated evidence of completion")
+    cli.add_argument("--next-action", help="updated blocker or next action")
+    cli.add_argument("--json", action="store_true")
+
     cli = sub.add_parser("report", help="generate an idempotent cross-project verification report")
     cli.add_argument("root", type=Path)
     cli.add_argument("--include-github", action="store_true", help="opt in to read-only GitHub PR queue checks")
@@ -1488,6 +1675,38 @@ def main(argv=None):
                 print(f"Voice handoff recorded: {result['sessionId']} ({result['project']})")
             else:
                 print(f"Voice handoff already recorded: {result['sessionId']} ({result['project']})")
+        elif args.command == "task-add":
+            result = task_add(
+                root,
+                args.slug,
+                task=args.task,
+                owner=args.owner,
+                evidence=args.evidence,
+                next_action=args.next_action,
+                status=args.status,
+            )
+            if args.json:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            elif result["updated"]:
+                print(f"Task added: {result['item']['task']} ({result['project']})")
+            else:
+                print(f"Task already recorded: {result['item']['task']} ({result['project']})")
+        elif args.command == "task-update":
+            result = task_update(
+                root,
+                args.slug,
+                task=args.task,
+                status=args.status,
+                owner=args.owner,
+                evidence=args.evidence,
+                next_action=args.next_action,
+            )
+            if args.json:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            elif result["updated"]:
+                print(f"Task updated: {result['item']['task']} ({result['project']})")
+            else:
+                print(f"Task unchanged: {result['item']['task']} ({result['project']})")
         elif args.command == "report":
             report_data, markdown = scheduled_report(
                 root,
