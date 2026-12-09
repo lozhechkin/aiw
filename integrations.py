@@ -258,6 +258,65 @@ def _classify_gh_error(stderr, action, target):
     return f"GitHub CLI could not {action} {target}. Check gh auth status and repository access."
 
 
+PASSING_CHECK_OUTCOMES = frozenset({"SUCCESS", "NEUTRAL", "SKIPPED"})
+PENDING_CHECK_OUTCOMES = frozenset({
+    "PENDING", "EXPECTED", "IN_PROGRESS", "QUEUED", "WAITING", "REQUESTED",
+})
+
+
+def summarize_checks(rollup):
+    if not rollup:
+        return {
+            "checksReported": False,
+            "checksState": "no_checks",
+            "failingChecks": [],
+            "pendingChecks": [],
+            "passingChecks": [],
+        }
+    failing = []
+    pending = []
+    passing = []
+    for item in rollup:
+        if not isinstance(item, dict):
+            failing.append("unknown=INVALID")
+            continue
+        name = str(item.get("name") or item.get("context") or "check").strip() or "check"
+        status = str(item.get("status") or "").strip().upper()
+        conclusion = str(item.get("conclusion") or "").strip().upper()
+        state = str(item.get("state") or "").strip().upper()
+        if conclusion:
+            label = f"{name}={conclusion}"
+            if conclusion in PASSING_CHECK_OUTCOMES:
+                passing.append(label)
+            else:
+                failing.append(label)
+        elif status and status != "COMPLETED":
+            pending.append(f"{name}={status}")
+        elif state:
+            label = f"{name}={state}"
+            if state in PASSING_CHECK_OUTCOMES:
+                passing.append(label)
+            elif state in PENDING_CHECK_OUTCOMES:
+                pending.append(label)
+            else:
+                failing.append(label)
+        else:
+            pending.append(f"{name}={status or 'PENDING'}")
+    if failing:
+        checks_state = "failing"
+    elif pending:
+        checks_state = "pending"
+    else:
+        checks_state = "passing"
+    return {
+        "checksReported": True,
+        "checksState": checks_state,
+        "failingChecks": failing,
+        "pendingChecks": pending,
+        "passingChecks": passing,
+    }
+
+
 def _validate_pr_item(item, expected_number=None):
     if not isinstance(item, dict):
         raise ValueError()
@@ -271,7 +330,7 @@ def _validate_pr_item(item, expected_number=None):
     if not isinstance(item["statusCheckRollup"], (list, type(None))):
         raise ValueError()
     normalized = dict(item)
-    normalized["checksReported"] = bool(item["statusCheckRollup"])
+    normalized.update(summarize_checks(item["statusCheckRollup"]))
     return normalized
 
 
