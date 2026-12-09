@@ -166,6 +166,11 @@ def build_skills_bundle(skill_dirs, output_dir, revision="unversioned"):
         verify_skills_bundle(stage_dir)
 
         if output_dir.exists():
+            entries = {entry.name for entry in output_dir.iterdir()}
+            if entries:
+                if entries != {"manifest.json", "files"}:
+                    raise ValueError("Bundle output contains unmanaged entries.")
+                verify_skills_bundle(output_dir)
             backup_parent = Path(tempfile.mkdtemp(prefix=".aiwa-bundle-backup-", dir=output_dir.parent))
             output_dir.rename(backup_parent / "previous")
         try:

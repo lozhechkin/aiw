@@ -37,6 +37,17 @@ class PortableSkillsTests(unittest.TestCase):
         )
         return skill_dir
 
+    def test_existing_unmanaged_output_is_preserved(self):
+        skill = self._make_synthetic_skill(self.temp / "source")
+        output = self.temp / "output"
+        output.mkdir()
+        note = output / "notes.txt"
+        note.write_text("work")
+        result = self.call("skills-bundle", "--skill-dir", skill, "--output", output)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(note.read_text(), "work")
+        self.assertEqual(list(output.iterdir()), [note])
+
     def test_dev15_dev16_dev17_bundle_install_update_and_markdown_mirror(self):
         src_root = self.temp / "src-skills"
         skill_dir = self._make_synthetic_skill(src_root, "v1")
