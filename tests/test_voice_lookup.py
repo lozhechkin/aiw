@@ -33,6 +33,26 @@ class VoiceLookupTests(unittest.TestCase):
             env=self.env,
         )
 
+    def test_replay_checks_active_and_rotated_copies(self):
+        self.assertEqual(self.call("setup", self.root, "demo").returncode, 0)
+        args = ("voice-handoff", self.root, "demo", "--id", "VH-replay-123",
+                "--decision", "Choose A", "--next-action", "Record decision")
+        self.assertEqual(self.call(*args).returncode, 0)
+        handoff = self.root / "10 Projects/demo/HANDOFF.md"
+        archive = self.root / "90 Archive/demo/HANDOFF-2026-12-09.md"
+        archive.parent.mkdir(exist_ok=True)
+        original = handoff.read_text()
+        archive.write_text(original)
+        self.assertEqual(self.call(*args).returncode, 0)
+        conflicting = original.replace("Decisions: Choose A", "Decisions: Choose B")
+        self.assertNotEqual(conflicting, original)
+        archive.write_text(conflicting)
+        replay = self.call(*args)
+        self.assertNotEqual(replay.returncode, 0)
+        self.assertIn("Conflicting archived handoff", replay.stderr)
+        self.assertEqual(handoff.read_text(), original)
+        self.assertEqual(archive.read_text(), conflicting)
+
     def test_lookup_across_active_rotated_handoff_and_task_updates_is_portable(self):
         self.assertEqual(self.call("setup", self.root, "demo").returncode, 0)
 

@@ -2819,6 +2819,13 @@ def voice_handoff(
 
     archived_path = None
     recorded_fields = existing_fields if current_matches else None
+    if current_matches:
+        for _, archived_fields in standalone_handoffs:
+            for key in HANDOFF_KEYS:
+                if key == "Date" and date_str is None:
+                    continue
+                if archived_fields[key] != expected_fields[key]:
+                    raise ValueError(f"Conflicting archived handoff already exists for voice session ID: {session_id}")
     if not current_matches and standalone_handoffs:
         archived_path, recorded_fields = standalone_handoffs[-1]
     if recorded_fields is not None:
