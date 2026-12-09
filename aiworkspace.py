@@ -490,23 +490,24 @@ def _iter_markdown_tables(text):
     fence_char = None
     fence_len = 0
     for raw_line in text.splitlines():
-        stripped = raw_line.lstrip()
+        # At most three leading spaces are allowed on a Markdown fence or table.
+        line = re.sub(r"^ {0,3}", "", raw_line)
         if fence_char is not None:
-            if stripped.startswith(fence_char * fence_len) and stripped.strip(fence_char).strip() == "":
+            if line.startswith(fence_char * fence_len) and not line.lstrip(fence_char).strip(" \t"):
                 fence_char = None
                 fence_len = 0
             continue
-        if stripped.startswith("```") or stripped.startswith("~~~"):
-            ch = stripped[0]
-            run = len(stripped) - len(stripped.lstrip(ch))
-            if not (ch == "`" and "`" in stripped[run:]):
+        if line.startswith("```") or line.startswith("~~~"):
+            ch = line[0]
+            run = len(line) - len(line.lstrip(ch))
+            if not (ch == "`" and "`" in line[run:]):
                 if current:
                     blocks.append(current)
                     current = []
                 fence_char = ch
                 fence_len = run
                 continue
-        row = _split_markdown_table_row(raw_line)
+        row = _split_markdown_table_row(line) if line.startswith("|") else None
         if row is not None:
             current.append(row)
         elif current:

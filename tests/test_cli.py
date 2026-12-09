@@ -487,6 +487,25 @@ class WorkspaceTest(unittest.TestCase):
         self.assertFalse(by_repo["example/denied"]["ok"])
         self.assertEqual(by_repo["example/open"]["pullRequests"][0]["headRefOid"], "e" * 40)
 
+    def test_task_table_examples_in_indented_and_fenced_code(self):
+        tasks = self.root / "TASKS.md"
+        tasks.parent.mkdir(parents=True, exist_ok=True)
+        rows = ["| Task | Owner | Evidence | Status | Next action |",
+                "| --- | --- | --- | --- | --- |",
+                "| Real | Owner | Test | Open | Review |"]
+        table = "\n".join(rows)
+        for indent in ("    ", "\t", "  \t"):
+            with self.subTest(indent=indent):
+                example = "\n".join(indent + row for row in rows)
+                tasks.write_text(
+                    f"{example}\n\n{indent}```\n\n"
+                    f"   ~~~~text\n{indent}~~~~\n{table}\n"
+                    f"~~~\n{table}\n~~~~ ~~~~\n{table}\n"
+                    f"  ~~~~~ \t\n{table}\n", encoding="utf-8")
+                items, counts = aiworkspace.parse_tasks(tasks)
+                self.assertEqual([item["task"] for item in items], ["Real"])
+                self.assertEqual(counts["open"], 1)
+
     def test_parse_tasks_limits_to_task_schema_and_supports_escaped_pipes(self):
         self.assertEqual(self.call("setup", self.root, "demo").returncode, 0)
         tasks_file = self.root / "10 Projects" / "demo" / "TASKS.md"
