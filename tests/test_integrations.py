@@ -228,16 +228,24 @@ class GitHubTests(unittest.TestCase):
                     "headRefOid": "a" * 40,
                     "statusCheckRollup": [],
                 }
-                for i in range(limit)
+                for i in range(min(limit, total))
             ]
             return subprocess.CompletedProcess(cmd, 0, json.dumps(items), "")
 
-        with patch.object(integrations.subprocess, "run", side_effect=fake_gh) as gh_run:
-            entry = integrations.repository_pull_requests("example/huge")
-        self.assertFalse(entry["ok"])
-        self.assertIn(str(integrations.MAX_PR_QUEUE_LIMIT), entry["error"])
-        self.assertEqual(entry["pullRequests"], [])
-        self.assertLessEqual(gh_run.call_count, 5)
+        maximum = integrations.MAX_PR_QUEUE_LIMIT
+        for total in (maximum - 1, maximum, maximum + 1):
+            with self.subTest(total=total), patch.object(
+                integrations.subprocess, "run", side_effect=fake_gh
+            ) as gh_run:
+                entry = integrations.repository_pull_requests("example/huge")
+                if total <= maximum:
+                    self.assertTrue(entry["ok"])
+                    self.assertEqual(len(entry["pullRequests"]), total)
+                else:
+                    self.assertFalse(entry["ok"])
+                    self.assertIn(str(maximum), entry["error"])
+                    self.assertEqual(entry["pullRequests"], [])
+                self.assertLessEqual(gh_run.call_count, 5)
 
 
 if __name__ == "__main__":

@@ -380,16 +380,17 @@ def repository_pull_requests(repository):
                 raise ValueError()
         except (ValueError, TypeError):
             return {"repository": repository, "ok": False, "error": "Invalid PR list.", "pullRequests": []}
-        if len(raw_items) < limit:
-            break
-        if limit >= MAX_PR_QUEUE_LIMIT:
+        if len(raw_items) > MAX_PR_QUEUE_LIMIT:
             return {
                 "repository": repository,
                 "ok": False,
                 "error": f"Repository exceeded the maximum open PR queue limit ({MAX_PR_QUEUE_LIMIT}) for {repository}.",
                 "pullRequests": [],
             }
-        limit = min(limit * 2, MAX_PR_QUEUE_LIMIT)
+        if len(raw_items) < limit:
+            break
+        # Request one extra item to distinguish a full queue from overflow.
+        limit = min(limit * 2, MAX_PR_QUEUE_LIMIT + 1)
     try:
         items = sorted(
             (_validate_pr_item(entry) for entry in raw_items),

@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import unicodedata
 
 import integrations
 
@@ -877,7 +878,7 @@ def format_summary_text(data):
 def _validate_single_line_text(value, field_name):
     if not isinstance(value, str):
         raise ValueError(f"Expected text for {field_name}.")
-    if any(ord(c) < 32 or ord(c) == 127 for c in value):
+    if any(unicodedata.category(c) in {"Cc", "Zl", "Zp", "Cs"} for c in value):
         raise ValueError(f"Use single-line plain text without control characters for {field_name}.")
     return value.strip()
 

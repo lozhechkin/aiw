@@ -701,10 +701,13 @@ class WorkspaceTest(unittest.TestCase):
 
         # Multiline --question must be rejected before calling GitHub or mutating HANDOFF.md
         with patch.object(aiworkspace.integrations.subprocess, "run") as gh_mock:
-            with self.assertRaisesRegex(ValueError, "single-line plain text"):
-                aiworkspace.review_handoff(
-                    self.root, "demo", 19, question="Valid line?\n- Next action: injected"
-                )
+            for separator in ("\n", "\x85", "\u2028", "\u2029", "\x9f", "\ud800"):
+                with self.subTest(separator=repr(separator)), self.assertRaisesRegex(
+                    ValueError, "single-line plain text"
+                ):
+                    aiworkspace.review_handoff(
+                        self.root, "demo", 19, question=f"Line one{separator}Line two"
+                    )
         gh_mock.assert_not_called()
         self.assertEqual(handoff_file.read_text(encoding="utf-8"), original)
 
