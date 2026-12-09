@@ -12,6 +12,7 @@ DOC_ID = re.compile(r"[a-zA-Z0-9_-]{1,200}", re.ASCII)
 TAB_ID = re.compile(r"[a-zA-Z0-9_.-]{1,200}", re.ASCII)
 PR_FIELDS = "number,url,state,isDraft,mergeable,headRefOid,statusCheckRollup"
 PR_QUEUE_FIELDS = "number,title,url,state,isDraft,mergeable,headRefOid,statusCheckRollup"
+MAX_PR_QUEUE_LIMIT = 1000
 INLINE_ELEMENTS = (
     "inlineObjectElement",
     "horizontalRule",
@@ -378,10 +379,18 @@ def repository_pull_requests(repository):
             if not isinstance(raw_items, list):
                 raise ValueError()
         except (ValueError, TypeError):
-                return {"repository": repository, "ok": False, "error": "Invalid PR list.", "pullRequests": []}
+            return {"repository": repository, "ok": False, "error": "Invalid PR list.", "pullRequests": []}
+        if len(raw_items) > MAX_PR_QUEUE_LIMIT:
+            return {
+                "repository": repository,
+                "ok": False,
+                "error": f"Repository exceeded the maximum open PR queue limit ({MAX_PR_QUEUE_LIMIT}) for {repository}.",
+                "pullRequests": [],
+            }
         if len(raw_items) < limit:
             break
-        limit *= 2
+        # Request one extra item to distinguish a full queue from overflow.
+        limit = min(limit * 2, MAX_PR_QUEUE_LIMIT + 1)
     try:
         items = sorted(
             (_validate_pr_item(entry) for entry in raw_items),
