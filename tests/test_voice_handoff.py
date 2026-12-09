@@ -313,6 +313,31 @@ class VoiceHandoffFixtureTests(unittest.TestCase):
             self.assertFalse(json.loads(stale_replay.stdout)["updated"])
             self.assertEqual(handoff_file.read_bytes(), vh2_handoff)
 
+            # A lost row for archived VH-1 must never displace the current VH-2.
+            saved_rows = tasks_file.read_text(encoding="utf-8").splitlines(keepends=True)
+            row_prefix = f"| Voice handoff `{vh1}`:"
+            tasks_file.write_text("".join(row for row in saved_rows if not row.startswith(row_prefix)),
+                                  encoding="utf-8")
+            missing_row = tasks_file.read_bytes()
+            archive_path = Path(second_data["archivedHandoff"])
+            archive_before = sorted(archive_path.parent.iterdir())
+            with self.assertRaisesRegex(ValueError, "Conflicting archived handoff"):
+                aiworkspace.voice_handoff(root, "demo", vh1, "Changed decision", next1)
+            self.assertEqual(tasks_file.read_bytes(), missing_row)
+            self.assertEqual(handoff_file.read_bytes(), vh2_handoff)
+            repair = aiworkspace.voice_handoff(root, "demo", vh1, decision1, next1)
+            self.assertTrue(repair["tasksUpdated"])
+            self.assertFalse(repair["handoffUpdated"])
+            self.assertEqual(repair["archivedHandoff"], str(archive_path))
+            self.assertEqual(repair["date"], "2026-12-09")
+            self.assertCountEqual(tasks_file.read_text(encoding="utf-8").splitlines(keepends=True),
+                                  saved_rows)
+            self.assertEqual(handoff_file.read_bytes(), vh2_handoff)
+            self.assertEqual(sorted(archive_path.parent.iterdir()), archive_before)
+            self.assertEqual(archive_path.read_bytes(), delivered_handoff)
+            replay = aiworkspace.voice_handoff(root, "demo", vh1, decision1, next1)
+            self.assertFalse(replay["updated"])
+
 
 if __name__ == "__main__":
     unittest.main()

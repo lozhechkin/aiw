@@ -916,16 +916,15 @@ def _validate_single_line_text(value, field_name, required=True):
     return cleaned
 
 
-def _find_archived_voice_handoff(root, slug, session_id):
+def _find_archived_voice_handoff(root, slug, expected_result):
     archive_dir = root / "90 Archive" / slug
     if not archive_dir.exists() or archive_dir.is_symlink() or not archive_dir.is_dir():
         return None
-    id_token = f"`{session_id}`"
     for entry in sorted(archive_dir.iterdir()):
         if entry.is_symlink() or not entry.is_file() or not entry.name.startswith("HANDOFF-"):
             continue
         fields = _parse_handoff_text(entry.read_text(encoding="utf-8"))
-        if id_token in fields["Last verified result"]:
+        if fields["Last verified result"] == expected_result:
             return entry, fields
     return None
 
@@ -1008,51 +1007,28 @@ def voice_handoff(
     existing_handoff_text = handoff_file.read_text(encoding="utf-8")
     existing_fields = _parse_handoff_text(existing_handoff_text)
     expected_fields = _parse_handoff_text(handoff_content)
-    has_handoff = id_token in existing_fields["Last verified result"]
-    if has_handoff:
-        keys_to_check = HANDOFF_KEYS if date_str is not None else tuple(k for k in HANDOFF_KEYS if k != "Date")
-        if any(existing_fields[k] != expected_fields[k] for k in keys_to_check):
-            raise ValueError(f"Conflicting handoff already exists for voice session ID: {session_id}")
-
-    if matching_items and has_handoff:
-        return {
-            "sessionId": session_id,
-            "project": slug,
-            "date": existing_fields["Date"] or chosen_date,
-            "updated": False,
-            "tasksUpdated": False,
-            "handoffUpdated": False,
-            "archivedHandoff": None,
-            "tasksFile": str(tasks_file),
-            "handoffFile": str(handoff_file),
-        }
-
-    if matching_items and not has_handoff:
-        archived_match = _find_archived_voice_handoff(root, slug, session_id)
+    expected_result = expected_fields["Last verified result"]
+    current_matches = existing_fields["Last verified result"] == expected_result
+    archived_path = None
+    recorded_fields = existing_fields if current_matches else None
+    if not current_matches:
+        archived_match = _find_archived_voice_handoff(root, slug, expected_result)
         if archived_match is not None:
-            archived_entry, archived_fields = archived_match
-            keys_to_check = HANDOFF_KEYS if date_str is not None else tuple(k for k in HANDOFF_KEYS if k != "Date")
-            if any(archived_fields[k] != expected_fields[k] for k in keys_to_check):
-                raise ValueError(f"Conflicting archived handoff already exists for voice session ID: {session_id}")
-            return {
-                "sessionId": session_id,
-                "project": slug,
-                "date": archived_fields["Date"] or chosen_date,
-                "updated": False,
-                "tasksUpdated": False,
-                "handoffUpdated": False,
-                "archivedHandoff": str(archived_entry),
-                "tasksFile": str(tasks_file),
-                "handoffFile": str(handoff_file),
-            }
+            archived_path, recorded_fields = archived_match
+    if recorded_fields is not None:
+        for key in HANDOFF_KEYS:
+            if key == "Date" and date_str is None:
+                continue
+            if recorded_fields[key] != expected_fields[key]:
+                source = "archived handoff" if archived_path else "handoff"
+                raise ValueError(f"Conflicting {source} already exists for voice session ID: {session_id}")
 
     # Validate TASKS.md insert target before archiving or mutating either file.
     updated_tasks_text = None
     if not matching_items:
         updated_tasks_text = _insert_task_table_row(existing_tasks_text, row_line)
 
-    archived_path = None
-    if not has_handoff:
+    if recorded_fields is None:
         has_meaningful_handoff = (
             bool(existing_fields["Last verified result"])
             or any(existing_fields[k] for k in HANDOFF_KEYS if k != "Date")
@@ -1069,14 +1045,14 @@ def voice_handoff(
         tasks_updated = True
 
     handoff_updated = False
-    if not has_handoff:
+    if recorded_fields is None:
         write_verified_text(handoff_file, handoff_content, overwrite=True)
         handoff_updated = True
 
     return {
         "sessionId": session_id,
         "project": slug,
-        "date": chosen_date,
+        "date": recorded_fields["Date"] if recorded_fields else chosen_date,
         "updated": tasks_updated or handoff_updated,
         "tasksUpdated": tasks_updated,
         "handoffUpdated": handoff_updated,
