@@ -11,7 +11,7 @@ The [public roadmap](ROADMAP.md) targets stable v1 formats for project configura
 
 ## 2. Machine-local checkout registry (`checkouts.json`)
 
-Stored outside the synced workspace (under `AIWORKSPACE_STATE_HOME` or platform user config directory; configure this directory outside the workspace root):
+- Stored at `$AIWORKSPACE_STATE_HOME/checkouts.json` when `AIWORKSPACE_STATE_HOME` is set, or `<user-config-dir>/aiwa/checkouts.json` otherwise (`$XDG_CONFIG_HOME/aiwa/checkouts.json`, `~/.config/aiwa/checkouts.json`, or `%APPDATA%\aiwa\checkouts.json`; configure this directory outside the workspace root):
 
 - `schemaVersion`: `1` (`CHECKOUTS_SCHEMA_VERSION`)
 - `checkouts`: sorted map `"<resolved-workspace-root>::<slug>" -> "<resolved-local-checkout-path>"`
@@ -33,12 +33,17 @@ See [SKILLS-BUNDLE.md](SKILLS-BUNDLE.md).
   - `bundleDigest`: SHA-256 over file paths in sorted order and each file’s byte count and SHA-256
   - `revision` identifies the source revision. `skills` lists each skill’s `name`, `entry` and file paths.
   - `files` maps relative paths to records with `sha256` and `bytes`.
-- Local installer state:
+- Local installer state (`.aiwa-skills-state.json`):
   - `schemaVersion`: `1` (`STATE_SCHEMA_VERSION`)
-  - Tracks managed file digests so upgrades update clean managed files while preserving locally modified user files.
+  - Records `revision`, `bundleDigest`, and `installedFiles` (`"<rel-path>" -> "<sha256>"`) so upgrades update clean managed files while preserving locally modified or pre-existing unmanaged files.
 
-## 5. `0.5+` Workspace Upgrade and Byte-Preservation Guarantees
+## 5. Source-Schema Migration Coverage and Packaging Checks
 
-- Running `aiwa upgrade <root>` (or `upgrade --claude-md --update-agents`) preserves all user project files (`PROJECT.md`, `TASKS.md`, `HANDOFF.md`, `00 Inbox/*`, `90 Archive/*`) byte-for-byte, including original CRLF/LF line endings.
-- Updating `AGENTS.md` always backs up the prior file under `90 Archive/` before writing the new template.
-- The packaging rehearsal copies the declared Python modules and templates into a temporary installation layout and runs the CLI outside the source tree. Building and installing a distribution wheel is a separate check.
+| Source layout / state | Tested migration path | Verified preservation and validation |
+| --- | --- | --- |
+| **`0.1` / `0.2` workspace** (no `project.json`; local-only or `REPOSITORY`-linked projects) | `upgrade` (with `--dry-run` preview) and `setup` rerun | Backfills `project.json` v1 (`repository: null` or matching `REPOSITORY`), preserves `PROJECT.md`, `TASKS.md`, `HANDOFF.md`, `REPOSITORY`, `00 Inbox/*`, and `90 Archive/*` byte-for-byte, and passes `check` |
+| **`0.4` workspace** (`project.json` v1 without `inbox`, `99 System/ACTIVE_PROJECT`, `checkouts.json` v1, `90 Archive/<slug>/HANDOFF-*.md`) | `upgrade --claude-md --update-agents` and `inbox-config` | Preserves `ACTIVE_PROJECT`, `checkouts.json`, archived handoffs, and user project files byte-for-byte; adds `inbox` routing without altering `slug` or `repository`; rejects unsupported `schemaVersion` in `checkouts.json` |
+| **`0.5+` workspace** (`DEPLOY.json` v1 `preview` and `production` stages, voice-handoff task rows, custom CRLF/LF files, and `0.7` archived `90 Archive/<slug>/project-*` snapshots) | `upgrade --claude-md --update-agents` | Backs up prior `AGENTS.md` under `90 Archive/` before updating, preserves `DEPLOY.json`, archived project snapshots, and all user project/inbox/archive files byte-for-byte, and passes `check` |
+| **`0.6+` skills install target** (`.aiwa-skills-state.json` v1) | `skills-install` across bundle revisions | Updates clean managed skill files, preserves user-modified managed files byte-for-byte (`reason: "user-modified"`), updates `.aiwa-skills-state.json`, and rejects unsupported `schemaVersion` |
+
+- Packaging checks in `tests/test_v1_schemas_and_packaging.py` always copy the declared Python modules and templates into a temporary installation layout and run the CLI outside the source tree. When `setuptools` wheel building (`bdist_wheel`) is available in the Python environment, an additional offline check builds a `.whl` archive in a temporary copy, verifies `RECORD` SHA-256 digests and `entry_points.txt`, extracts the wheel outside the source tree, and runs `aiworkspace:main` (otherwise skipping that optional check cleanly). Installing via `pip` and verifying signed release artifacts remain separate checks.
