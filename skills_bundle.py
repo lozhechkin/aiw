@@ -332,17 +332,12 @@ def _ensure_no_symlink_components(base_dir, rel_posix):
 def install_skills_bundle(bundle_dir, target_dir, dry_run=False):
     """Install or update a verified skills bundle locally, preserving user-modified files."""
     manifest = verify_skills_bundle(bundle_dir)
-    if target_dir.is_symlink() or target_dir.parent.is_symlink():
-        raise ValueError(f"Install target directory or parent cannot be a symlink: {target_dir}")
-    if target_dir.exists():
-        if not target_dir.is_dir():
-            raise ValueError(f"Install target exists and is not a directory: {target_dir}")
-    else:
-        ancestor = target_dir.parent
-        while not ancestor.exists() and not ancestor.is_symlink() and ancestor != ancestor.parent:
-            ancestor = ancestor.parent
-        if ancestor.is_symlink() or not ancestor.is_dir():
-            raise ValueError(f"Install target parent must be a real directory: {ancestor}")
+    # Check each ancestor explicitly, including when some directories do not yet exist.
+    for directory in (*reversed(target_dir.absolute().parents), target_dir):
+        if directory.is_symlink():
+            raise ValueError(f"Install target directory or parent cannot be a symlink: {directory}")
+        if directory.exists() and not directory.is_dir():
+            raise ValueError(f"Install destination path is not a directory: {directory}")
     if _paths_overlap(bundle_dir, target_dir):
         raise ValueError("Install target directory must not overlap the source bundle directory.")
 

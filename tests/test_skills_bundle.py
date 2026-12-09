@@ -194,6 +194,12 @@ class PortableSkillsTests(unittest.TestCase):
         self.assertEqual(dry_blocked.returncode, 1)
         self.assertIn("not a directory", dry_blocked.stderr)
 
+        # A new nested destination should still support preview without creating parents.
+        nested = self.temp / "new-parent" / "new-child" / "installed"
+        nested_preview = self.call("skills-install", bundle, nested, "--dry-run")
+        self.assertEqual(nested_preview.returncode, 0, nested_preview.stderr)
+        self.assertFalse((self.temp / "new-parent").exists())
+
         # Corrupted .aiwa-skills-state.json is rejected cleanly
         clean_target = self.temp / "clean-target"
         self.assertEqual(self.call("skills-install", bundle, clean_target).returncode, 0)
