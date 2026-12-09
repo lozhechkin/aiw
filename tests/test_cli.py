@@ -693,6 +693,50 @@ class WorkspaceTest(unittest.TestCase):
         self.assertIn(f"`example/open` #24 (`{sha_none}`): Unchecked PR (no CI checks reported)", md)
         self.assertIn("`example/denied`: ERROR —", md)
 
+    def test_review_handoff_uses_normalized_ci_states_and_rejects_multiline_question(self):
+        url = "https://github.com/example/pilot"
+        self.assertEqual(self.call("setup", self.root, "demo", "--github", url).returncode, 0)
+        handoff_file = self.root / "10 Projects" / "demo" / "HANDOFF.md"
+        original = handoff_file.read_text(encoding="utf-8")
+
+        # Multiline --question must be rejected before calling GitHub or mutating HANDOFF.md
+        with patch.object(aiworkspace.integrations.subprocess, "run") as gh_mock:
+            for separator in ("\n", "\x85", "\u2028", "\u2029", "\x9f", "\ud800"):
+                with self.subTest(separator=repr(separator)), self.assertRaisesRegex(
+                    ValueError, "single-line plain text"
+                ):
+                    aiworkspace.review_handoff(
+                        self.root, "demo", 19, question=f"Line one{separator}Line two"
+                    )
+        gh_mock.assert_not_called()
+        self.assertEqual(handoff_file.read_text(encoding="utf-8"), original)
+
+        # Mixed-case passing, pending, and failing checks are normalized consistently via summarize_checks
+        pr_mixed = {
+            "number": 19,
+            "url": "https://github.com/example/pilot/pull/19",
+            "state": "OPEN",
+            "isDraft": False,
+            "mergeable": "MERGEABLE",
+            "headRefOid": "f" * 40,
+            "statusCheckRollup": [
+                {"name": "lint", "status": "completed", "conclusion": "success"},
+                {"name": "build", "status": "in_progress", "conclusion": ""},
+                {"name": "tests", "status": "completed", "conclusion": "failure"},
+            ],
+        }
+        with patch.object(aiworkspace.integrations.subprocess, "run", return_value=subprocess.CompletedProcess(
+            [], 0, json.dumps(pr_mixed), "",
+        )):
+            result = aiworkspace.review_handoff(self.root, "demo", 19, question="Inspect test log?")
+        self.assertEqual(result["checksState"], "failing")
+        fields = aiworkspace.parse_handoff(handoff_file)
+        self.assertIn("CI blocker: tests=FAILURE.", fields["Open questions or blockers"])
+        self.assertIn("CI pending: build=IN_PROGRESS.", fields["Open questions or blockers"])
+        self.assertNotIn("lint=SUCCESS", fields["Open questions or blockers"])
+        self.assertIn("lint=SUCCESS", fields["Evidence"])
+        self.assertIn("Inspect test log?", fields["Open questions or blockers"])
+
 
 if __name__ == "__main__":
     unittest.main()

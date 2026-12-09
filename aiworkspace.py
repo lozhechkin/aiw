@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import unicodedata
 
 import integrations
 
@@ -874,10 +875,19 @@ def format_summary_text(data):
     return "\n".join(lines)
 
 
+def _validate_single_line_text(value, field_name):
+    if not isinstance(value, str):
+        raise ValueError(f"Expected text for {field_name}.")
+    if any(unicodedata.category(c) in {"Cc", "Zl", "Zp", "Cs"} for c in value):
+        raise ValueError(f"Use single-line plain text without control characters for {field_name}.")
+    return value.strip()
+
+
 def review_handoff(root, slug, number, repository=None, question=None):
     project_slug(slug)
     if number < 1:
         raise ValueError("Use a positive pull request number.")
+    clean_question = _validate_single_line_text(question, "--question") if question is not None else ""
     _validate_workspace(root)
     project = root / "10 Projects" / slug
     if not project.exists():
@@ -896,20 +906,19 @@ def review_handoff(root, slug, number, repository=None, question=None):
     open_items = []
     if report["checksReported"]:
         parts = []
-        for item in report["statusCheckRollup"]:
-            if isinstance(item, dict):
-                name = item.get("name") or item.get("context") or "check"
-                outcome = item.get("conclusion") or item.get("state") or item.get("status") or "reported"
-                parts.append(f"{name}={outcome}")
-                if outcome not in {"SUCCESS", "NEUTRAL", "SKIPPED"}:
-                    open_items.append(f"CI: {name}={outcome}.")
-            else:
-                open_items.append("Unverified: unknown CI check format.")
+        for label in report.get("failingChecks", ()):
+            parts.append(label)
+            open_items.append(f"CI blocker: {label}.")
+        for label in report.get("pendingChecks", ()):
+            parts.append(label)
+            open_items.append(f"CI pending: {label}.")
+        for label in report.get("passingChecks", ()):
+            parts.append(label)
         check_summary = ", ".join(parts) if parts else "checks reported"
     else:
         check_summary = "no CI checks reported (unverified)"
-    if question and question.strip():
-        open_items.append(question.strip())
+    if clean_question:
+        open_items.append(clean_question)
     if not report["checksReported"]:
         open_items.append("Unverified: no CI checks reported on this PR head.")
     blockers_text = " ".join(open_items) if open_items else "None."
@@ -953,6 +962,7 @@ def review_handoff(root, slug, number, repository=None, question=None):
         "number": number,
         "headRefOid": head,
         "checksReported": report["checksReported"],
+        "checksState": report.get("checksState", "no_checks"),
     }
 
 
