@@ -820,12 +820,14 @@ def check_github_remote(url):
         )
 
 
-def _inspect_deploy_stage(stage):
+def _inspect_deploy_stage(stage, *, inspect_local=True):
     if stage is None:
         return None
     target_dir = stage.get("targetDir")
     local_status = "none"
-    if target_dir is not None:
+    if target_dir is not None and not inspect_local:
+        local_status = "not_checked"
+    elif target_dir is not None:
         try:
             manifest = deploy.build_manifest(Path(target_dir))
             local_status = "verified" if manifest["buildDigest"] == stage["buildDigest"] else "drifted"
@@ -843,7 +845,7 @@ def _inspect_deploy_stage(stage):
     }
 
 
-def _summarize_deploy_status(project):
+def _summarize_deploy_status(project, *, inspect_local=True):
     record = deploy.read_deploy_record(project)
     if record is None:
         return {
@@ -854,8 +856,8 @@ def _summarize_deploy_status(project):
             "recordedDigestsMatch": False,
             "pendingHandoff": None,
         }
-    preview = _inspect_deploy_stage(record.get("preview"))
-    production = _inspect_deploy_stage(record.get("production"))
+    preview = _inspect_deploy_stage(record.get("preview"), inspect_local=inspect_local)
+    production = _inspect_deploy_stage(record.get("production"), inspect_local=inspect_local)
     recorded_digests_match = (
         preview is not None
         and production is not None
@@ -1144,19 +1146,22 @@ def workspace_summary(root, *, selected_slugs=None):
             totals[key] += counts[key]
         handoff = parse_handoff(project / "HANDOFF.md")
         repo_url = project_repository(project)
-        recorded = lookup_checkout(root, project.name)
-        if recorded is None:
-            checkout_info = {"status": "unregistered", "path": None}
-        elif is_valid_checkout(recorded, repo_url):
-            checkout_info = {"status": "verified", "path": str(recorded)}
+        if selected_slugs is not None:
+            checkout_info = {"status": "not_checked", "path": None}
         else:
-            checkout_info = {"status": "invalid", "path": str(recorded)}
+            recorded = lookup_checkout(root, project.name)
+            if recorded is None:
+                checkout_info = {"status": "unregistered", "path": None}
+            elif is_valid_checkout(recorded, repo_url):
+                checkout_info = {"status": "verified", "path": str(recorded)}
+            else:
+                checkout_info = {"status": "invalid", "path": str(recorded)}
         projects_data.append({
             "slug": project.name,
             "active": project.name == selected,
             "repository": repo_url,
             "checkout": checkout_info,
-            "deploy": _summarize_deploy_status(project),
+            "deploy": _summarize_deploy_status(project, inspect_local=selected_slugs is None),
             "taskCounts": counts,
             "openTasks": [item for item in tasks if item["status"].lower() != "done"],
             "handoff": handoff,
@@ -3135,7 +3140,6 @@ def scheduled_report(
     if is_scoped:
         for proj in summary["projects"]:
             slug = proj["slug"]
-            proj["checkout"]["path"] = None
             proj["handoff"] = {
                 key: status_cards.shareable_text(val) for key, val in proj["handoff"].items()
             }
@@ -3194,6 +3198,8 @@ def scheduled_report(
             linked_repos.setdefault(repo, []).append(slug)
             if proj["checkout"]["status"] == "verified":
                 verified.append(f"Project `{slug}` local Git checkout verified.")
+            elif proj["checkout"]["status"] == "not_checked":
+                unverified.append(f"Project `{slug}` local checkout was not inspected.")
             elif proj["checkout"]["status"] == "invalid":
                 unverified.append(f"Project `{slug}` recorded Git checkout failed verification.")
             else:
@@ -3211,6 +3217,8 @@ def scheduled_report(
                 short = stage["buildDigest"][:12]
                 if stage["localStatus"] == "verified":
                     verified.append(f"Project `{slug}` local {stage_name} deploy verified (`{short}`).")
+                elif stage["localStatus"] == "not_checked":
+                    unverified.append(f"Project `{slug}` local {stage_name} deployment was not inspected.")
                 elif stage["localStatus"] in ("drifted", "invalid"):
                     unverified.append(
                         f"Project `{slug}` local {stage_name} deploy target failed verification ({stage['localStatus']})."
@@ -3256,8 +3264,13 @@ def scheduled_report(
                         f"GitHub queue for `{repo}` read ({len(entry['pullRequests'])} open PR(s))."
                     )
                     for pr in entry["pullRequests"]:
-                        if is_scoped and "title" in pr:
+                        if is_scoped:
                             pr["title"] = status_cards.shareable_text(pr.get("title", ""))
+                            # Raw check-run metadata can include machine-specific paths and URLs.
+                            pr.pop("statusCheckRollup", None)
+                            for field in ("failingChecks", "pendingChecks", "passingChecks"):
+                                if field in pr:
+                                    pr[field] = [status_cards.shareable_text(label) for label in pr[field]]
                         pr_ref = f"`{repo}` PR #{pr['number']} (`{pr['headRefOid']}`)"
                         checks_state = pr.get("checksState") or (
                             "passing" if pr.get("checksReported") else "no_checks"

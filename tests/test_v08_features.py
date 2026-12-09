@@ -418,6 +418,7 @@ class V08FeaturesTests(unittest.TestCase):
                                     "checksReported": True,
                                     "checksState": "passing",
                                     "passingChecks": ["ci=SUCCESS"],
+                                    "statusCheckRollup": [{"name": "internal runner metadata"}],
                                     "pendingChecks": [],
                                     "failingChecks": [],
                                 }
@@ -427,7 +428,7 @@ class V08FeaturesTests(unittest.TestCase):
                     ],
                 }
 
-            with patch.object(aiworkspace.integrations, "pull_request_queue", side_effect=fake_pr_queue):
+            with patch.object(aiworkspace, "lookup_checkout", side_effect=AssertionError("unexpected checkout read")), patch.object(aiworkspace.integrations, "pull_request_queue", side_effect=fake_pr_queue):
                 gh_report_data, gh_md = aiworkspace.scheduled_report(
                     ws,
                     include_github=True,
@@ -436,10 +437,20 @@ class V08FeaturesTests(unittest.TestCase):
                     scope_path=scope,
                 )
             self.assertEqual(queried_repos, [{"example/core-repo": ["core"]}])
+            self.assertNotIn("internal runner metadata", json.dumps(gh_report_data))
             self.assertNotIn("secret-repo", json.dumps(gh_report_data))
             self.assertNotIn("u:pw@", json.dumps(gh_report_data))
             self.assertNotIn("u:pw@", gh_md)
             self.assertIn("[credentialed URL omitted]", gh_md)
+
+    def test_scoped_stage_uses_record_without_hashing_local_target(self):
+        import aiworkspace
+        from unittest.mock import patch
+        stage = {"targetDir": "example-build", "date": "2026-12-09",
+                 "buildDigest": "0" * 64, "localVerified": True, "urlVerified": False}
+        with patch.object(aiworkspace.deploy, "build_manifest", side_effect=AssertionError("unexpected read")):
+            data = aiworkspace._inspect_deploy_stage(stage, inspect_local=False)
+        self.assertEqual(data["localStatus"], "not_checked")
 
     def test_doctor_sync_discovery_and_hints(self) -> None:
         # --sync-provider without --sync-search-root returns structured failure in --json mode
