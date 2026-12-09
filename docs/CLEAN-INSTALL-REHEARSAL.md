@@ -9,7 +9,7 @@ This document compares the latest tagged release (`v0.2.0`) against the current 
 | Release tag `v0.2.0` (tag object `491160bd532d41ad36a1395ac1871c9f2296837d`) | `99561a66a7221980fbc6d2384dfa26516e96c3df` | `0.2.0` | **9** (`init`, `new`, `check`, `clone`, `doctor`, `setup`, `docs-read`, `docs-append`, `pr-status`) |
 | Public `main` branch (post-PR #12) | `5d3fbe5ddcd52f1f847482651ec5f5824188e150` | `0.2.0` | **17** (the 9 above plus `select`, `checkout-path`, `archive-handoff`, `discover-drive`, `pr-queue`, `summary`, `review-handoff`, `report`) |
 
-> **Note on `--version`:** At the baseline recorded above (`5d3fbe5d...`), both `v0.2.0` and `main` printed `0.2.0`; the 0.4.0 release preparation updates `--version` to `0.4.0` prior to tagging. Use `git rev-parse HEAD` and `python3 aiworkspace.py --help` to confirm which command set your checkout provides.
+> **Note on `--version`:** At the baseline recorded above (`5d3fbe5d...`), both `v0.2.0` and `main` printed `0.2.0`; subsequent release preparations updated `--version` to `0.4.0` and `0.5.0` (26 subcommands on `main`) prior to tagging. Use `git rev-parse HEAD` and `python3 aiworkspace.py --help` to confirm which command set your checkout provides.
 
 ## 2. Command and flag availability (`v0.2.0` vs `main`)
 

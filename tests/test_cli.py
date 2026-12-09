@@ -34,7 +34,7 @@ class WorkspaceTest(unittest.TestCase):
         )
 
     def test_version(self):
-        self.assertEqual(self.call("--version").stdout.strip(), "0.4.0")
+        self.assertEqual(self.call("--version").stdout.strip(), "0.5.0")
 
     def test_setup_can_resume_without_overwriting(self):
         self.root.mkdir()
