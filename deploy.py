@@ -1,0 +1,359 @@
+"""Opt-in static-site preview verification and gated production promotion."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import tempfile
+import unicodedata
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+DEPLOY_SCHEMA_VERSION = 1
+SHA256_RE = re.compile(r"[0-9a-f]{64}", re.ASCII)
+COMMIT_SHA_RE = re.compile(r"[0-9a-f]{40}", re.ASCII)
+FORBIDDEN_NAMES = frozenset({".git", ".hg", ".svn", ".env"})
+FORBIDDEN_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".kdbx")
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def validate_https_url(value, label="URL"):
+    if (
+        not isinstance(value, str)
+        or not value
+        or any(c.isspace() or unicodedata.category(c) in {"Cc", "Zl", "Zp", "Cs"} for c in value)
+    ):
+        raise ValueError(f"Use an HTTPS {label} without whitespace or control characters.")
+    parsed = urlsplit(value)
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError(f"Use an HTTPS {label} without embedded credentials, query, or fragment.")
+    return value
+
+
+def validate_digest(value):
+    if not isinstance(value, str) or not SHA256_RE.fullmatch(value):
+        raise ValueError("Use a 64-character lowercase hexadecimal SHA-256 build digest.")
+    return value
+
+
+def validate_commit_sha(value):
+    if not isinstance(value, str) or not COMMIT_SHA_RE.fullmatch(value):
+        raise ValueError("Use a 40-character lowercase hexadecimal Git commit SHA.")
+    return value
+
+
+def paths_overlap(first, second):
+    a = first.resolve()
+    b = second.resolve()
+    return a == b or a.is_relative_to(b) or b.is_relative_to(a)
+
+
+def ensure_outside_workspace(root, path, label):
+    if paths_overlap(root, path):
+        raise ValueError(f"Keep static site {label} outside the synced workspace: {path}")
+
+
+def _check_forbidden_component(name, rel_path):
+    lowered = name.lower()
+    if lowered in FORBIDDEN_NAMES or lowered.startswith(".env."):
+        raise ValueError(f"Refusing to publish sensitive or VCS path: {rel_path}")
+    if any(lowered.endswith(suffix) for suffix in FORBIDDEN_SUFFIXES):
+        raise ValueError(f"Refusing to publish key or credential file: {rel_path}")
+
+
+def _raise_walk_error(error):
+    raise error
+
+
+def build_manifest(source_dir):
+    if source_dir.is_symlink() or not source_dir.is_dir():
+        raise ValueError(f"Expected a real static site directory: {source_dir}")
+    index_file = source_dir / "index.html"
+    if index_file.is_symlink() or not index_file.is_file():
+        raise ValueError(f"Static site directory must contain a regular index.html: {source_dir}")
+
+    files = {}
+    total_bytes = 0
+    for dirpath, dirnames, filenames in os.walk(source_dir, topdown=True, followlinks=False, onerror=_raise_walk_error):
+        current = Path(dirpath)
+        dirnames.sort()
+        filenames.sort()
+        for dname in dirnames:
+            dpath = current / dname
+            rel = dpath.relative_to(source_dir).as_posix()
+            if dpath.is_symlink():
+                raise ValueError(f"Refusing to publish symlink inside static site: {rel}")
+            _check_forbidden_component(dname, rel)
+        for fname in filenames:
+            fpath = current / fname
+            rel = fpath.relative_to(source_dir).as_posix()
+            if fpath.is_symlink() or not fpath.is_file():
+                raise ValueError(f"Refusing to publish non-regular file or symlink: {rel}")
+            _check_forbidden_component(fname, rel)
+            digest = hashlib.sha256()
+            size = 0
+            with fpath.open("rb") as handle:
+                while True:
+                    chunk = handle.read(65536)
+                    if not chunk:
+                        break
+                    digest.update(chunk)
+                    size += len(chunk)
+            files[rel] = {"sha256": digest.hexdigest(), "bytes": size}
+            total_bytes += size
+
+    overall = hashlib.sha256()
+    for rel in sorted(files):
+        meta = files[rel]
+        overall.update(f"{rel}\0{meta['bytes']}\0{meta['sha256']}\n".encode("utf-8"))
+
+    return {
+        "buildDigest": overall.hexdigest(),
+        "fileCount": len(files),
+        "totalBytes": total_bytes,
+        "files": files,
+    }
+
+
+def verify_published_url(base_url, manifest):
+    """Read back every file in manifest over HTTPS and verify byte-for-byte SHA-256."""
+    validate_https_url(base_url, label="published URL")
+    base = base_url.rstrip("/") + "/"
+    opener = build_opener(NoRedirect())
+    for rel in sorted(manifest["files"]):
+        expected = manifest["files"][rel]
+        target_url = base + quote(rel, safe="/")
+        request = Request(target_url, method="GET")
+        try:
+            with opener.open(request, timeout=25) as response:
+                status = getattr(response, "status", response.getcode())
+                if status != 200:
+                    raise ValueError(
+                        f"Published URL verification failed for {rel}: HTTP {status}."
+                    )
+                digest = hashlib.sha256()
+                received = 0
+                max_bytes = expected["bytes"] + 1
+                while True:
+                    chunk = response.read(min(65536, max_bytes - received))
+                    if not chunk:
+                        break
+                    digest.update(chunk)
+                    received += len(chunk)
+                    if received > expected["bytes"]:
+                        raise ValueError(
+                            f"Published URL size mismatch for {rel}: exceeded expected {expected['bytes']} bytes."
+                        )
+        except HTTPError as error:
+            code = error.code
+            error.close()
+            raise ValueError(
+                f"Published URL verification failed for {rel}: HTTP {code}."
+            ) from None
+        except (URLError, OSError):
+            raise ValueError(
+                f"Published URL verification could not fetch {rel} from {base_url}."
+            ) from None
+        if received != expected["bytes"] or digest.hexdigest() != expected["sha256"]:
+            raise ValueError(
+                f"Published URL content mismatch for {rel}: remote bytes differ from build digest."
+            )
+    return True
+
+
+def _copy_tree_regular(source_dir, dest_dir):
+    for dirpath, dirnames, filenames in os.walk(source_dir, topdown=True, followlinks=False, onerror=_raise_walk_error):
+        current = Path(dirpath)
+        rel_dir = current.relative_to(source_dir)
+        out_dir = dest_dir / rel_dir
+        out_dir.mkdir(parents=True, exist_ok=True)
+        dirnames.sort()
+        filenames.sort()
+        for fname in filenames:
+            src_file = current / fname
+            dst_file = out_dir / fname
+            if src_file.is_symlink() or not src_file.is_file():
+                raise ValueError(f"Refusing to copy non-regular file: {src_file}")
+            shutil.copyfile(src_file, dst_file)
+
+
+def mirror_static_site(source_dir, target_dir, expected_digest, managed_digest=None):
+    """Safely mirror source_dir into target_dir with rollback preservation.
+
+    A non-empty target_dir is only replaced when it already matches expected_digest
+    (idempotent no-op) or matches managed_digest previously recorded in DEPLOY.json.
+    """
+    validate_digest(expected_digest)
+    if managed_digest is not None:
+        validate_digest(managed_digest)
+    if target_dir.is_symlink():
+        raise ValueError(f"Deploy target cannot be a symlink: {target_dir}")
+    if target_dir.parent.is_symlink() or not target_dir.parent.is_dir():
+        raise ValueError(f"Deploy target parent must be a real directory: {target_dir.parent}")
+    if paths_overlap(source_dir, target_dir):
+        raise ValueError("Deploy target directory must not overlap the source build directory.")
+    if target_dir.exists() and not target_dir.is_dir():
+        raise ValueError(f"Deploy target exists and is not a directory: {target_dir}")
+
+    has_existing_files = target_dir.exists() and any(target_dir.iterdir())
+    if has_existing_files:
+        try:
+            existing_manifest = build_manifest(target_dir)
+        except ValueError:
+            existing_manifest = None
+        if existing_manifest is not None and existing_manifest["buildDigest"] == expected_digest:
+            return False
+        if managed_digest is None:
+            raise ValueError(
+                f"Refusing to replace non-empty directory not managed by DEPLOY.json: {target_dir}. "
+                "Use a new or empty target directory."
+            )
+        if existing_manifest is None or existing_manifest["buildDigest"] != managed_digest:
+            raise ValueError(
+                f"Refusing to replace target directory whose contents differ from DEPLOY.json: {target_dir}."
+            )
+
+    stage_dir = Path(tempfile.mkdtemp(prefix=".aiwa-deploy-stage-", dir=target_dir.parent))
+    backup_parent = None
+    backup_dir = None
+    switched = False
+    try:
+        _copy_tree_regular(source_dir, stage_dir)
+        staged_manifest = build_manifest(stage_dir)
+        if staged_manifest["buildDigest"] != expected_digest:
+            raise ValueError("Staged static site digest mismatch before switch.")
+
+        if target_dir.exists():
+            backup_parent = Path(tempfile.mkdtemp(prefix=".aiwa-deploy-backup-", dir=target_dir.parent))
+            backup_dir = backup_parent / "previous"
+            target_dir.rename(backup_dir)
+        try:
+            stage_dir.rename(target_dir)
+            stage_dir = None
+            switched = True
+            verified = build_manifest(target_dir)
+            if verified["buildDigest"] != expected_digest:
+                raise ValueError("Post-switch static site readback digest mismatch.")
+        except Exception as switch_error:
+            if backup_dir is not None and backup_dir.exists():
+                failed_dir = backup_parent / "failed"
+                try:
+                    if switched and target_dir.exists() and not target_dir.is_symlink():
+                        target_dir.rename(failed_dir)
+                    backup_dir.rename(target_dir)
+                except Exception as rollback_error:
+                    raise ValueError(
+                        f"Deploy switch failed ({switch_error}) and rollback failed ({rollback_error}); "
+                        f"recovery copy preserved at: {backup_dir}"
+                    ) from None
+                shutil.rmtree(backup_parent, ignore_errors=True)
+            elif switched and target_dir.exists() and not target_dir.is_symlink():
+                shutil.rmtree(target_dir, ignore_errors=True)
+            raise
+
+        if backup_parent is not None and backup_parent.exists():
+            shutil.rmtree(backup_parent)
+        return True
+    finally:
+        if stage_dir is not None and stage_dir.exists():
+            shutil.rmtree(stage_dir, ignore_errors=True)
+
+
+def _validate_stage_record(stage, name):
+    if stage is None:
+        return None
+    if not isinstance(stage, dict):
+        raise ValueError(f"Invalid {name} deploy record.")
+    if stage.get("verified") is not True:
+        raise ValueError(f"Deploy {name} record must be verified.")
+    validate_digest(stage.get("buildDigest"))
+    date_val = stage.get("date")
+    if not isinstance(date_val, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date_val, re.ASCII):
+        raise ValueError(f"Invalid date in {name} deploy record.")
+    file_count = stage.get("fileCount")
+    total_bytes = stage.get("totalBytes")
+    if type(file_count) is not int or file_count < 1 or type(total_bytes) is not int or total_bytes < 0:
+        raise ValueError(f"Invalid file metrics in {name} deploy record.")
+    commit_sha = stage.get("commitSha")
+    if commit_sha is not None:
+        validate_commit_sha(commit_sha)
+    target_dir = stage.get("targetDir")
+    if target_dir is not None and (not isinstance(target_dir, str) or not target_dir.strip()):
+        raise ValueError(f"Invalid targetDir in {name} deploy record.")
+    url = stage.get("url")
+    if url is not None:
+        validate_https_url(url, label=f"{name} URL")
+    local_verified = stage.get("localVerified")
+    url_verified = stage.get("urlVerified")
+    if type(local_verified) is not bool or type(url_verified) is not bool:
+        raise ValueError(f"Deploy {name} record must include boolean localVerified and urlVerified flags.")
+    if local_verified and target_dir is None:
+        raise ValueError(f"Deploy {name} record claims localVerified without targetDir.")
+    if url_verified and url is None:
+        raise ValueError(f"Deploy {name} record claims urlVerified without url.")
+    if not (local_verified or url_verified):
+        raise ValueError(
+            f"Deploy {name} record cannot claim verified without local directory or HTTPS readback proof."
+        )
+    return stage
+
+
+def validate_deploy_record(data, expected_slug):
+    if not isinstance(data, dict) or data.get("schemaVersion") != DEPLOY_SCHEMA_VERSION:
+        raise ValueError("Unsupported DEPLOY.json schema version.")
+    if data.get("slug") != expected_slug:
+        raise ValueError(f"DEPLOY.json slug mismatch: expected {expected_slug}.")
+    preview = _validate_stage_record(data.get("preview"), "preview")
+    production = _validate_stage_record(data.get("production"), "production")
+    if production is not None:
+        if preview is None:
+            raise ValueError("DEPLOY.json cannot record production without a verified preview.")
+        if production.get("previewDigest") != production["buildDigest"]:
+            raise ValueError("DEPLOY.json production record must cite the matching verified preview digest.")
+    record = {
+        "schemaVersion": DEPLOY_SCHEMA_VERSION,
+        "slug": expected_slug,
+        "preview": preview,
+        "production": production,
+    }
+
+    if "pendingHandoff" in data:
+        pending = data["pendingHandoff"]
+        if not isinstance(pending, dict) or pending.get("stage") not in ("preview", "production"):
+            raise ValueError("Invalid pending deploy handoff.")
+        validate_digest(pending.get("previousHandoffDigest"))
+        record["pendingHandoff"] = pending
+    return record
+
+
+def read_deploy_record(project_dir):
+    record_file = project_dir / "DEPLOY.json"
+    if record_file.is_symlink():
+        raise ValueError(f"Expected a regular file: {record_file}")
+    if not record_file.exists():
+        return None
+    if not record_file.is_file():
+        raise ValueError(f"Expected a regular file: {record_file}")
+    try:
+        raw = json.loads(record_file.read_text(encoding="utf-8"))
+    except ValueError:
+        raise ValueError(f"Invalid JSON in deploy record: {record_file}") from None
+    return validate_deploy_record(raw, project_dir.name)
+
+
+def format_deploy_record(record):
+    return json.dumps(record, indent=2) + "\n"
