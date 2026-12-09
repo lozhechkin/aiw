@@ -5,8 +5,8 @@ import re
 from urllib.parse import urlsplit
 
 ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
-MARKDOWN_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^\s<>()]+)\)", re.ASCII)
-BARE_URL_RE = re.compile(r"https?://[^\s<>()\"'`]+", re.ASCII)
+MARKDOWN_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^\s<>()]+)\)", re.ASCII | re.IGNORECASE)
+BARE_URL_RE = re.compile(r"https?://[^\s<>()\"'`]+", re.ASCII | re.IGNORECASE)
 DEFAULT_STALE_DAYS = 7
 
 
@@ -30,7 +30,19 @@ LOCAL_REFERENCE_RE = re.compile(
 )
 
 
+def _url_has_credentials(raw_url):
+    trimmed = raw_url.rstrip(".,;:!?")
+    try:
+        parsed = urlsplit(trimmed)
+    except ValueError:
+        return True
+    return parsed.username is not None or parsed.password is not None
+
+
 def shareable_text(text):
+    for match in BARE_URL_RE.finditer(text):
+        if _url_has_credentials(match.group(0)):
+            return "[credentialed URL omitted]"
     without_web_urls = BARE_URL_RE.sub("", text)
     return "[local reference omitted]" if LOCAL_REFERENCE_RE.search(without_web_urls) else text
 

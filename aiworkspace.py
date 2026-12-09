@@ -93,6 +93,19 @@ def write_verified_text(path, content, overwrite=False, *, newline=None):
         raise ValueError(f"Readback verification failed: {path}")
 
 
+def write_idempotent_output(path, content):
+    if path.is_symlink():
+        raise ValueError(f"Refusing to write through a symlink: {path}")
+    require_directory(path.parent)
+    if path.exists():
+        require_file(path)
+        with path.open(encoding="utf-8", newline="") as handle:
+            if handle.read() == content:
+                return False
+    write_verified_text(path, content, overwrite=True, newline="")
+    return True
+
+
 def validate_iso_date(value):
     if not isinstance(value, str) or not ISO_DATE.fullmatch(value):
         raise ValueError("Use an ISO date formatted as YYYY-MM-DD.")
@@ -402,7 +415,7 @@ def active_project(root):
     return slug
 
 
-def _validate_workspace(root):
+def _validate_workspace_layout(root):
     require_directory(root)
     require_file(root / "AGENTS.md")
     claude_file = root / "CLAUDE.md"
@@ -410,6 +423,10 @@ def _validate_workspace(root):
         require_file(claude_file)
     for name in DIRECTORIES:
         require_directory(root / name)
+
+
+def _validate_workspace(root):
+    _validate_workspace_layout(root)
     count = 0
     for project in iter_project_dirs(root):
         for name in PROJECT_FILES:
@@ -1483,6 +1500,10 @@ def deploy_promote(
 
 def resolve_target_project(root, slug=None):
     _validate_workspace(root)
+    return _select_target_project(root, slug)
+
+
+def _select_target_project(root, slug):
     if slug is not None:
         project_slug(slug)
         target = root / "10 Projects" / slug
@@ -1505,15 +1526,9 @@ def resolve_target_project(root, slug=None):
 
 
 def project_status_card(root, slug=None):
-    projects = projects_directory(root)
-    target_slug = project_slug(slug) if slug is not None else active_project(root)
-    if target_slug is None:
-        names = [entry.name for entry in iter_project_dirs(root)]
-        if len(names) != 1:
-            raise ValueError("Select one project for the status card.")
-        target_slug = names[0]
-    project = projects / target_slug
-    require_directory(project)
+    _validate_workspace_layout(root)
+    target_slug = _select_target_project(root, slug)
+    project = root / "10 Projects" / target_slug
     for filename in PROJECT_FILES:
         require_file(project / filename)
     project_text = (project / "PROJECT.md").read_text(encoding="utf-8")
@@ -2518,15 +2533,8 @@ def scheduled_report(root, include_github=False, write_inbox=False, output_path=
     if output_path is not None:
         targets.append(output_path)
     for target in targets:
-        if target.is_symlink():
-            raise ValueError(f"Refusing to write through a symlink: {target}")
-        if target.exists():
-            require_file(target)
-            if target.read_text(encoding="utf-8") == markdown:
-                report_data["writtenFiles"].append({"path": str(target), "updated": False})
-                continue
-        write_verified_text(target, markdown, overwrite=True)
-        report_data["writtenFiles"].append({"path": str(target), "updated": True})
+        updated = write_idempotent_output(target, markdown)
+        report_data["writtenFiles"].append({"path": str(target), "updated": updated})
     return report_data, markdown
 
 
@@ -2905,11 +2913,7 @@ def main(argv=None):
         if args.command == "skills-mirror":
             meta, markdown = skills_bundle.render_skills_mirror(args.bundle.expanduser())
             if args.output is not None:
-                target = args.output.expanduser()
-                if target.is_symlink():
-                    raise ValueError(f"Refusing to write through a symlink: {target}")
-                if not target.exists() or target.read_text(encoding="utf-8") != markdown:
-                    write_verified_text(target, markdown, overwrite=True)
+                write_idempotent_output(args.output.expanduser(), markdown)
             if args.json:
                 print(json.dumps(meta, indent=2, ensure_ascii=False))
             else:
@@ -3011,9 +3015,7 @@ def main(argv=None):
         elif args.command == "status-card":
             card, markdown = project_status_card(root, args.slug)
             if args.output is not None:
-                target = args.output.expanduser()
-                if not target.exists() or target.read_text(encoding="utf-8") != markdown:
-                    write_verified_text(target, markdown, overwrite=True)
+                write_idempotent_output(args.output.expanduser(), markdown)
             if args.json:
                 print(json.dumps(card, indent=2, ensure_ascii=False))
             else:
@@ -3027,9 +3029,7 @@ def main(argv=None):
                 card_base_url=args.card_base_url,
             )
             if args.output is not None:
-                target = args.output.expanduser()
-                if not target.exists() or target.read_text(encoding="utf-8") != markdown:
-                    write_verified_text(target, markdown, overwrite=True)
+                write_idempotent_output(args.output.expanduser(), markdown)
             if args.json:
                 print(json.dumps(index_data, indent=2, ensure_ascii=False))
             else:
