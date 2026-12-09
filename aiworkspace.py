@@ -195,7 +195,7 @@ def format_project_config(slug, github=None, inbox=None, existing=None):
     return json.dumps(payload, indent=2) + "\n"
 
 
-def read_project_config(project):
+def read_project_config(project, expected_slug=None):
     config_file = project / "project.json"
     require_file(config_file)
     try:
@@ -204,7 +204,8 @@ def read_project_config(project):
         raise ValueError(f"Invalid JSON in project configuration: {config_file}") from None
     if not isinstance(data, dict) or data.get("schemaVersion") != PROJECT_SCHEMA_VERSION:
         raise ValueError(f"Unsupported project configuration schema: {config_file}")
-    if data.get("slug") != project.name:
+    target_slug = project.name if expected_slug is None else expected_slug
+    if data.get("slug") != target_slug:
         raise ValueError(f"Project configuration slug mismatch in {config_file}")
     repo = data.setdefault("repository", None)
     if repo is not None:
@@ -252,7 +253,7 @@ def new_project(root, slug, github=None):
     print(f"Project created: {project}")
 
 
-def project_repository(project):
+def project_repository(project, expected_slug=None):
     link = project / "REPOSITORY"
     config = project / "project.json"
     link_url = None
@@ -262,7 +263,7 @@ def project_repository(project):
     config_url = None
     has_config = config.exists() or config.is_symlink()
     if has_config:
-        config_url = read_project_config(project)["repository"]
+        config_url = read_project_config(project, expected_slug=expected_slug)["repository"]
     if link_url is not None and has_config and config_url != link_url:
         raise ValueError(f"Repository mismatch between REPOSITORY and project.json in {project}")
     return link_url if link_url is not None else config_url
@@ -2393,17 +2394,292 @@ def upgrade_workspace(root, dry_run=False, claude_md=False, update_agents=False,
     }
 
 
-def _find_archived_voice_handoff(root, slug, expected_result):
+_PROJECT_ARCHIVE_DIR_RE = re.compile(r"project-\d{4}-\d{2}-\d{2}(?:-[1-9]\d*)?", re.ASCII)
+_HANDOFF_ARCHIVE_FILE_RE = re.compile(r"HANDOFF-\d{4}-\d{2}-\d{2}(?:-[1-9]\d*)?\.md", re.ASCII)
+
+
+def _handoff_matches_voice_id(fields, session_id):
+    result = fields.get("Last verified result", "")
+    for prefix in (
+        f"Recorded voice session handoff `{session_id}`",
+        f"Voice handoff `{session_id}`",
+    ):
+        if result in (prefix, f"{prefix}.", f"{prefix}:") or result.startswith(
+            (f"{prefix} ", f"{prefix}: ", f"{prefix}. ")
+        ):
+            return True
+    return False
+
+
+def _verify_archive_subtree(base_dir):
+    require_directory(base_dir)
+
+    def fail_traversal(error):
+        raise error
+
+    for current_root, dirnames, filenames in os.walk(
+        base_dir, topdown=True, followlinks=False, onerror=fail_traversal
+    ):
+        dirnames.sort()
+        filenames.sort()
+        current_path = Path(current_root)
+        for name in dirnames:
+            entry = current_path / name
+            st = os.lstat(entry)
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+                raise ValueError(f"Archive entry cannot be a symlink or non-directory: {entry}")
+        for name in filenames:
+            entry = current_path / name
+            st = os.lstat(entry)
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+                raise ValueError(f"Archive entry cannot be a symlink or special file: {entry}")
+
+
+def _scan_slug_voice_archive(root, slug, session_id):
     archive_dir = root / "90 Archive" / slug
-    if not archive_dir.exists() or archive_dir.is_symlink() or not archive_dir.is_dir():
-        return None
+    if not archive_dir.exists() and not archive_dir.is_symlink():
+        return [], [], False
+    _verify_archive_subtree(archive_dir)
+    archived_projects = []
+    standalone_handoffs = []
+    has_handoff_archive = False
     for entry in sorted(archive_dir.iterdir()):
-        if entry.is_symlink() or not entry.is_file() or not entry.name.startswith("HANDOFF-"):
-            continue
-        fields = _parse_handoff_text(entry.read_text(encoding="utf-8"))
-        if fields["Last verified result"] == expected_result:
-            return entry, fields
-    return None
+        if entry.is_dir():
+            if _PROJECT_ARCHIVE_DIR_RE.fullmatch(entry.name):
+                for name in PROJECT_FILES:
+                    require_file(entry / name)
+                project_repository(entry, expected_slug=slug)
+                deploy.read_deploy_record(entry, expected_slug=slug)
+                archived_projects.append(entry)
+        else:
+            if _HANDOFF_ARCHIVE_FILE_RE.fullmatch(entry.name):
+                has_handoff_archive = True
+                fields = _parse_handoff_text(entry.read_text(encoding="utf-8"))
+                if _handoff_matches_voice_id(fields, session_id):
+                    standalone_handoffs.append((entry, fields))
+    if len(standalone_handoffs) > 1:
+        base_fields = standalone_handoffs[0][1]
+        for _, other_fields in standalone_handoffs[1:]:
+            for key in HANDOFF_KEYS:
+                if key != "Date" and other_fields[key] != base_fields[key]:
+                    raise ValueError(
+                        f"Conflicting archived handoffs exist for voice session ID: {session_id}"
+                    )
+    return archived_projects, standalone_handoffs, bool(archived_projects or has_handoff_archive)
+
+
+def _lookup_project_voice_handoff(root, slug, session_id, *, validate_active=False):
+    project_slug(slug)
+    active_dir = root / "10 Projects" / slug
+    has_active = active_dir.exists() or active_dir.is_symlink()
+    if has_active:
+        require_directory(active_dir)
+        for name in PROJECT_FILES:
+            require_file(active_dir / name)
+        if validate_active:
+            project_repository(active_dir)
+            deploy.read_deploy_record(active_dir)
+
+    archived_projects, standalone_handoffs, has_archive = _scan_slug_voice_archive(
+        root, slug, session_id
+    )
+    if not has_active and not has_archive:
+        return None, False
+
+    snapshots = []
+    if has_active:
+        snapshots.append((False, active_dir))
+    for proj_dir in archived_projects:
+        snapshots.append((True, proj_dir))
+
+    task_prefix = f"Voice handoff `{session_id}`:"
+    snap_records = []
+    for is_archived_proj, snap_dir in snapshots:
+        items, _ = parse_tasks(snap_dir / "TASKS.md")
+        matching_items = [item for item in items if item["task"].startswith(task_prefix)]
+        if len(matching_items) > 1:
+            raise ValueError(f"Duplicate task rows exist for voice session ID: {session_id}")
+        h_fields = parse_handoff(snap_dir / "HANDOFF.md")
+        snap_handoff = h_fields if _handoff_matches_voice_id(h_fields, session_id) else None
+        snap_records.append(
+            (is_archived_proj, snap_dir, matching_items[0] if matching_items else None, snap_handoff)
+        )
+
+    task_snaps = [rec for rec in snap_records if rec[2] is not None]
+    handoff_snaps = [rec for rec in snap_records if rec[3] is not None]
+    if len(task_snaps) > 1:
+        raise ValueError(f"Duplicate voice session records exist in project {slug}: {session_id}")
+    if len(handoff_snaps) > 1:
+        raise ValueError(f"Duplicate voice session handoffs exist in project {slug}: {session_id}")
+    if not task_snaps:
+        if handoff_snaps or standalone_handoffs:
+            raise ValueError(
+                f"Incomplete voice handoff record for {session_id} in project {slug}: missing task row."
+            )
+        return None, True
+
+    is_archived_proj, snap_dir, task_item, snap_handoff = task_snaps[0]
+    if handoff_snaps and handoff_snaps[0][1] != snap_dir:
+        raise ValueError(
+            f"Mismatched voice session snapshot records in project {slug}: {session_id}"
+        )
+    if snap_handoff is not None:
+        handoff_path = snap_dir / "HANDOFF.md"
+        handoff_fields = snap_handoff
+        location = "archived_project" if is_archived_proj else "active"
+        archived_handoff_path = standalone_handoffs[-1][0] if standalone_handoffs else (
+            handoff_path if is_archived_proj else None
+        )
+        for _, st_fields in standalone_handoffs:
+            for key in HANDOFF_KEYS:
+                if key != "Date" and st_fields[key] != handoff_fields[key]:
+                    raise ValueError(
+                        f"Conflicting archived handoff exists for voice session ID: {session_id}"
+                    )
+    else:
+        if not standalone_handoffs:
+            raise ValueError(
+                f"Incomplete voice handoff record for {session_id} in project {slug}: missing handoff record."
+            )
+        handoff_path, handoff_fields = standalone_handoffs[-1]
+        archived_handoff_path = handoff_path
+        location = "archived_project" if is_archived_proj else "archived_handoff"
+
+    task_decision = task_item["task"][len(task_prefix):].strip()
+    if not task_decision or task_decision != handoff_fields["Decisions"]:
+        raise ValueError(
+            f"Conflicting decision between TASKS.md and handoff for voice session ID {session_id} in project {slug}."
+        )
+
+    return (
+        {
+            "sessionId": session_id,
+            "found": True,
+            "project": slug,
+            "location": location,
+            "archived": location != "active",
+            "projectArchived": is_archived_proj,
+            "date": handoff_fields["Date"] or None,
+            "status": task_item["status"],
+            "owner": task_item["owner"],
+            "decision": handoff_fields["Decisions"],
+            "nextAction": task_item["nextAction"],
+            "handoffNextAction": handoff_fields["Next action"],
+            "blocker": handoff_fields["Open questions or blockers"],
+            "evidence": handoff_fields["Evidence"],
+            "result": handoff_fields["Last verified result"],
+            "tasksFile": (snap_dir / "TASKS.md").relative_to(root).as_posix(),
+            "handoffFile": handoff_path.relative_to(root).as_posix(),
+            "archivedHandoff": (
+                archived_handoff_path.relative_to(root).as_posix()
+                if archived_handoff_path is not None
+                else None
+            ),
+        },
+        True,
+    )
+
+
+def voice_lookup(root, session_id, slug=None, projects=None):
+    root = Path(root)
+    if not isinstance(session_id, str) or not VOICE_SESSION_ID.fullmatch(session_id):
+        raise ValueError(
+            "Use a durable voice session ID (3-80 ASCII letters, digits, '.', '_', ':', or '-')."
+        )
+    scoped = slug is not None or projects is not None
+    if scoped:
+        _validate_workspace_layout(root)
+        raw_slugs = []
+        if slug is not None:
+            raw_slugs.append(slug)
+        if projects is not None:
+            raw_slugs.extend(projects)
+        selected_slugs = []
+        seen = set()
+        for raw in raw_slugs:
+            validated = project_slug(raw)
+            if validated not in seen:
+                seen.add(validated)
+                selected_slugs.append(validated)
+        if not selected_slugs:
+            raise ValueError("Specify at least one project slug with --project.")
+        validate_active = True
+    else:
+        _validate_workspace(root)
+        slug_set = {proj.name for proj in iter_project_dirs(root)}
+        archive_root = root / "90 Archive"
+        for entry in sorted(archive_root.iterdir()):
+            if entry.is_symlink():
+                raise ValueError(f"Archive path cannot use a symlink: {entry}")
+            if entry.is_dir():
+                require_directory(entry)
+                if SLUG.fullmatch(entry.name):
+                    slug_set.add(entry.name)
+            else:
+                require_file(entry)
+        selected_slugs = sorted(slug_set)
+        validate_active = False
+
+    matches = []
+    for candidate_slug in selected_slugs:
+        record, exists = _lookup_project_voice_handoff(
+            root, candidate_slug, session_id, validate_active=validate_active
+        )
+        if scoped and not exists:
+            raise ValueError(f"Project does not exist in active projects or archive: {candidate_slug}")
+        if record is not None:
+            matches.append(record)
+
+    if len(matches) > 1:
+        found_projects = ", ".join(item["project"] for item in matches)
+        raise ValueError(
+            f"Ambiguous voice session ID {session_id}: found records in multiple projects ({found_projects}); pass --project <slug>."
+        )
+    if len(matches) == 1:
+        return matches[0]
+    return {
+        "sessionId": session_id,
+        "found": False,
+        "project": None,
+        "location": None,
+        "archived": False,
+        "projectArchived": False,
+        "date": None,
+        "status": None,
+        "owner": None,
+        "decision": None,
+        "nextAction": None,
+        "handoffNextAction": None,
+        "blocker": None,
+        "evidence": None,
+        "result": None,
+        "tasksFile": None,
+        "handoffFile": None,
+        "archivedHandoff": None,
+    }
+
+
+def format_voice_lookup_text(data):
+    if not data["found"]:
+        return f"Voice handoff not found: {data['sessionId']}"
+    lines = [
+        f"Voice handoff {data['sessionId']} ({data['project']}, {data['location']}):",
+        f"- Date: {data['date'] or 'unknown'}",
+        f"- Status: {data['status']}",
+        f"- Owner: {data['owner']}",
+        f"- Decision: {data['decision']}",
+        f"- Next action: {data['nextAction']}",
+    ]
+    if data["handoffNextAction"] != data["nextAction"]:
+        lines.append(f"- Recorded next action: {data['handoffNextAction']}")
+    lines.extend(
+        [
+            f"- Blocker: {data['blocker']}",
+            f"- Tasks file: {data['tasksFile']}",
+            f"- Handoff file: {data['handoffFile']}",
+        ]
+    )
+    return "\n".join(lines)
 
 
 def voice_handoff(
@@ -2471,8 +2747,9 @@ def voice_handoff(
         "Keep earlier handoffs as dated files when they are needed for history.\n"
     )
 
-    existing_tasks_text = tasks_file.read_text(encoding="utf-8")
-    existing_items, _ = parse_tasks(tasks_file)
+    with tasks_file.open(encoding="utf-8", newline="") as handle:
+        existing_tasks_text = handle.read()
+    existing_items, _ = markdown_docs.parse_tasks_text(existing_tasks_text)
     id_token = f"`{session_id}`"
     task_prefix = f"Voice handoff {id_token}:"
     matching_items = [item for item in existing_items if item["task"].startswith(task_prefix)]
@@ -2481,17 +2758,69 @@ def voice_handoff(
     if len(matching_items) == 1 and matching_items[0] != expected_item:
         raise ValueError(f"Conflicting task row already exists for voice session ID: {session_id}")
 
-    existing_handoff_text = handoff_file.read_text(encoding="utf-8")
+    with handoff_file.open(encoding="utf-8", newline="") as handle:
+        raw_existing_handoff = handle.read()
+    existing_handoff_text = raw_existing_handoff.replace("\r\n", "\n").replace("\r", "\n")
     existing_fields = _parse_handoff_text(existing_handoff_text)
     expected_fields = _parse_handoff_text(handoff_content)
     expected_result = expected_fields["Last verified result"]
     current_matches = existing_fields["Last verified result"] == expected_result
+
+    archived_projects, standalone_handoffs, _ = _scan_slug_voice_archive(root, slug, session_id)
+    archived_proj_matches = []
+    for proj_dir in archived_projects:
+        proj_items, _ = parse_tasks(proj_dir / "TASKS.md")
+        proj_matching = [item for item in proj_items if item["task"].startswith(task_prefix)]
+        if len(proj_matching) > 1:
+            raise ValueError(f"Duplicate task rows already exist for voice session ID: {session_id}")
+        proj_h_fields = parse_handoff(proj_dir / "HANDOFF.md")
+        proj_h_match = proj_h_fields if _handoff_matches_voice_id(proj_h_fields, session_id) else None
+        if proj_matching or proj_h_match is not None:
+            archived_proj_matches.append((proj_dir, proj_matching, proj_h_match))
+
+    if archived_proj_matches:
+        if len(archived_proj_matches) > 1 or matching_items or current_matches:
+            raise ValueError(
+                f"Conflicting archived project record already exists for voice session ID: {session_id}"
+            )
+        proj_dir, proj_matching, proj_h_match = archived_proj_matches[0]
+        if len(proj_matching) != 1 or proj_matching[0] != expected_item:
+            raise ValueError(
+                f"Conflicting archived project record already exists for voice session ID: {session_id}"
+            )
+        candidate_handoffs = []
+        if proj_h_match is not None:
+            candidate_handoffs.append((proj_dir / "HANDOFF.md", proj_h_match))
+        candidate_handoffs.extend(standalone_handoffs)
+        if not candidate_handoffs:
+            raise ValueError(
+                f"Conflicting archived project record already exists for voice session ID: {session_id}"
+            )
+        arch_h_path, arch_h_fields = candidate_handoffs[0]
+        for _, cand_fields in candidate_handoffs:
+            for key in HANDOFF_KEYS:
+                if key == "Date" and date_str is None:
+                    continue
+                if cand_fields[key] != expected_fields[key]:
+                    raise ValueError(
+                        f"Conflicting archived project record already exists for voice session ID: {session_id}"
+                    )
+        return {
+            "sessionId": session_id,
+            "project": slug,
+            "date": arch_h_fields["Date"],
+            "updated": False,
+            "tasksUpdated": False,
+            "handoffUpdated": False,
+            "archivedHandoff": str(standalone_handoffs[-1][0] if standalone_handoffs else arch_h_path),
+            "tasksFile": str(proj_dir / "TASKS.md"),
+            "handoffFile": str(arch_h_path),
+        }
+
     archived_path = None
     recorded_fields = existing_fields if current_matches else None
-    if not current_matches:
-        archived_match = _find_archived_voice_handoff(root, slug, expected_result)
-        if archived_match is not None:
-            archived_path, recorded_fields = archived_match
+    if not current_matches and standalone_handoffs:
+        archived_path, recorded_fields = standalone_handoffs[-1]
     if recorded_fields is not None:
         for key in HANDOFF_KEYS:
             if key == "Date" and date_str is None:
@@ -2513,12 +2842,12 @@ def voice_handoff(
         )
         if has_meaningful_handoff:
             archived_path, _ = _write_handoff_archive(
-                root, slug, existing_handoff_text, existing_fields
+                root, slug, raw_existing_handoff, existing_fields, newline=""
             )
 
     tasks_updated = False
     if updated_tasks_text is not None:
-        write_verified_text(tasks_file, updated_tasks_text, overwrite=True)
+        write_verified_text(tasks_file, updated_tasks_text, overwrite=True, newline="")
         tasks_updated = True
 
     handoff_updated = False
@@ -3025,6 +3354,16 @@ def main(argv=None):
     cli.add_argument("--evidence", help="override evidence string")
     cli.add_argument("--json", action="store_true")
 
+    cli = sub.add_parser(
+        "voice-lookup",
+        help="look up a verified voice handoff by durable ID across active projects and 90 Archive",
+    )
+    cli.add_argument("root", type=Path)
+    cli.add_argument("slug", nargs="?", help="optional project slug to scope lookup")
+    cli.add_argument("--id", dest="session_id", required=True, help="durable voice session ID (for example VH-YYYYMMDD-<hex>)")
+    cli.add_argument("--project", dest="projects", action="append", help="restrict lookup to selected project slug (repeatable)")
+    cli.add_argument("--json", action="store_true")
+
     cli = sub.add_parser("task-add", help="idempotently add a task row to a project's TASKS.md")
     cli.add_argument("root", type=Path)
     cli.add_argument("slug")
@@ -3518,6 +3857,20 @@ def main(argv=None):
                 print(f"Voice handoff recorded: {result['sessionId']} ({result['project']})")
             else:
                 print(f"Voice handoff already recorded: {result['sessionId']} ({result['project']})")
+        elif args.command == "voice-lookup":
+            result = voice_lookup(
+                root,
+                args.session_id,
+                slug=args.slug,
+                projects=args.projects,
+            )
+            if args.json:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            elif result["found"]:
+                print(format_voice_lookup_text(result))
+            else:
+                print(format_voice_lookup_text(result), file=sys.stderr)
+            return 0 if result["found"] else 1
         elif args.command == "task-add":
             result = task_add(
                 root,

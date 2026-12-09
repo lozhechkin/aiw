@@ -68,6 +68,7 @@ See [VOICE-HANDOFF.md](VOICE-HANDOFF.md).
 | Command | Mode | Purpose |
 | --- | --- | --- |
 | `voice-handoff` | Writes workspace | Idempotently record a voice-to-text handoff into `TASKS.md` and `HANDOFF.md` |
+| `voice-lookup` | Read-only | Look up and verify a recorded voice handoff by durable session ID across active projects and `90 Archive` |
 
 ## GitHub PRs and WP58 Inbox
 

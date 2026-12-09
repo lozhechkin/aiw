@@ -14,6 +14,12 @@ python3 aiworkspace.py voice-handoff "$workspace" demo \
   --json
 ```
 
+In a later text session, you can look up and verify any recorded voice handoff by its durable ID alone across active projects, rotated `90 Archive/<slug>/HANDOFF-*.md` files, and archived `90 Archive/<slug>/project-*` snapshots without modifying the workspace:
+
+```bash
+python3 aiworkspace.py voice-lookup "$workspace" --id VH-20261209-8d41c2f7 --json
+```
+
 If you are working from a client without shell access, follow the same rules manually:
 
 1. **Assign a durable voice session ID.**

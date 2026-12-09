@@ -423,7 +423,7 @@ def validate_deploy_record(data, expected_slug):
     return record
 
 
-def read_deploy_record(project_dir):
+def read_deploy_record(project_dir, expected_slug=None):
     record_file = project_dir / "DEPLOY.json"
     if record_file.is_symlink():
         raise ValueError(f"Expected a regular file: {record_file}")
@@ -435,7 +435,9 @@ def read_deploy_record(project_dir):
         raw = json.loads(record_file.read_text(encoding="utf-8"))
     except ValueError:
         raise ValueError(f"Invalid JSON in deploy record: {record_file}") from None
-    return validate_deploy_record(raw, project_dir.name)
+    return validate_deploy_record(
+        raw, project_dir.name if expected_slug is None else expected_slug
+    )
 
 
 def format_deploy_record(record):
