@@ -5,12 +5,14 @@ from contextlib import contextmanager
 import tempfile
 import argparse
 import datetime
+import errno
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import unicodedata
@@ -353,6 +355,40 @@ def lookup_checkout(root, slug):
     return Path(raw) if raw else None
 
 
+def remove_checkout(root, slug):
+    reg_path, explicit = _checkout_registry_location()
+    try:
+        if reg_path.is_symlink() or reg_path.parent.is_symlink():
+            raise ValueError(f"Checkout registry cannot use a symlink: {reg_path}")
+        if not reg_path.exists():
+            return False
+        if reg_path.resolve().is_relative_to(root.resolve()):
+            raise ValueError("Keep local state outside the synced workspace.")
+        require_directory(reg_path.parent)
+        with checkout_registry_lock(reg_path):
+            entries = _read_checkout_registry(strict=True)
+            key = _checkout_key(root, slug)
+            if key not in entries:
+                return False
+            del entries[key]
+            payload = json.dumps({
+                "schemaVersion": CHECKOUTS_SCHEMA_VERSION,
+                "checkouts": dict(sorted(entries.items())),
+            }, indent=2) + "\n"
+            with tempfile.NamedTemporaryFile(dir=reg_path.parent, delete=False) as tmp:
+                temp_path = Path(tmp.name)
+            try:
+                write_verified_text(temp_path, payload, overwrite=True)
+                temp_path.replace(reg_path)
+            finally:
+                temp_path.unlink(missing_ok=True)
+            return True
+    except OSError:
+        if explicit:
+            raise
+        return False
+
+
 def is_valid_checkout(destination, expected_github=None):
     if destination.is_symlink() or not destination.is_dir() or not shutil.which("git"):
         return False
@@ -508,6 +544,141 @@ def archive_handoff(root, slug, date_str=None):
     else:
         print(f"Handoff already archived: {candidate}")
     return candidate
+
+
+def _snapshot_project_tree(base_dir):
+    require_directory(base_dir)
+    dirs = []
+    files = {}
+    for current_root, dirnames, filenames in os.walk(base_dir, topdown=True, followlinks=False):
+        dirnames.sort()
+        filenames.sort()
+        current_path = Path(current_root)
+        for name in dirnames:
+            entry = current_path / name
+            st = os.lstat(entry)
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+                raise ValueError(f"Cannot archive project containing symlink or non-directory: {entry}")
+            dirs.append(entry.relative_to(base_dir).as_posix())
+        for name in filenames:
+            entry = current_path / name
+            st = os.lstat(entry)
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+                raise ValueError(f"Cannot archive project containing symlink or special file: {entry}")
+            digest = hashlib.sha256()
+            with entry.open("rb") as handle:
+                while True:
+                    chunk = handle.read(65536)
+                    if not chunk:
+                        break
+                    digest.update(chunk)
+            files[entry.relative_to(base_dir).as_posix()] = digest.hexdigest()
+    return sorted(dirs), files
+
+
+def _next_project_archive_destination(root, slug, chosen_date):
+    archive_parent = root / "90 Archive" / slug
+    if archive_parent.is_symlink():
+        raise ValueError(f"Expected a real directory: {archive_parent}")
+    if archive_parent.exists() and not archive_parent.is_dir():
+        raise ValueError(f"Expected a real directory: {archive_parent}")
+    seq = 1
+    while True:
+        suffix = "" if seq == 1 else f"-{seq}"
+        candidate = archive_parent / f"project-{chosen_date}{suffix}"
+        if candidate.is_symlink():
+            raise ValueError(f"Archive destination cannot be a symlink: {candidate}")
+        if not candidate.exists():
+            return archive_parent, candidate
+        seq += 1
+
+
+def _inspect_checkout_for_removal(root, slug):
+    reg_path, explicit = _checkout_registry_location()
+    if reg_path.is_symlink() or reg_path.parent.is_symlink():
+        raise ValueError(f"Checkout registry cannot use a symlink: {reg_path}")
+    if reg_path.exists():
+        if reg_path.resolve().is_relative_to(root.resolve()):
+            raise ValueError("Keep local state outside the synced workspace.")
+        require_directory(reg_path.parent)
+    entries = _read_checkout_registry(strict=explicit)
+    raw = entries.get(_checkout_key(root, slug))
+    return Path(raw) if raw else None
+
+
+def archive_project(root, slug, date_str=None, dry_run=False):
+    project_slug(slug)
+    chosen_date = validate_iso_date(date_str) if date_str is not None else datetime.date.today().isoformat()
+    _validate_workspace(root)
+    project = root / "10 Projects" / slug
+    if not project.exists() and not project.is_symlink():
+        raise ValueError(f"Project does not exist: {slug}")
+    require_directory(project)
+
+    before_dirs, before_files = _snapshot_project_tree(project)
+    archive_parent, destination = _next_project_archive_destination(root, slug, chosen_date)
+    active_matches = active_project(root) == slug
+    recorded_checkout = _inspect_checkout_for_removal(root, slug)
+
+    if dry_run:
+        return {
+            "project": slug,
+            "dryRun": True,
+            "archived": False,
+            "source": str(project),
+            "destination": str(destination),
+            "date": chosen_date,
+            "fileCount": len(before_files),
+            "directoryCount": len(before_dirs),
+            "willClearActiveProject": active_matches,
+            "willRemoveCheckoutEntry": recorded_checkout is not None,
+            "preservedCheckoutPath": str(recorded_checkout) if recorded_checkout else None,
+        }
+
+    archive_parent.mkdir(exist_ok=True)
+    require_directory(archive_parent)
+    try:
+        os.rename(project, destination)
+    except OSError as error:
+        if error.errno != errno.EXDEV:
+            raise
+        shutil.copytree(project, destination, symlinks=False)
+        copied_dirs, copied_files = _snapshot_project_tree(destination)
+        if copied_dirs != before_dirs or copied_files != before_files:
+            raise ValueError(f"Archive readback verification failed before removing source: {destination}")
+        shutil.rmtree(project)
+
+    if project.exists() or project.is_symlink():
+        raise ValueError(f"Source project directory still exists after archive: {project}")
+    after_dirs, after_files = _snapshot_project_tree(destination)
+    if after_dirs != before_dirs or after_files != before_files:
+        raise ValueError(f"Archive readback verification failed: {destination}")
+
+    cleared_active = False
+    if active_matches:
+        marker = root / "99 System" / "ACTIVE_PROJECT"
+        require_file(marker)
+        marker.unlink()
+        if marker.exists() or marker.is_symlink():
+            raise ValueError(f"Failed to clear active project marker: {marker}")
+        cleared_active = True
+
+    removed_checkout = remove_checkout(root, slug)
+    remaining_projects = _validate_workspace(root)
+    return {
+        "project": slug,
+        "dryRun": False,
+        "archived": True,
+        "source": str(project),
+        "destination": str(destination),
+        "date": chosen_date,
+        "fileCount": len(after_files),
+        "directoryCount": len(after_dirs),
+        "clearedActiveProject": cleared_active,
+        "checkoutRegistryRemoved": removed_checkout,
+        "preservedCheckoutPath": str(recorded_checkout) if recorded_checkout else None,
+        "remainingProjectCount": remaining_projects,
+    }
 
 
 def _probe_drive_candidate(path):
@@ -2699,6 +2870,13 @@ def main(argv=None):
     cli.add_argument("--date", help="ISO date YYYY-MM-DD for AGENTS.md backup filename")
     cli.add_argument("--json", action="store_true")
 
+    cli = sub.add_parser("project-archive", help="safely archive a project into 90 Archive and clean active/checkout pointers")
+    cli.add_argument("root", type=Path)
+    cli.add_argument("slug", help="explicit project slug in 10 Projects to archive")
+    cli.add_argument("--date", help="ISO date YYYY-MM-DD for the archive directory name")
+    cli.add_argument("--dry-run", action="store_true", help="preview the archive plan without modifying any files")
+    cli.add_argument("--json", action="store_true")
+
     cli = sub.add_parser("review-handoff", help="record verified GitHub PR evidence into a project's HANDOFF.md")
     cli.add_argument("root", type=Path)
     cli.add_argument("slug")
@@ -3109,6 +3287,26 @@ def main(argv=None):
                 print(f"Workspace upgraded ({len(result['appliedActions'])} action(s)).")
             else:
                 print("Workspace already up to date.")
+        elif args.command == "project-archive":
+            result = archive_project(
+                root,
+                args.slug,
+                date_str=args.date,
+                dry_run=args.dry_run,
+            )
+            if args.json:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            elif args.dry_run:
+                print(
+                    f"Project archive dry-run ({result['project']}): "
+                    f"{result['source']} -> {result['destination']} "
+                    f"({result['fileCount']} file(s), clearActive={result['willClearActiveProject']}, "
+                    f"removeCheckoutEntry={result['willRemoveCheckoutEntry']})"
+                )
+            else:
+                print(f"Project archived ({result['project']}): {result['destination']}")
+                if result["preservedCheckoutPath"]:
+                    print(f"Local Git checkout preserved on disk: {result['preservedCheckoutPath']}")
         elif args.command == "review-handoff":
             result = review_handoff(root, args.slug, args.number, args.repo, args.question)
             print(json.dumps(result, indent=2))
