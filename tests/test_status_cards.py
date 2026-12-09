@@ -164,6 +164,91 @@ class StatusCardsTests(unittest.TestCase):
         self.assertNotIn("excluded-proj", idx_md.stdout)
         self.assertNotIn(str(self.temp), idx_md.stdout)
 
+    def test_credentialed_urls_redacted_and_output_path_guards(self):
+        self.assertEqual(self.call("setup", self.root, "alpha").returncode, 0)
+        alpha_dir = self.root / "10 Projects" / "alpha"
+        (alpha_dir / "HANDOFF.md").write_text(
+            "# Latest handoff\n\n"
+            "- Date: 2026-12-09\n"
+            "- Last verified result: Checked staging feed.\n"
+            "- Evidence: Fetched https://deploy_user:secret_token_99@internal.example.com/status\n"
+            "- Decisions: Keep credentials out of shareable summaries.\n"
+            "- Open questions or blockers: Rotate https://token_abc@git.example.com/org/repo\n"
+            "- Next action: Publish sanitized card.\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            self.call(
+                "task-add", self.root, "alpha",
+                "--task", "Audit https://bot:pass123@ci.example.com/job/1",
+                "--owner", "Owner",
+                "--evidence", "Log",
+                "--status", "Open",
+                "--next-action", "Remove inline token",
+            ).returncode,
+            0,
+        )
+
+        card_res = self.call("status-card", self.root, "alpha", "--json")
+        self.assertEqual(card_res.returncode, 0, card_res.stderr)
+        self.assertNotIn("secret_token_99", card_res.stdout)
+        self.assertNotIn("token_abc", card_res.stdout)
+        self.assertNotIn("pass123", card_res.stdout)
+        card_data = json.loads(card_res.stdout)
+        self.assertEqual(card_data["evidence"], "[credentialed URL omitted]")
+        self.assertEqual(card_data["blocker"], "[credentialed URL omitted]")
+        self.assertEqual(card_data["openWork"][0]["task"], "[credentialed URL omitted]")
+
+        idx_res = self.call("status-index", self.root, "--project", "alpha", "--observed-at", "2026-12-09")
+        self.assertEqual(idx_res.returncode, 0, idx_res.stderr)
+        self.assertNotIn("token_abc", idx_res.stdout)
+        self.assertIn("[credentialed URL omitted]", idx_res.stdout)
+
+        # Missing project slug gives clean error
+        missing_proj = self.call("status-card", self.root, "nonexistent")
+        self.assertEqual(missing_proj.returncode, 1)
+        self.assertIn("Project does not exist: nonexistent", missing_proj.stderr)
+
+        # --output idempotency, CRLF normalization, and symlink/directory rejection
+        out_dir = self.temp / "cards-out"
+        out_dir.mkdir()
+        card_file = out_dir / "alpha.md"
+        self.assertEqual(self.call("status-card", self.root, "alpha", "--output", card_file).returncode, 0)
+        mtime1 = card_file.stat().st_mtime_ns
+        self.assertEqual(self.call("status-card", self.root, "alpha", "--output", card_file).returncode, 0)
+        self.assertEqual(card_file.stat().st_mtime_ns, mtime1)
+
+        # CRLF drift in existing output file is rewritten back to LF
+        lf_bytes = card_file.read_bytes()
+        card_file.write_bytes(lf_bytes.replace(b"\n", b"\r\n"))
+        self.assertEqual(self.call("status-card", self.root, "alpha", "--output", card_file).returncode, 0)
+        self.assertEqual(card_file.read_bytes(), lf_bytes)
+
+        # Symlink pointing to an already-matching file is still rejected on both status-card and status-index
+        sym_card = out_dir / "sym-alpha.md"
+        sym_card.symlink_to(card_file)
+        sym_card_res = self.call("status-card", self.root, "alpha", "--output", sym_card)
+        self.assertEqual(sym_card_res.returncode, 1)
+        self.assertIn("symlink", sym_card_res.stderr.lower())
+
+        idx_file = out_dir / "index.md"
+        self.assertEqual(
+            self.call("status-index", self.root, "--project", "alpha", "--observed-at", "2026-12-09", "--output", idx_file).returncode,
+            0,
+        )
+        sym_idx = out_dir / "sym-index.md"
+        sym_idx.symlink_to(idx_file)
+        sym_idx_res = self.call(
+            "status-index", self.root, "--project", "alpha", "--observed-at", "2026-12-09", "--output", sym_idx
+        )
+        self.assertEqual(sym_idx_res.returncode, 1)
+        self.assertIn("symlink", sym_idx_res.stderr.lower())
+
+        # Directory passed to --output fails cleanly without traceback
+        dir_out_res = self.call("status-card", self.root, "alpha", "--output", out_dir)
+        self.assertEqual(dir_out_res.returncode, 1)
+        self.assertIn("regular file", dir_out_res.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

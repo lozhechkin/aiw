@@ -150,6 +150,81 @@ class PortableSkillsTests(unittest.TestCase):
             mirror_text,
         )
 
+    def test_manifest_skills_consistency_install_state_and_output_guards(self):
+        src_root = self.temp / "src-guards"
+        skill_dir = self._make_synthetic_skill(src_root, "v1")
+        bundle = self.temp / "bundle"
+        self.assertEqual(
+            self.call("skills-bundle", "--skill-dir", skill_dir, "--output", bundle, "--revision", "r1").returncode,
+            0,
+        )
+
+        # Omitting a resource from manifest["skills"] while keeping manifest["files"] intact must be rejected
+        manifest_file = bundle / "manifest.json"
+        original_manifest_bytes = manifest_file.read_bytes()
+        tampered = json.loads(original_manifest_bytes.decode("utf-8"))
+        tampered["skills"][0]["files"] = ["synthetic-handoff-skill/SKILL.md"]
+        manifest_file.write_text(json.dumps(tampered, indent=2) + "\n", encoding="utf-8")
+
+        bad_mirror = self.call("skills-mirror", bundle)
+        self.assertEqual(bad_mirror.returncode, 1)
+        self.assertIn("skills list does not match files map", bad_mirror.stderr)
+
+        bad_install = self.call("skills-install", bundle, self.temp / "unused-target")
+        self.assertEqual(bad_install.returncode, 1)
+        self.assertIn("skills list does not match files map", bad_install.stderr)
+
+        # Restore valid manifest
+        manifest_file.write_bytes(original_manifest_bytes)
+
+        # Symlinked parent directory for install target is rejected
+        real_parent = self.temp / "real-parent"
+        real_parent.mkdir()
+        sym_parent = self.temp / "sym-parent"
+        sym_parent.symlink_to(real_parent)
+        sym_res = self.call("skills-install", bundle, sym_parent / "skills")
+        self.assertEqual(sym_res.returncode, 1)
+        self.assertIn("symlink", sym_res.stderr.lower())
+
+        # Non-directory intermediate path in target is rejected even during --dry-run
+        blocked_target = self.temp / "blocked-target"
+        blocked_target.mkdir()
+        (blocked_target / "synthetic-handoff-skill").write_text("blocking file\n", encoding="utf-8")
+        dry_blocked = self.call("skills-install", bundle, blocked_target, "--dry-run")
+        self.assertEqual(dry_blocked.returncode, 1)
+        self.assertIn("not a directory", dry_blocked.stderr)
+
+        # Corrupted .aiwa-skills-state.json is rejected cleanly
+        clean_target = self.temp / "clean-target"
+        self.assertEqual(self.call("skills-install", bundle, clean_target).returncode, 0)
+        (clean_target / ".aiwa-skills-state.json").write_text(
+            json.dumps({
+                "schemaVersion": 1,
+                "revision": "r1",
+                "bundleDigest": "a" * 64,
+                "installedFiles": {"synthetic-handoff-skill/SKILL.md": "not-a-sha256"},
+            }),
+            encoding="utf-8",
+        )
+        bad_state = self.call("skills-install", bundle, clean_target)
+        self.assertEqual(bad_state.returncode, 1)
+        self.assertIn("Unsupported install state format", bad_state.stderr)
+
+        # skills-mirror --output rejects directory and symlink targets
+        existing_dir = self.temp / "mirror-as-dir"
+        existing_dir.mkdir()
+        dir_mirror = self.call("skills-mirror", bundle, "--output", existing_dir)
+        self.assertEqual(dir_mirror.returncode, 1)
+        self.assertIn("regular file", dir_mirror.stderr)
+
+        real_mirror = self.temp / "real-mirror.md"
+        self.assertEqual(self.call("skills-mirror", bundle, "--output", real_mirror).returncode, 0)
+        sym_mirror = self.temp / "sym-mirror.md"
+        sym_mirror.symlink_to(real_mirror)
+        sym_out = self.call("skills-mirror", bundle, "--output", sym_mirror)
+        self.assertEqual(sym_out.returncode, 1)
+        self.assertIn("symlink", sym_out.stderr.lower())
+
 
 if __name__ == "__main__":
     unittest.main()
