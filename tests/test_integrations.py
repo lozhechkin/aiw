@@ -213,6 +213,32 @@ class GitHubTests(unittest.TestCase):
         self.assertIn("permission or authentication failed", second_repo["error"])
         self.assertEqual(second_repo["projects"], ["secret-proj"])
 
+    def test_pull_request_queue_stops_at_max_limit(self):
+        def fake_gh(cmd, *args, **kwargs):
+            limit_idx = cmd.index("--limit") + 1
+            limit = int(cmd[limit_idx])
+            items = [
+                {
+                    "number": i + 1,
+                    "title": f"PR {i + 1}",
+                    "url": f"https://github.com/example/huge/pull/{i + 1}",
+                    "state": "OPEN",
+                    "isDraft": False,
+                    "mergeable": "MERGEABLE",
+                    "headRefOid": "a" * 40,
+                    "statusCheckRollup": [],
+                }
+                for i in range(limit)
+            ]
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(items), "")
+
+        with patch.object(integrations.subprocess, "run", side_effect=fake_gh) as gh_run:
+            entry = integrations.repository_pull_requests("example/huge")
+        self.assertFalse(entry["ok"])
+        self.assertIn(str(integrations.MAX_PR_QUEUE_LIMIT), entry["error"])
+        self.assertEqual(entry["pullRequests"], [])
+        self.assertLessEqual(gh_run.call_count, 5)
+
 
 if __name__ == "__main__":
     unittest.main()
