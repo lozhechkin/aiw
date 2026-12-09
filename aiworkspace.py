@@ -17,6 +17,7 @@ import unicodedata
 
 import deploy
 import integrations
+import skills_bundle
 
 VERSION = "0.4.0"
 PROJECT_SCHEMA_VERSION = 1
@@ -2308,6 +2309,23 @@ def main(argv=None):
     cli.add_argument("--date", help="ISO date YYYY-MM-DD")
     cli.add_argument("--json", action="store_true")
 
+    cli = sub.add_parser("skills-bundle", help="build a deterministic portable skills bundle with SHA-256 manifest")
+    cli.add_argument("--skill-dir", dest="skill_dirs", action="append", type=Path, required=True, help="skill directory containing SKILL.md (repeatable)")
+    cli.add_argument("--output", type=Path, required=True, help="destination directory for the portable bundle")
+    cli.add_argument("--revision", default="unversioned", help="source revision label recorded in manifest.json")
+    cli.add_argument("--json", action="store_true")
+
+    cli = sub.add_parser("skills-install", help="install or update a verified portable skills bundle locally with preview and conflict preservation")
+    cli.add_argument("bundle", type=Path, help="portable skills bundle directory")
+    cli.add_argument("target", type=Path, help="local installation directory")
+    cli.add_argument("--dry-run", action="store_true", help="preview planned changes without writing")
+    cli.add_argument("--json", action="store_true")
+
+    cli = sub.add_parser("skills-mirror", help="generate a deterministic single-file Markdown mirror of a verified skills bundle")
+    cli.add_argument("bundle", type=Path, help="portable skills bundle directory")
+    cli.add_argument("--output", type=Path, help="optional output path for the Markdown mirror")
+    cli.add_argument("--json", action="store_true")
+
     args = parser.parse_args(argv)
     try:
         if args.command == "docs-read":
@@ -2360,6 +2378,49 @@ def main(argv=None):
                 print(json.dumps(inbox, indent=2, ensure_ascii=False))
             else:
                 print(format_inbox_text(inbox))
+            return 0
+        if args.command == "skills-bundle":
+            manifest = skills_bundle.build_skills_bundle(
+                [p.expanduser() for p in args.skill_dirs],
+                args.output.expanduser(),
+                revision=args.revision,
+            )
+            if args.json:
+                print(json.dumps(manifest, indent=2, ensure_ascii=False))
+            else:
+                print(f"Skills bundle built: {manifest['bundleDigest']} ({len(manifest['files'])} file(s))")
+            return 0
+        if args.command == "skills-install":
+            result = skills_bundle.install_skills_bundle(
+                args.bundle.expanduser(),
+                args.target.expanduser(),
+                dry_run=args.dry_run,
+            )
+            if args.json:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            elif args.dry_run:
+                print(
+                    f"Skills install dry-run: install={len(result['installed'])} "
+                    f"update={len(result['updatedFiles'])} unchanged={len(result['unchanged'])} "
+                    f"preserved={len(result['preserved'])}"
+                )
+            elif result["updated"]:
+                print(f"Skills bundle installed ({len(result['writtenFiles'])} file(s) written).")
+            else:
+                print("Skills installation already up to date.")
+            return 0
+        if args.command == "skills-mirror":
+            meta, markdown = skills_bundle.render_skills_mirror(args.bundle.expanduser())
+            if args.output is not None:
+                target = args.output.expanduser()
+                if target.is_symlink():
+                    raise ValueError(f"Refusing to write through a symlink: {target}")
+                if not target.exists() or target.read_text(encoding="utf-8") != markdown:
+                    write_verified_text(target, markdown, overwrite=True)
+            if args.json:
+                print(json.dumps(meta, indent=2, ensure_ascii=False))
+            else:
+                print(markdown, end="")
             return 0
         if args.command == "discover-drive":
             drives = discover_drive_paths(args.search_root.expanduser() if args.search_root else None)
