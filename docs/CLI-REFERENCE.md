@@ -14,7 +14,7 @@ See [QUICKSTART.md](QUICKSTART.md), [ONBOARDING.md](ONBOARDING.md), and [ARCHITE
 | `setup` | Writes workspace | Initialize a workspace and create or reuse one project in a single guided step |
 | `new` | Writes workspace | Create a project under `10 Projects/<slug>/` without replacing existing files |
 | `check` | Read-only | Validate workspace layout, project metadata, and active-project pointers |
-| `doctor` | Read-only | Diagnose local Python, Git, GitHub CLI, checkout, and Drive setup |
+| `doctor` | Read-only | Check workspace layout, checkout and deployment state, Git availability, and optional Drive discovery or GitHub remote access. Use `--hints` for suggested repairs or `--json` for the structured diagnostic report |
 | `discover-drive` | Read-only | Discover local Google Drive for desktop mount paths |
 | `select` | Writes workspace | Record the default active project in `99 System/ACTIVE_PROJECT` |
 | `upgrade` | Writes workspace or previews with `--dry-run` | Upgrade an existing workspace layout without overwriting user project files |
