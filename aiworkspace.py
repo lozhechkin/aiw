@@ -893,6 +893,41 @@ def workspace_summary(root):
     }
 
 
+def format_inbox_text(data):
+    lines = [
+        f"Handoff inbox ({data['repository']} -> {data['receiver']}): "
+        f"pending={data['pendingCount']} acknowledged={data['acknowledgedCount']} completed={data['completedCount']}"
+    ]
+    if not data["handoffs"]:
+        lines.append("- None.")
+    for item in data["handoffs"]:
+        lines.append(
+            f"- PR #{item['number']} [{item['status']}] ({item['headSha']}): {item['title']} ({item['url']})"
+        )
+        for receipt in item["unverifiedResultComments"]:
+            lines.append(f"  Unverified RESULT {receipt['resultCommitSha']}: {receipt['error']}")
+    return "\n".join(lines)
+
+
+def resolve_inbox_repository(repo=None, workspace=None, project_slug_arg=None):
+    if repo is not None and workspace is not None:
+        raise ValueError("Pass either --repo or --workspace, not both.")
+    if repo is not None:
+        return owner_repo_slug(repo)
+    if workspace is None:
+        raise ValueError("Pass --repo owner/repository or --workspace <root> [--project <slug>].")
+    _validate_workspace(workspace)
+    slug = project_slug(project_slug_arg) if project_slug_arg is not None else active_project(workspace)
+    if slug is None:
+        raise ValueError("--workspace requires --project or an active project in 99 System/ACTIVE_PROJECT.")
+    project = workspace / "10 Projects" / slug
+    if not project.exists():
+        raise ValueError(f"Project does not exist: {slug}")
+    require_directory(project)
+    url = repository_url(project)
+    return url[len("https://github.com/"):]
+
+
 def format_summary_text(data):
     lines = [f"Workspace summary ({data['projectCount']} project(s))"]
     if data["activeProject"]:
@@ -1975,6 +2010,17 @@ def main(argv=None):
     cli.add_argument("root", nargs="?", type=Path, help="optional workspace root to scan linked repositories")
     cli.add_argument("--repo", action="append", default=[], help="explicit owner/repository target (repeatable)")
 
+    cli = sub.add_parser("inbox-check", help="read-only discovery of WP58 inter-assistant handoff PRs and receipts")
+    cli.add_argument("--repo", help="GitHub owner/repository")
+    cli.add_argument("--workspace", type=Path, help="workspace root to resolve repository from a linked project")
+    cli.add_argument("--project", help="project slug inside --workspace (defaults to 99 System/ACTIVE_PROJECT)")
+    cli.add_argument("--sender", required=True, help="approved sender GitHub login")
+    cli.add_argument("--receiver", required=True, help="designated receiver name in '[handoff to RECEIVER] '")
+    cli.add_argument("--receiver-login", help="approved receiver GitHub login for receipts (defaults to --sender)")
+    cli.add_argument("--base", default="main", help="approved base branch (default: main)")
+    cli.add_argument("--pending-only", action="store_true", help="only include handoffs without a verified WP58 RESULT")
+    cli.add_argument("--json", action="store_true")
+
     cli = sub.add_parser("summary", help="summarize tasks, handoffs, and checkouts across projects")
     cli.add_argument("root", type=Path)
     cli.add_argument("--json", action="store_true")
@@ -2086,6 +2132,29 @@ def main(argv=None):
             queue = integrations.pull_request_queue(targets)
             print(json.dumps(queue, indent=2))
             return 0 if queue["complete"] else 1
+        if args.command == "inbox-check":
+            target_repo = resolve_inbox_repository(
+                repo=args.repo,
+                workspace=args.workspace.expanduser() if args.workspace else None,
+                project_slug_arg=args.project,
+            )
+            inbox = integrations.handoff_inbox(
+                target_repo,
+                sender=args.sender,
+                receiver=args.receiver,
+                base_branch=args.base,
+                receiver_login=args.receiver_login,
+            )
+            if args.pending_only:
+                inbox = dict(
+                    inbox,
+                    handoffs=[item for item in inbox["handoffs"] if item["status"] != "completed"],
+                )
+            if args.json:
+                print(json.dumps(inbox, indent=2, ensure_ascii=False))
+            else:
+                print(format_inbox_text(inbox))
+            return 0
         if args.command == "discover-drive":
             drives = discover_drive_paths(args.search_root.expanduser() if args.search_root else None)
             if args.json:

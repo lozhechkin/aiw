@@ -4,12 +4,19 @@ import json
 import os
 import re
 import subprocess
+import unicodedata
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 DOCS_API = "https://docs.googleapis.com/v1/documents/"
 DOC_ID = re.compile(r"[a-zA-Z0-9_-]{1,200}", re.ASCII)
 TAB_ID = re.compile(r"[a-zA-Z0-9_.-]{1,200}", re.ASCII)
+OWNER_REPO_RE = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", re.ASCII)
+GITHUB_LOGIN_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?", re.ASCII)
+RECEIVER_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}", re.ASCII)
+COMMIT_SHA_RE = re.compile(r"[0-9a-f]{40}", re.ASCII)
+WP58_ACK_RE = re.compile(r"WP58 ACK ([0-9a-f]{40})", re.ASCII)
+WP58_RESULT_RE = re.compile(r"WP58 RESULT ([0-9a-f]{40}) ([0-9a-f]{40})", re.ASCII)
 PR_FIELDS = "number,url,state,isDraft,mergeable,headRefOid,statusCheckRollup"
 PR_QUEUE_FIELDS = "number,title,url,state,isDraft,mergeable,headRefOid,statusCheckRollup"
 MAX_PR_QUEUE_LIMIT = 1000
@@ -423,4 +430,210 @@ def pull_request_queue(repository_projects):
     return {
         "complete": all(entry["ok"] for entry in entries),
         "repositories": entries,
+    }
+
+
+def _decode_paginated_json_arrays(raw_text):
+    decoder = json.JSONDecoder()
+    items = []
+    pos = 0
+    length = len(raw_text)
+    while pos < length:
+        while pos < length and raw_text[pos].isspace():
+            pos += 1
+        if pos >= length:
+            break
+        page, next_pos = decoder.raw_decode(raw_text, pos)
+        if not isinstance(page, list):
+            raise ValueError("Expected JSON array page from GitHub API.")
+        items.extend(page)
+        pos = next_pos
+    return items
+
+
+def _gh_api_paginated(endpoint, action, target):
+    try:
+        result = subprocess.run(
+            ["gh", "api", "--paginate", endpoint],
+            capture_output=True, text=True, timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise ValueError("GitHub CLI is unavailable or timed out.") from None
+    if result.returncode:
+        raise ValueError(_classify_gh_error(result.stderr, action, target))
+    try:
+        return _decode_paginated_json_arrays(result.stdout)
+    except (ValueError, TypeError):
+        raise ValueError(f"GitHub API returned invalid JSON when trying to {action} {target}.") from None
+
+
+def _result_commit_error(repository, sha):
+    endpoint = f"repos/{repository}/git/commits/{sha}"
+    try:
+        reply = subprocess.run(["gh", "api", endpoint], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return "GitHub CLI is unavailable or timed out."
+    if reply.returncode:
+        return _classify_gh_error(reply.stderr, "verify result commit in", repository)
+    try:
+        commit = json.loads(reply.stdout)
+    except ValueError:
+        commit = None
+    if not isinstance(commit, dict) or commit.get("sha") != sha:
+        return "GitHub did not return the requested result commit."
+    return None
+
+
+def _parse_wp58_receipt(body):
+    if not isinstance(body, str):
+        return None
+    if body.endswith("\r\n"):
+        line = body[:-2]
+    elif body.endswith("\n"):
+        line = body[:-1]
+    else:
+        line = body
+    if any(unicodedata.category(c) in {"Cc", "Zl", "Zp", "Cs"} for c in line):
+        return None
+    ack = WP58_ACK_RE.fullmatch(line)
+    if ack:
+        return "ACK", ack.group(1), None
+    result = WP58_RESULT_RE.fullmatch(line)
+    if result:
+        return "RESULT", result.group(1), result.group(2)
+    return None
+
+
+def _validate_branch_name(value):
+    if (
+        not isinstance(value, str)
+        or not value
+        or value.startswith("-")
+        or ".." in value
+        or any(c.isspace() or unicodedata.category(c) in {"Cc", "Zl", "Zp", "Cs"} for c in value)
+    ):
+        raise ValueError("Supply a valid Git base branch name without whitespace or control characters.")
+    return value
+
+
+def handoff_inbox(repository, sender, receiver, base_branch="main", receiver_login=None):
+    if (
+        not isinstance(repository, str)
+        or not OWNER_REPO_RE.fullmatch(repository)
+        or repository.rsplit("/", 1)[1] in (".", "..", ".git")
+    ):
+        raise ValueError("Use owner/repository without credentials, query, or fragment.")
+    if not isinstance(sender, str) or not GITHUB_LOGIN_RE.fullmatch(sender):
+        raise ValueError("Supply a valid GitHub sender login.")
+    if not isinstance(receiver, str) or not RECEIVER_NAME_RE.fullmatch(receiver):
+        raise ValueError("Supply a valid handoff receiver name.")
+    effective_receiver_login = sender if receiver_login is None else receiver_login
+    if not isinstance(effective_receiver_login, str) or not GITHUB_LOGIN_RE.fullmatch(effective_receiver_login):
+        raise ValueError("Supply a valid GitHub receiver login.")
+    _validate_branch_name(base_branch)
+
+    prefix = f"[handoff to {receiver}] "
+    pulls = _gh_api_paginated(
+        f"repos/{repository}/pulls?state=all&per_page=100",
+        "read handoff PRs in",
+        repository,
+    )
+    matched = []
+    for pr in pulls:
+        if not isinstance(pr, dict):
+            continue
+        user = pr.get("user") if isinstance(pr.get("user"), dict) else {}
+        base = pr.get("base") if isinstance(pr.get("base"), dict) else {}
+        head = pr.get("head") if isinstance(pr.get("head"), dict) else {}
+        base_repo = base.get("repo") if isinstance(base.get("repo"), dict) else {}
+        head_repo = head.get("repo") if isinstance(head.get("repo"), dict) else {}
+        title = pr.get("title")
+        if (
+            user.get("login") != sender
+            or base.get("ref") != base_branch
+            or base_repo.get("full_name") != repository
+            or head_repo.get("full_name") != repository
+            or not isinstance(title, str)
+            or not title.startswith(prefix)
+        ):
+            continue
+        number = pr.get("number")
+        head_sha = head.get("sha")
+        if type(number) is not int or number < 1 or not isinstance(head_sha, str) or not COMMIT_SHA_RE.fullmatch(head_sha):
+            raise ValueError(f"GitHub returned invalid handoff PR metadata in {repository}.")
+        matched.append({
+            "number": number,
+            "title": title,
+            "url": pr.get("html_url") or f"https://github.com/{repository}/pull/{number}",
+            "state": pr.get("state") or "unknown",
+            "merged": bool(pr.get("merged_at")),
+            "headRef": head.get("ref") or "",
+            "headSha": head_sha,
+        })
+
+    matched.sort(key=lambda item: item["number"])
+    handoffs = []
+    counts = {"pending": 0, "acknowledged": 0, "completed": 0}
+    for item in matched:
+        comments = _gh_api_paginated(
+            f"repos/{repository}/issues/{item['number']}/comments?per_page=100",
+            f"read comments on PR #{item['number']} in",
+            repository,
+        )
+        ack_comments = []
+        result_comments = []
+        unverified_results = []
+        for comment in comments:
+            if not isinstance(comment, dict):
+                continue
+            author = (comment.get("user") or {}).get("login")
+            if author != effective_receiver_login:
+                continue
+            parsed = _parse_wp58_receipt(comment.get("body"))
+            if parsed is None:
+                continue
+            kind, receipt_head, result_sha = parsed
+            if receipt_head != item["headSha"]:
+                continue
+            entry = {
+                "id": comment.get("id"),
+                "url": comment.get("html_url"),
+                "createdAt": comment.get("created_at"),
+            }
+            if kind == "ACK":
+                ack_comments.append(entry)
+            else:
+                entry["resultCommitSha"] = result_sha
+                error = _result_commit_error(repository, result_sha)
+                if error:
+                    entry["error"] = error
+                    unverified_results.append(entry)
+                else:
+                    result_comments.append(entry)
+        if result_comments:
+            status = "completed"
+        elif ack_comments:
+            status = "acknowledged"
+        else:
+            status = "pending"
+        counts[status] += 1
+        record = dict(item)
+        record.update({
+            "status": status,
+            "ackComments": ack_comments,
+            "resultComments": result_comments,
+            "unverifiedResultComments": unverified_results,
+        })
+        handoffs.append(record)
+
+    return {
+        "repository": repository,
+        "sender": sender,
+        "receiver": receiver,
+        "receiverLogin": effective_receiver_login,
+        "baseBranch": base_branch,
+        "pendingCount": counts["pending"],
+        "acknowledgedCount": counts["acknowledged"],
+        "completedCount": counts["completed"],
+        "handoffs": handoffs,
     }
