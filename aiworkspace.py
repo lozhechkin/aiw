@@ -889,6 +889,8 @@ def _doctor_repair_hints(failures, warnings):
                 hint = "Re-run the interrupted deploy command with the same source build to complete handoff recovery."
             elif "git is required" in low or "git unavailable" in low:
                 hint = "Install Git and confirm 'git --version' succeeds before enabling GitHub workflows."
+            elif "sync folder permission" in low or "cannot list search root" in low:
+                hint = "Confirm the sync client (Google Drive, iCloud, OneDrive, Dropbox, or Syncthing) is running and the folder is readable, then re-run 'discover-sync --search-root <dir>'."
             elif "drive folder permission" in low or "mount failure" in low:
                 hint = "Confirm Google Drive for desktop is signed in and mounted locally, then re-run 'discover-drive'."
             elif "handoff pending verified result" in low:
@@ -906,7 +908,8 @@ def _doctor_repair_hints(failures, warnings):
 
 def doctor(root, workspace_parent, require_git=False, discover_drive=False,
            drive_search_root=None, github=None, check_remote=False,
-           return_report=False, include_hints=False):
+           return_report=False, include_hints=False,
+           sync_search_root=None, sync_providers=None):
     failures = []
     warnings = []
     messages = []
@@ -983,6 +986,28 @@ def doctor(root, workspace_parent, require_git=False, discover_drive=False,
                     emit(f"Drive path available: {entry['path']}")
                 else:
                     failures.append(f"{entry['error']} Path: {entry['path']}")
+        except (OSError, ValueError) as error:
+            failures.append(str(error))
+    if sync_providers and sync_search_root is None:
+        failures.append("--sync-provider requires --sync-search-root.")
+    if sync_search_root is not None:
+        try:
+            folders = workspace_ops.discover_sync_folders(
+                search_root=sync_search_root,
+                providers=sync_providers,
+            )
+            if not folders:
+                emit("No local synced folders detected.")
+            for entry in folders:
+                if entry["accessible"]:
+                    ws_note = (
+                        f" (workspaces: {len(entry['workspaceCandidates'])})"
+                        if entry["workspaceCandidates"]
+                        else ""
+                    )
+                    emit(f"Sync folder available [{entry['provider']}]: {entry['path']}{ws_note}")
+                else:
+                    failures.append(f"[{entry['provider']}] {entry['error']} Path: {entry['path']}")
         except (OSError, ValueError) as error:
             failures.append(str(error))
     if check_remote and github is None:
@@ -1085,12 +1110,35 @@ def collect_repository_targets(root=None, explicit_repos=None):
     return mapping
 
 
-def workspace_summary(root):
-    _validate_workspace(root)
-    selected = active_project(root)
+def workspace_summary(root, *, selected_slugs=None):
+    if selected_slugs is None:
+        _validate_workspace(root)
+        selected = active_project(root)
+        project_dirs = list(iter_project_dirs(root))
+    else:
+        workspace_ops._check_path_ancestors(root)
+        _validate_workspace_layout(root)
+        marker = root / "99 System" / "ACTIVE_PROJECT"
+        selected = None
+        if marker.exists() or marker.is_symlink():
+            require_file(marker)
+            candidate_slug = project_slug(marker.read_text(encoding="utf-8").strip())
+            if candidate_slug in selected_slugs:
+                selected = candidate_slug
+        project_dirs = []
+        for slug in sorted(selected_slugs):
+            project_slug(slug)
+            proj_dir = root / "10 Projects" / slug
+            workspace_ops._check_path_ancestors(proj_dir)
+            require_directory(proj_dir)
+            for name in PROJECT_FILES:
+                require_file(proj_dir / name)
+            project_repository(proj_dir)
+            deploy.read_deploy_record(proj_dir)
+            project_dirs.append(proj_dir)
     projects_data = []
     totals = {"open": 0, "in_progress": 0, "in_review": 0, "done": 0, "other": 0}
-    for project in iter_project_dirs(root):
+    for project in project_dirs:
         tasks, counts = parse_tasks(project / "TASKS.md")
         for key in totals:
             totals[key] += counts[key]
@@ -2983,6 +3031,37 @@ def render_report_markdown(report_data):
             f"in_review={counts['in_review']}, done={counts['done']} | "
             f"last: {last} | next: {next_step}"
         )
+    rollup = report_data.get("milestoneRollup")
+    if rollup is not None:
+        lines.extend([
+            "",
+            "## Milestones and dependencies",
+            "",
+            "| Milestone | Status | Projects | Blocked | Open tasks | Done tasks |",
+            "| --- | --- | --- | --- | --- | --- |",
+        ])
+        for item in rollup["milestones"]:
+            lines.append(
+                f"| `{item['milestone']}` | {item['status']} | {item['projectCount']} | "
+                f"{item['blockedProjects']} | {item['openTasks']} | {item['doneTasks']} |"
+            )
+        for item in rollup["milestones"]:
+            for proj in item["projects"]:
+                notes = []
+                if proj["dependsOn"]:
+                    notes.append("depends on " + ", ".join(f"`{dep}`" for dep in proj["dependsOn"]))
+                if proj["blockedBy"]:
+                    notes.append("blocked by " + ", ".join(f"`{dep}`" for dep in proj["blockedBy"]))
+                if proj["missingDependencies"]:
+                    notes.append("missing " + ", ".join(f"`{dep}`" for dep in proj["missingDependencies"]))
+                if proj["inCycle"]:
+                    notes.append("in dependency cycle")
+                if notes:
+                    lines.append(
+                        f"- `{proj['slug']}` (`{item['milestone']}`, {proj['state']}): {'; '.join(notes)}"
+                    )
+        for cyc in rollup["dependencyCycles"]:
+            lines.append(f"- Cycle: `{' -> '.join(cyc)}`")
     if report_data["pullRequestQueue"] is not None:
         lines.extend(["", "## Pull request queue"])
         for entry in report_data["pullRequestQueue"]["repositories"]:
@@ -3011,11 +3090,97 @@ def render_report_markdown(report_data):
     return "\n".join(lines) + "\n"
 
 
-def scheduled_report(root, include_github=False, write_inbox=False, output_path=None, date_str=None):
+def scheduled_report(
+    root,
+    include_github=False,
+    write_inbox=False,
+    output_path=None,
+    date_str=None,
+    *,
+    projects=None,
+    scope_path=None,
+    milestone=None,
+):
+    if (projects is not None) != (scope_path is not None):
+        raise ValueError("Pass --project and --scope together when scoping a report.")
+    if milestone is not None and scope_path is None:
+        raise ValueError("--milestone requires --project and --scope.")
     report_date = validate_iso_date(date_str) if date_str is not None else datetime.date.today().isoformat()
-    summary = workspace_summary(root)
-    verified = [f"Workspace layout valid ({summary['projectCount']} project(s))."]
+    milestone_rollup = None
+    selected_slugs = None
+    scope = None
+    if scope_path is not None:
+        workspace_ops._check_path_ancestors(root)
+        _validate_workspace_layout(root)
+        scope = workspace_ops.read_project_scope(scope_path, root=root)
+        milestone_rollup = workspace_ops.build_milestone_rollup(
+            root,
+            projects=projects,
+            scope=scope,
+            milestone_filter=milestone,
+        )
+        for authorized_slug in dict.fromkeys(projects):
+            proj_dir = root / "10 Projects" / authorized_slug
+            for name in PROJECT_FILES:
+                require_file(proj_dir / name)
+            project_repository(proj_dir)
+            deploy.read_deploy_record(proj_dir)
+        selected_slugs = {
+            proj["slug"]
+            for m in milestone_rollup["milestones"]
+            for proj in m["projects"]
+        }
+    is_scoped = milestone_rollup is not None
+    summary = workspace_summary(root, selected_slugs=selected_slugs)
+    if is_scoped:
+        for proj in summary["projects"]:
+            slug = proj["slug"]
+            proj["checkout"]["path"] = None
+            proj["handoff"] = {
+                key: status_cards.shareable_text(val) for key, val in proj["handoff"].items()
+            }
+            proj["openTasks"] = [
+                {key: status_cards.shareable_text(val) for key, val in item.items()}
+                for item in proj["openTasks"]
+            ]
+            deploy_info = proj.get("deploy")
+            if deploy_info and deploy_info.get("configured"):
+                approved_preview = (
+                    scope[slug].get("previewUrl")
+                    if isinstance(scope.get(slug), dict)
+                    else None
+                )
+                for stage_name in ("preview", "production"):
+                    stage = deploy_info.get(stage_name)
+                    if stage is None:
+                        continue
+                    stage["targetDir"] = None
+                    stage["hasUrl"] = bool(stage.get("url"))
+                    if not (stage_name == "preview" and approved_preview and stage.get("url") == approved_preview):
+                        stage["url"] = None
+        verified = [f"Scoped workspace report verified ({summary['projectCount']} project(s))."]
+    else:
+        verified = [f"Workspace layout valid ({summary['projectCount']} project(s))."]
     unverified = []
+    if milestone_rollup is not None:
+        for cyc in milestone_rollup["dependencyCycles"]:
+            unverified.append(f"Blocker: dependency cycle detected (`{' -> '.join(cyc)}`).")
+        for entry in milestone_rollup["missingDependencies"]:
+            unverified.append(
+                f"Project `{entry['project']}` depends on a project `{entry['missingDependency']}`."
+            )
+        for m in milestone_rollup["milestones"]:
+            for proj_rollup in m["projects"]:
+                if proj_rollup["blockedBy"]:
+                    deps_fmt = ", ".join(f"`{dep}`" for dep in proj_rollup["blockedBy"])
+                    unverified.append(
+                        f"Project `{proj_rollup['slug']}` is blocked by incomplete upstream dependency ({deps_fmt})."
+                    )
+        if not milestone_rollup["dependencyCycles"] and not milestone_rollup["missingDependencies"]:
+            verified.append(
+                f"Cross-project dependency graph verified ({len(milestone_rollup['milestones'])} milestone(s), "
+                "0 cycles, 0 missing dependencies)."
+            )
     linked_repos = {}
     for proj in summary["projects"]:
         slug = proj["slug"]
@@ -3050,11 +3215,15 @@ def scheduled_report(root, include_github=False, write_inbox=False, output_path=
                     unverified.append(
                         f"Project `{slug}` local {stage_name} deploy target failed verification ({stage['localStatus']})."
                     )
-                if stage["url"]:
+                has_stage_url = bool(stage.get("hasUrl") if is_scoped else stage.get("url"))
+                if has_stage_url:
+                    url_label = f"{stage['url']}, `{short}`" if stage.get("url") else f"`{short}`"
                     if stage["urlVerified"]:
-                        verified.append(f"Project `{slug}` {stage_name} URL verification recorded on {stage['date']} ({stage['url']}, `{short}`); not fetched by this report.")
+                        verified.append(f"Project `{slug}` {stage_name} URL verification recorded on {stage['date']} ({url_label}); not fetched by this report.")
                     else:
-                        unverified.append(f"Project `{slug}` {stage_name} URL ({stage['url']}) was not fetched/verified.")
+                        msg_url = f" ({stage['url']})" if stage.get("url") else ""
+                        unverified.append(f"Project `{slug}` {stage_name} URL{msg_url} was not fetched/verified.")
+                stage.pop("hasUrl", None)
             preview = deploy_info.get("preview")
             prod = deploy_info.get("production")
             if preview is not None and prod is None:
@@ -3087,6 +3256,8 @@ def scheduled_report(root, include_github=False, write_inbox=False, output_path=
                         f"GitHub queue for `{repo}` read ({len(entry['pullRequests'])} open PR(s))."
                     )
                     for pr in entry["pullRequests"]:
+                        if is_scoped and "title" in pr:
+                            pr["title"] = status_cards.shareable_text(pr.get("title", ""))
                         pr_ref = f"`{repo}` PR #{pr['number']} (`{pr['headRefOid']}`)"
                         checks_state = pr.get("checksState") or (
                             "passing" if pr.get("checksReported") else "no_checks"
@@ -3114,25 +3285,29 @@ def scheduled_report(root, include_github=False, write_inbox=False, output_path=
             unverified.append("Remote GitHub PR status was not queried (pass --include-github to opt in).")
     report_data = {
         "date": report_date,
-        "workspace": summary["workspace"],
+        "workspace": None if is_scoped else summary["workspace"],
         "activeProject": summary["activeProject"],
         "projectCount": summary["projectCount"],
         "taskTotals": summary["taskTotals"],
         "verified": verified,
         "unverified": unverified,
         "projects": summary["projects"],
+        "milestoneRollup": milestone_rollup,
         "pullRequestQueue": queue_data,
         "writtenFiles": [],
     }
     markdown = render_report_markdown(report_data)
     targets = []
     if write_inbox:
-        targets.append(root / "00 Inbox" / f"status-report-{report_date}.md")
+        inbox_target = root / "00 Inbox" / f"status-report-{report_date}.md"
+        targets.append((inbox_target, f"00 Inbox/status-report-{report_date}.md" if is_scoped else str(inbox_target)))
     if output_path is not None:
-        targets.append(output_path)
-    for target in targets:
+        targets.append((output_path, output_path.name if is_scoped else str(output_path)))
+    for target, reported_path in targets:
+        if is_scoped:
+            workspace_ops._check_path_ancestors(target)
         updated = write_idempotent_output(target, markdown)
-        report_data["writtenFiles"].append({"path": str(target), "updated": updated})
+        report_data["writtenFiles"].append({"path": reported_path, "updated": updated})
     return report_data, markdown
 
 
@@ -3168,6 +3343,8 @@ def main(argv=None):
     cli.add_argument("--require-git", action="store_true")
     cli.add_argument("--discover-drive", action="store_true")
     cli.add_argument("--drive-search-root", type=Path)
+    cli.add_argument("--sync-search-root", type=Path, help="explicit directory to inspect for synced folders across providers")
+    cli.add_argument("--sync-provider", dest="sync_providers", action="append", choices=workspace_ops.KNOWN_SYNC_PROVIDERS, help="filter sync discovery in doctor by provider (repeatable)")
     cli.add_argument("--github", help="validate a GitHub HTTPS repository URL")
     cli.add_argument("--check-remote", action="store_true", help="verify read access to --github via git ls-remote")
     cli.add_argument("--hints", action="store_true", help="print read-only repair hints for reported issues")
@@ -3413,6 +3590,9 @@ def main(argv=None):
 
     cli = sub.add_parser("report", help="generate an idempotent cross-project verification report")
     cli.add_argument("root", type=Path)
+    cli.add_argument("--project", dest="projects", action="append", help="selected project slug when scoping report and milestone rollups (repeatable)")
+    cli.add_argument("--scope", type=Path, help="verified local project classification mapping for scoped reporting and milestone rollups")
+    cli.add_argument("--milestone", help="optional milestone name filter (requires --project and --scope)")
     cli.add_argument("--include-github", action="store_true", help="opt in to read-only GitHub PR queue checks")
     cli.add_argument("--write-inbox", action="store_true", help="write or update 00 Inbox/status-report-<date>.md")
     cli.add_argument("--output", type=Path, help="write or update a report file at this path")
@@ -3678,8 +3858,9 @@ def main(argv=None):
                         print(f"[{entry['provider']}] {entry['error']} Path: {entry['path']}", file=sys.stderr)
             return 0 if all(entry["accessible"] for entry in folders) else 1
         if args.command == "preview-verify":
+            preview_root = args.root.expanduser()
             result = workspace_ops.verify_project_preview(
-                args.root.expanduser(), args.project, workspace_ops.read_project_scope(args.scope.expanduser()),
+                preview_root, args.project, workspace_ops.read_project_scope(args.scope.expanduser(), root=preview_root),
                 args.build_dir.expanduser(),
             )
             print(json.dumps(result, indent=2) if args.json else f"Verified preview for {args.project}: {result['buildDigest']}")
@@ -3687,6 +3868,8 @@ def main(argv=None):
         if args.command == "doctor":
             if args.check_remote and not args.github and not (args.json or args.hints):
                 raise ValueError("--check-remote requires --github.")
+            if args.sync_providers and not args.sync_search_root and not (args.json or args.hints):
+                raise ValueError("--sync-provider requires --sync-search-root.")
             report = doctor(
                 args.root.expanduser() if args.root else None,
                 args.workspace_parent.expanduser() if args.workspace_parent else None,
@@ -3697,6 +3880,8 @@ def main(argv=None):
                 check_remote=args.check_remote,
                 return_report=args.json,
                 include_hints=args.hints,
+                sync_search_root=args.sync_search_root.expanduser() if args.sync_search_root else None,
+                sync_providers=args.sync_providers,
             )
             if args.json:
                 print(json.dumps(report, indent=2, ensure_ascii=False))
@@ -3767,7 +3952,7 @@ def main(argv=None):
             data = workspace_summary(root)
             print(json.dumps(data, indent=2, ensure_ascii=False) if args.json else format_summary_text(data))
         elif args.command == "milestones":
-            rollup = workspace_ops.build_milestone_rollup(root, projects=args.projects, scope=workspace_ops.read_project_scope(args.scope.expanduser()), milestone_filter=args.milestone)
+            rollup = workspace_ops.build_milestone_rollup(root, projects=args.projects, scope=workspace_ops.read_project_scope(args.scope.expanduser(), root=root), milestone_filter=args.milestone)
             print(json.dumps(rollup, indent=2, ensure_ascii=False) if args.json else workspace_ops.render_milestone_markdown(rollup), end="" if not args.json else "\n")
         elif args.command == "start":
             data = start_session(root, args.slug)
@@ -3964,6 +4149,9 @@ def main(argv=None):
                 write_inbox=args.write_inbox,
                 output_path=args.output.expanduser() if args.output else None,
                 date_str=args.date,
+                projects=args.projects,
+                scope_path=args.scope.expanduser() if args.scope else None,
+                milestone=args.milestone,
             )
             if args.json:
                 print(json.dumps(report_data, indent=2, ensure_ascii=False))

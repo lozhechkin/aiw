@@ -6,7 +6,7 @@ The mode column describes the default side effects and any flags that enable wri
 
 ## Bootstrap, Layout, and Diagnostics
 
-See [QUICKSTART.md](QUICKSTART.md), [ONBOARDING.md](ONBOARDING.md), and [ARCHITECTURE.md](ARCHITECTURE.md).
+See [QUICKSTART.md](QUICKSTART.md), [ONBOARDING.md](ONBOARDING.md), [MULTI-HOST-SYNC.md](MULTI-HOST-SYNC.md), and [ARCHITECTURE.md](ARCHITECTURE.md).
 
 | Command | Mode | Purpose |
 | --- | --- | --- |
@@ -14,7 +14,7 @@ See [QUICKSTART.md](QUICKSTART.md), [ONBOARDING.md](ONBOARDING.md), and [ARCHITE
 | `setup` | Writes workspace | Initialize a workspace and create or reuse one project in a single guided step |
 | `new` | Writes workspace | Create a project under `10 Projects/<slug>/` without replacing existing files |
 | `check` | Read-only | Validate workspace layout, project metadata, and active-project pointers |
-| `doctor` | Read-only | Check workspace layout, checkout and deployment state, Git availability, and optional Drive discovery or GitHub remote access. Use `--hints` for suggested repairs or `--json` for the structured diagnostic report |
+| `doctor` | Read-only | Check workspace layout, checkout and deployment state, Git availability, and optional Drive/multi-provider sync discovery (`--sync-search-root`) or GitHub remote access. Use `--hints` for suggested repairs or `--json` for the structured diagnostic report |
 | `discover-drive` | Read-only | Discover local Google Drive for desktop mount paths |
 | `discover-sync` | Read-only | Inspect only the supplied `--search-root` and return relative sync folder locations |
 | `select` | Writes workspace | Record the default active project in `99 System/ACTIVE_PROJECT` |
@@ -43,7 +43,7 @@ See [RESUMPTION-REHEARSAL.md](RESUMPTION-REHEARSAL.md) and [SCHEDULED-REPORTS.md
 | `archive-handoff` | Writes workspace | Copy a verified project `HANDOFF.md` into `90 Archive/<slug>/` |
 | `summary` | Read-only | Summarize tasks, handoffs, and local checkouts across projects |
 | `milestones` | Read-only | Summarize selected `--project` entries using `--scope`; dependencies outside the selection appear anonymously |
-| `report` | Prints by default | Generate a cross-project report. Save with `--write-inbox` or `--output` |
+| `report` | Prints by default | Generate a cross-project report (optionally scoped with `--project`, `--scope`, and `--milestone` for dependency and milestone rollups). Save with `--write-inbox` or `--output` |
 
 ## Task Management
 
@@ -116,6 +116,6 @@ See [SKILLS-BUNDLE.md](SKILLS-BUNDLE.md).
 | `skills-install` | Preview or writes target dir | Install or update a verified portable skills bundle locally with conflict preservation |
 | `skills-mirror` | Prints by default | Render a verified skills bundle as Markdown. Save to a file with `--output` |
 
-For `milestones` and `preview-verify`, supply an existing local classification file with `--scope FILE`. Its JSON object maps each authorized project slug to a verified class, for example `{"demo":"public"}`. The operator selects authorized projects explicitly. The commands accept public and personal entries, reject conflicting passport labels, and skip unselected projects. Keep this file outside untrusted project edits.
+For `milestones`, `preview-verify`, and scoped `report`, supply an existing local classification file with `--scope FILE` kept outside `00 Inbox`, `10 Projects`, `20 Library`, `30 Templates`, `90 Archive`, and `99 System`. Its JSON object maps each authorized project slug to a verified class, for example `{"demo":"public"}`. The operator selects authorized projects explicitly. The commands accept public and personal entries, reject conflicting passport labels, and skip unselected projects. Keep this file outside untrusted project edits.
 
 Preview verification additionally requires an exact HTTPS `previewUrl` in the selected project’s operator-provided entry, for example `{"demo":{"sensitivity":"public","previewUrl":"https://preview.invalid/demo"}}`. A class-only entry authorizes local reporting only. The verifier compares the approved address with the stored preview stage before fetching any files.

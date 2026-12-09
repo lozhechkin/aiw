@@ -10,6 +10,7 @@ AIWA does **not** install background jobs during `init` or `setup`. If you want 
 | **Report output** | `/path/to/synced-drive/AIWorkspace/00 Inbox/status-report-YYYY-MM-DD.md` (`--write-inbox`) | Writes one idempotent file per calendar date in `00 Inbox` (or pass `--output /path/to/report.md` for an external destination) |
 | **Error log** | `$HOME/.local/state/aiwa/report.err.log` (outside synced folders) | Captures `AIWorkspace: ...` diagnostics on stderr with exit status `1` when the Drive folder is unmounted, permissions fail, or layout validation fails |
 | **GitHub queue (optional)** | Append `--include-github` only when `gh` is authenticated in the scheduler environment | Without `--include-github`, `report` performs zero network calls and notes that remote PR checks were not queried |
+| **Scoped milestone rollups (optional)** | Append `--scope "$HOME/.config/aiwa/report-scope.json" --project <slug>` (repeatable) | Restricts the report to explicitly authorized `public`/`personal` projects and adds milestone and dependency cycle rollups (see [multi-host sync and team rollups](MULTI-HOST-SYNC.md)) |
 
 ## 1. Test the exact command manually first
 
