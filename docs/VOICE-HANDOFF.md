@@ -61,3 +61,49 @@ The synthetic fixture rehearsal above does **not** verify live audio capture or 
 1. **Speech recognition fidelity:** Speaking `"AIWA close"` or «Айва, закрыть» plus a short project slug and identifier over a real mobile microphone and confirming the client transcribes the command and decision accurately.
 2. **Mobile connector or manual save path:** Confirming either authorized Drive writeback from the mobile client or manual paste into `TASKS.md` and `HANDOFF.md` followed by Google Drive desktop sync to the workstation.
 3. **Cross-device pickup:** Running `aiwa-start` on the desktop workstation after sync completes and confirming the desktop client reads the synced mobile update without chat forwarding.
+
+## Device-neutral cross-client acceptance script (DEV-13)
+
+Use this copyable script to test finishing a voice discussion, reopening its result **by durable ID alone** on a second client without pasting the transcript, verifying the stored decision and next action, and replaying the same ID safely:
+
+```bash
+workspace="/path/to/synced-drive/AIWorkspace"
+project="demo"
+voice_id="VH-20261209-9f2a1c40"
+decision="Record durable voice IDs and verified summaries only; never commit raw audio."
+next_action="Confirm deployment checklist in desktop chat."
+
+# Client 1 (voice close -> file save):
+python3 aiworkspace.py voice-handoff "$workspace" "$project" \
+  --id "$voice_id" \
+  --decision "$decision" \
+  --next-action "$next_action" \
+  --date 2026-12-09 \
+  --json
+
+# Client 2 (clean second context — NO transcript pasted; locate and verify by ID from saved files alone):
+python3 aiworkspace.py start "$workspace" "$project" --json
+python3 aiworkspace.py summary "$workspace" --json | python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+vid = "VH-20261209-9f2a1c40"
+proj = [p for p in data["projects"] if p["slug"] == "demo"][0]
+assert vid in proj["handoff"]["Last verified result"], "ID missing in HANDOFF.md"
+print("Verified ID:", vid)
+print("Decision:", proj["handoff"]["Decisions"])
+print("Next action:", proj["handoff"]["Next action"])
+'
+
+# Replay check (same durable ID submitted again -> updated=false, zero duplicate rows or archives):
+python3 aiworkspace.py voice-handoff "$workspace" "$project" \
+  --id "$voice_id" \
+  --decision "$decision" \
+  --next-action "$next_action" \
+  --date 2026-12-09 \
+  --json
+```
+
+### Evidence scope separation (DEV-13)
+
+- **File-based portion (verified offline in `tests/test_rehearsals_batch2.py` and `tests/test_voice_handoff.py`):** clean workspace save via `voice-handoff`, fresh-process lookup by durable ID (`VH-20261209-9f2a1c40`) without transcript input, content verification of decision and next action, and same-ID idempotent replay (`updated=false`, 1 task row, 0 extra archives).
+- **Unavailable in this offline environment (requires separate manual owner acceptance):** live mobile microphone capture, ASR recognition of `"AIWA close"` / «Айва, закрыть», mobile-client connector writeback, and cross-device Google Drive sync propagation.
