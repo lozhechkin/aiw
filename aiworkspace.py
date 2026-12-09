@@ -1760,6 +1760,266 @@ def task_update(root, slug, task, status=None, owner=None, evidence=None, next_a
     }
 
 
+def close_session(
+    root,
+    slug,
+    result,
+    evidence,
+    next_action,
+    decision="None recorded.",
+    blocker="None.",
+    task=None,
+    task_status=None,
+    task_owner=None,
+    task_evidence=None,
+    task_next_action=None,
+    date_str=None,
+):
+    if task is None and any(
+        val is not None for val in (task_status, task_owner, task_evidence, task_next_action)
+    ):
+        raise ValueError("--task-status, --task-owner, --task-evidence, and --task-next-action require --task.")
+    clean_result = _validate_single_line_text(result, "--result")
+    clean_evidence = _validate_single_line_text(evidence, "--evidence")
+    clean_next_action = _validate_single_line_text(next_action, "--next-action")
+    clean_decision = _validate_single_line_text(decision, "--decision")
+    clean_blocker = _validate_single_line_text(blocker, "--blocker")
+    clean_task = _validate_single_line_text(task, "--task") if task is not None else None
+    clean_task_status = _validate_single_line_text(task_status, "--task-status") if task_status is not None else None
+    clean_task_owner = _validate_single_line_text(task_owner, "--task-owner") if task_owner is not None else None
+    clean_task_evidence = (
+        _validate_single_line_text(task_evidence, "--task-evidence") if task_evidence is not None else None
+    )
+    clean_task_next = (
+        _validate_single_line_text(task_next_action, "--task-next-action") if task_next_action is not None else None
+    )
+    chosen_date = validate_iso_date(date_str) if date_str is not None else datetime.date.today().isoformat()
+
+    target_slug = resolve_target_project(root, slug)
+    project = root / "10 Projects" / target_slug
+    tasks_file = project / "TASKS.md"
+    handoff_file = project / "HANDOFF.md"
+    require_file(tasks_file)
+    require_file(handoff_file)
+    _check_archive_dir_ready(root, target_slug)
+
+    # Plan TASKS.md mutation before archiving or mutating either file
+    updated_tasks_text = None
+    expected_task_item = None
+    if clean_task is not None:
+        with tasks_file.open(encoding="utf-8", newline="") as handle:
+            existing_tasks_text = handle.read()
+        existing_rows = _iter_task_rows_with_lines(existing_tasks_text)
+        matches = [(line_idx, item) for line_idx, item in existing_rows if item["task"] == clean_task]
+        if len(matches) > 1:
+            raise ValueError(f"Multiple rows match task in TASKS.md: {clean_task}")
+        if matches:
+            line_idx, current = matches[0]
+            expected_task_item = {
+                "task": current["task"],
+                "owner": clean_task_owner if clean_task_owner is not None else current["owner"],
+                "evidence": clean_task_evidence if clean_task_evidence is not None else clean_evidence,
+                "status": clean_task_status if clean_task_status is not None else "Done",
+                "nextAction": clean_task_next if clean_task_next is not None else clean_next_action,
+            }
+            if _is_placeholder_task_row(
+                expected_task_item["task"],
+                expected_task_item["owner"],
+                expected_task_item["evidence"],
+                expected_task_item["status"],
+            ):
+                raise ValueError("Refusing to convert a task into the shipped placeholder Example row.")
+            if expected_task_item != current:
+                lines = existing_tasks_text.splitlines(keepends=True)
+                old_line = existing_tasks_text.splitlines()[line_idx]
+                ending = lines[line_idx][len(old_line):]
+                indent = old_line[:len(old_line) - len(old_line.lstrip(" "))]
+                lines[line_idx] = indent + _format_task_row(
+                    expected_task_item["task"],
+                    expected_task_item["owner"],
+                    expected_task_item["evidence"],
+                    expected_task_item["status"],
+                    expected_task_item["nextAction"],
+                ) + ending
+                updated_tasks_text = "".join(lines)
+        else:
+            expected_task_item = {
+                "task": clean_task,
+                "owner": clean_task_owner if clean_task_owner is not None else "AIWA / Owner",
+                "evidence": clean_task_evidence if clean_task_evidence is not None else clean_evidence,
+                "status": clean_task_status if clean_task_status is not None else "Done",
+                "nextAction": clean_task_next if clean_task_next is not None else clean_next_action,
+            }
+            if _is_placeholder_task_row(
+                expected_task_item["task"],
+                expected_task_item["owner"],
+                expected_task_item["evidence"],
+                expected_task_item["status"],
+            ):
+                raise ValueError("Refusing to add the shipped placeholder Example task row.")
+            row_line = _format_task_row(
+                expected_task_item["task"],
+                expected_task_item["owner"],
+                expected_task_item["evidence"],
+                expected_task_item["status"],
+                expected_task_item["nextAction"],
+            )
+            updated_tasks_text = _insert_task_table_row(existing_tasks_text, row_line)
+
+    # Plan HANDOFF.md mutation
+    handoff_content = (
+        "# Latest handoff\n\n"
+        f"- Date: {chosen_date}\n"
+        f"- Last verified result: {clean_result}\n"
+        f"- Evidence: {clean_evidence}\n"
+        f"- Decisions: {clean_decision}\n"
+        f"- Open questions or blockers: {clean_blocker}\n"
+        f"- Next action: {clean_next_action}\n\n"
+        "Keep earlier handoffs as dated files when they are needed for history.\n"
+    )
+    existing_handoff = handoff_file.read_text(encoding="utf-8")
+    existing_fields = _parse_handoff_text(existing_handoff)
+    prior_date = existing_fields["Date"]
+    same_handoff = existing_handoff == handoff_content
+    if date_str is None and ISO_DATE.fullmatch(prior_date):
+        same_handoff = existing_handoff == handoff_content.replace(
+            f"- Date: {chosen_date}\n", f"- Date: {prior_date}\n", 1
+        )
+
+    archived_path = None
+    if not same_handoff:
+        has_meaningful_handoff = (
+            bool(existing_fields["Last verified result"])
+            or any(existing_fields[k] for k in HANDOFF_KEYS if k != "Date")
+            or existing_handoff.strip() != template("HANDOFF.md").strip()
+        )
+        if has_meaningful_handoff:
+            archived_path, _ = _write_handoff_archive(root, target_slug, existing_handoff, existing_fields)
+
+    task_updated = False
+    if updated_tasks_text is not None:
+        write_verified_text(tasks_file, updated_tasks_text, overwrite=True, newline="")
+        reloaded, _ = parse_tasks(tasks_file)
+        if expected_task_item not in reloaded:
+            raise ValueError(f"Task readback verification failed in {tasks_file}")
+        task_updated = True
+
+    handoff_updated = False
+    if not same_handoff:
+        write_verified_text(handoff_file, handoff_content, overwrite=True)
+        handoff_updated = True
+
+    _validate_workspace(root)
+    return {
+        "project": target_slug,
+        "date": prior_date if (same_handoff and date_str is None and ISO_DATE.fullmatch(prior_date)) else chosen_date,
+        "updated": task_updated or handoff_updated,
+        "taskUpdated": task_updated,
+        "handoffUpdated": handoff_updated,
+        "task": expected_task_item,
+        "tasksFile": str(tasks_file),
+        "handoffFile": str(handoff_file),
+        "archivedHandoff": str(archived_path) if archived_path is not None else None,
+    }
+
+
+def _next_agents_backup_path(root, current_content, chosen_date):
+    archive_root = root / "90 Archive"
+    require_directory(archive_root)
+    seq = 1
+    while True:
+        suffix = "" if seq == 1 else f"-{seq}"
+        candidate = archive_root / f"AGENTS-{chosen_date}{suffix}.md"
+        if candidate.is_symlink():
+            raise ValueError(f"Expected a regular file: {candidate}")
+        if not candidate.exists():
+            return candidate, True
+        require_file(candidate)
+        if candidate.read_text(encoding="utf-8") == current_content:
+            return candidate, False
+        seq += 1
+
+
+def upgrade_workspace(root, dry_run=False, claude_md=False, update_agents=False, date_str=None):
+    chosen_date = validate_iso_date(date_str) if date_str is not None else datetime.date.today().isoformat()
+    _validate_workspace(root)
+
+    planned = []
+    for project in iter_project_dirs(root):
+        config_file = project / "project.json"
+        if not config_file.exists():
+            repo_url = project_repository(project)
+            planned.append({
+                "action": "create-project-json",
+                "project": project.name,
+                "path": str(config_file),
+                "repository": repo_url,
+            })
+
+    if claude_md:
+        claude_file = root / "CLAUDE.md"
+        if not claude_file.exists():
+            planned.append({
+                "action": "create-claude-md",
+                "path": str(claude_file),
+            })
+
+    agents_file = root / "AGENTS.md"
+    shipped_agents = template("AGENTS.md")
+    current_agents = agents_file.read_text(encoding="utf-8")
+    backup_target = None
+    backup_needed = False
+    if update_agents and current_agents != shipped_agents:
+        backup_target, backup_needed = _next_agents_backup_path(root, current_agents, chosen_date)
+        if backup_needed:
+            planned.append({
+                "action": "backup-agents-md",
+                "path": str(backup_target),
+            })
+        planned.append({
+            "action": "update-agents-md",
+            "path": str(agents_file),
+            "backupPath": str(backup_target),
+        })
+
+    if dry_run or not planned:
+        return {
+            "workspace": str(root),
+            "dryRun": dry_run,
+            "updated": False,
+            "plannedActions": planned,
+            "appliedActions": [],
+        }
+
+    applied = []
+    for step in planned:
+        action = step["action"]
+        if action == "create-project-json":
+            write_verified_text(
+                Path(step["path"]),
+                format_project_config(step["project"], step["repository"]),
+            )
+            applied.append(step)
+        elif action == "create-claude-md":
+            write_verified_text(Path(step["path"]), template("CLAUDE.md"))
+            applied.append(step)
+        elif action == "backup-agents-md":
+            write_verified_text(Path(step["path"]), current_agents)
+            applied.append(step)
+        elif action == "update-agents-md":
+            write_verified_text(agents_file, shipped_agents, overwrite=True)
+            applied.append(step)
+
+    _validate_workspace(root)
+    return {
+        "workspace": str(root),
+        "dryRun": False,
+        "updated": bool(applied),
+        "plannedActions": planned,
+        "appliedActions": applied,
+    }
+
+
 def _find_archived_voice_handoff(root, slug, expected_result):
     archive_dir = root / "90 Archive" / slug
     if not archive_dir.exists() or archive_dir.is_symlink() or not archive_dir.is_dir():
@@ -2237,6 +2497,30 @@ def main(argv=None):
     cli.add_argument("--date", help="ISO date YYYY-MM-DD")
     cli.add_argument("--json", action="store_true")
 
+    cli = sub.add_parser("close", help="run verified aiwa-close: update TASKS.md, archive and write HANDOFF.md, and validate workspace")
+    cli.add_argument("root", type=Path)
+    cli.add_argument("slug", nargs="?", help="optional project slug (defaults to ACTIVE_PROJECT or sole project)")
+    cli.add_argument("--result", required=True, help="last verified result (single line)")
+    cli.add_argument("--evidence", required=True, help="file path, commit SHA, or check supporting the result")
+    cli.add_argument("--next-action", required=True, help="concrete next action for the follow-up chat")
+    cli.add_argument("--decision", default="None recorded.", help="decisions recorded for future work")
+    cli.add_argument("--blocker", default="None.", help="open questions or blockers")
+    cli.add_argument("--task", help="optional task name to update or add in TASKS.md")
+    cli.add_argument("--task-status", help="status for --task (default: Done)")
+    cli.add_argument("--task-owner", help="owner override for --task")
+    cli.add_argument("--task-evidence", help="evidence override for --task (defaults to --evidence)")
+    cli.add_argument("--task-next-action", help="next-action override for --task (defaults to --next-action)")
+    cli.add_argument("--date", help="ISO date YYYY-MM-DD")
+    cli.add_argument("--json", action="store_true")
+
+    cli = sub.add_parser("upgrade", help="safely upgrade an existing workspace without overwriting user project files")
+    cli.add_argument("root", type=Path)
+    cli.add_argument("--dry-run", action="store_true", help="report planned upgrades without modifying any files")
+    cli.add_argument("--claude-md", action="store_true", help="create CLAUDE.md if absent")
+    cli.add_argument("--update-agents", action="store_true", help="back up existing AGENTS.md to 90 Archive and update to shipped template")
+    cli.add_argument("--date", help="ISO date YYYY-MM-DD for AGENTS.md backup filename")
+    cli.add_argument("--json", action="store_true")
+
     cli = sub.add_parser("review-handoff", help="record verified GitHub PR evidence into a project's HANDOFF.md")
     cli.add_argument("root", type=Path)
     cli.add_argument("slug")
@@ -2452,6 +2736,44 @@ def main(argv=None):
                 print(f"Handoff recorded: {result['handoff']}")
             else:
                 print(f"Handoff already current: {result['handoff']}")
+        elif args.command == "close":
+            result = close_session(
+                root,
+                args.slug,
+                result=args.result,
+                evidence=args.evidence,
+                next_action=args.next_action,
+                decision=args.decision,
+                blocker=args.blocker,
+                task=args.task,
+                task_status=args.task_status,
+                task_owner=args.task_owner,
+                task_evidence=args.task_evidence,
+                task_next_action=args.task_next_action,
+                date_str=args.date,
+            )
+            if args.json:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            elif result["updated"]:
+                print(f"Session closed ({result['project']}): {result['handoffFile']}")
+            else:
+                print(f"Session already closed ({result['project']}): {result['handoffFile']}")
+        elif args.command == "upgrade":
+            result = upgrade_workspace(
+                root,
+                dry_run=args.dry_run,
+                claude_md=args.claude_md,
+                update_agents=args.update_agents,
+                date_str=args.date,
+            )
+            if args.json:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            elif args.dry_run:
+                print(f"Upgrade dry-run: {len(result['plannedActions'])} action(s) planned.")
+            elif result["updated"]:
+                print(f"Workspace upgraded ({len(result['appliedActions'])} action(s)).")
+            else:
+                print("Workspace already up to date.")
         elif args.command == "review-handoff":
             result = review_handoff(root, args.slug, args.number, args.repo, args.question)
             print(json.dumps(result, indent=2))
