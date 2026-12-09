@@ -82,17 +82,28 @@ python3 aiworkspace.py voice-handoff "$workspace" "$project" \
   --json
 
 # Client 2 (clean second context — NO transcript pasted; locate and verify by ID from saved files alone):
-python3 aiworkspace.py start "$workspace" "$project" --json
-python3 aiworkspace.py summary "$workspace" --json | python3 -c '
-import json, sys
-data = json.load(sys.stdin)
-vid = "VH-20261209-9f2a1c40"
-proj = [p for p in data["projects"] if p["slug"] == "demo"][0]
-assert vid in proj["handoff"]["Last verified result"], "ID missing in HANDOFF.md"
-print("Verified ID:", vid)
-print("Decision:", proj["handoff"]["Decisions"])
-print("Next action:", proj["handoff"]["Next action"])
-'
+python3 - "$workspace" "$voice_id" <<'PYTHON'
+from pathlib import Path
+import sys
+from aiworkspace import parse_tasks
+
+workspace, voice_id = sys.argv[1:]
+prefix = f"Voice handoff `{voice_id}`: "
+matches = []
+for project_dir in (Path(workspace) / "10 Projects").iterdir():
+    tasks = project_dir / "TASKS.md"
+    if project_dir.is_symlink() or tasks.is_symlink() or not tasks.is_file():
+        continue
+    items, _ = parse_tasks(tasks)
+    matches.extend((project_dir.name, item) for item in items if item["task"].startswith(prefix))
+if len(matches) != 1:
+    raise SystemExit(f"Expected one saved voice result for {voice_id}, found {len(matches)}")
+slug, item = matches[0]
+print("Project:", slug)
+print("Verified ID:", voice_id)
+print("Decision:", item["task"][len(prefix):])
+print("Next action:", item["nextAction"])
+PYTHON
 
 # Replay check (same durable ID submitted again -> updated=false, zero duplicate rows or archives):
 python3 aiworkspace.py voice-handoff "$workspace" "$project" \

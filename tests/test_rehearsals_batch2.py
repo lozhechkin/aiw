@@ -135,6 +135,19 @@ class Batch2RehearsalTests(unittest.TestCase):
             self.assertEqual(reopened["handoff"]["Decisions"], decision)
             self.assertEqual(reopened["handoff"]["Next action"], next_action)
 
+            # A newer handoff moves the voice record out of the latest slot.
+            self.assertEqual(call("handoff", root, "demo", "--result", "Later result",
+                                  "--evidence", "Local rehearsal", "--next-action", "Review",
+                                  "--date", "2026-12-10").returncode, 0)
+            self.assertEqual(call("setup", root, "another").returncode, 0)
+            guide = (CLI.parent / "docs/VOICE-HANDOFF.md").read_text(encoding="utf-8")
+            source = guide.split('<<\'PYTHON\'\n', 1)[1].split('\nPYTHON\n', 1)[0]
+            lookup = subprocess.run([sys.executable, "-c", source, str(root), voice_id],
+                                    cwd=CLI.parent, capture_output=True, text=True, check=True)
+            self.assertIn(f"Decision: {decision}", lookup.stdout)
+            self.assertIn(f"Next action: {next_action}", lookup.stdout)
+            self.assertIn("Project: demo", lookup.stdout)
+
             # Replaying the exact same ID creates no duplicate task or archive
             replay = json.loads(call(
                 "voice-handoff", root, "demo",
