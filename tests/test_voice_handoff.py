@@ -134,6 +134,210 @@ class VoiceHandoffFixtureTests(unittest.TestCase):
             self.assertEqual(len(archives), 1)
             self.assertIn(durable_id, archives[0].read_text(encoding="utf-8"))
 
+    def test_cli_voice_handoff_idempotency_recovery_escaping_and_archive_safety(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            temp = Path(tmp)
+            root = temp / "AIWorkspace"
+            state_home = temp / "state"
+            env = dict(os.environ, AIWORKSPACE_STATE_HOME=str(state_home))
+
+            def run_cli(*args):
+                return subprocess.run(
+                    [sys.executable, str(CLI), *map(str, args)],
+                    capture_output=True, text=True, env=env,
+                )
+
+            self.assertEqual(run_cli("setup", root, "demo").returncode, 0)
+            project_dir = root / "10 Projects" / "demo"
+            tasks_file = project_dir / "TASKS.md"
+            handoff_file = project_dir / "HANDOFF.md"
+
+            # Add a notes section below the task table to ensure insertion stays inside the task table
+            tasks_file.write_text(
+                tasks_file.read_text(encoding="utf-8")
+                + "\n## Notes\n\n| Key | Value |\n| --- | --- |\n| mode | voice |\n",
+                encoding="utf-8",
+            )
+
+            # Reject invalid session ID and multiline injection before mutating files
+            before_invalid = (tasks_file.read_bytes(), handoff_file.read_bytes())
+            self.assertEqual(
+                run_cli(
+                    "voice-handoff", root, "demo",
+                    "--id", "../bad", "--decision", "Ok", "--next-action", "Next",
+                ).returncode,
+                1,
+            )
+            self.assertEqual(
+                run_cli(
+                    "voice-handoff", root, "demo",
+                    "--id", "VH-20261209-1111aaaa",
+                    "--decision", "Line 1\n- Next action: injected",
+                    "--next-action", "Next",
+                ).returncode,
+                1,
+            )
+            self.assertEqual((tasks_file.read_bytes(), handoff_file.read_bytes()), before_invalid)
+
+            for char in ("\x84", "\x85", "\u2028", "\u2029"):
+                with self.subTest(code_point=ord(char)):
+                    with self.assertRaisesRegex(ValueError, "single-line"):
+                        aiworkspace.voice_handoff(root, "demo", "VH-001", "Before" + char + "After", "Next")
+                    self.assertEqual((tasks_file.read_bytes(), handoff_file.read_bytes()), before_invalid)
+
+            # Verify strings with existing escapes and references to a different session.
+            vh1 = "VH-20261209-1111aaaa"
+            decision1 = r"Keep A\|B and C\\|D for `VH-20261209-2222bbbb`."
+            next1 = "Verify A|||B and trailing backslash " + chr(92)
+            first = run_cli(
+                "voice-handoff", root, "demo",
+                "--id", vh1,
+                "--decision", decision1,
+                "--next-action", next1,
+                "--date", "2026-12-09",
+                "--json",
+            )
+            self.assertEqual(first.returncode, 0, first.stderr)
+            first_data = json.loads(first.stdout)
+            self.assertTrue(first_data["updated"])
+            self.assertTrue(first_data["tasksUpdated"])
+            self.assertTrue(first_data["handoffUpdated"])
+            self.assertIsNone(first_data["archivedHandoff"])
+
+            # Clean second-context readback via summary --json recovers exact unescaped text
+            summary_res = run_cli("summary", root, "--json")
+            self.assertEqual(summary_res.returncode, 0, summary_res.stderr)
+            proj = json.loads(summary_res.stdout)["projects"][0]
+            self.assertIn(vh1, proj["handoff"]["Last verified result"])
+            self.assertEqual(proj["handoff"]["Decisions"], decision1)
+            self.assertEqual(proj["handoff"]["Next action"], next1)
+            self.assertEqual(proj["taskCounts"]["done"], 1)
+            items, _ = aiworkspace.parse_tasks(tasks_file)
+            self.assertEqual(len(items), 1)
+            self.assertEqual(items[0]["task"], f"Voice handoff `{vh1}`: {decision1}")
+            self.assertEqual(items[0]["nextAction"], next1)
+            self.assertIn("## Notes", tasks_file.read_text(encoding="utf-8"))
+
+            # Idempotent retry produces no updates and no duplicate rows
+            delivered_tasks = tasks_file.read_bytes()
+            delivered_handoff = handoff_file.read_bytes()
+            retry = run_cli(
+                "voice-handoff", root, "demo",
+                "--id", vh1,
+                "--decision", decision1,
+                "--next-action", next1,
+                "--date", "2026-12-09",
+                "--json",
+            )
+            self.assertEqual(retry.returncode, 0, retry.stderr)
+            self.assertFalse(json.loads(retry.stdout)["updated"])
+            self.assertEqual((tasks_file.read_bytes(), handoff_file.read_bytes()), (delivered_tasks, delivered_handoff))
+
+            # Conflicting payload for the same ID fails without touching files
+            conflict = run_cli(
+                "voice-handoff", root, "demo",
+                "--id", vh1,
+                "--decision", "Different decision",
+                "--next-action", next1,
+                "--date", "2026-12-09",
+            )
+            self.assertEqual(conflict.returncode, 1)
+            self.assertEqual((tasks_file.read_bytes(), handoff_file.read_bytes()), (delivered_tasks, delivered_handoff))
+
+            # Partial-write recovery: remove HANDOFF.md back to template, verify conflict fails and exact retry recovers
+            handoff_file.write_text(aiworkspace.template("HANDOFF.md"), encoding="utf-8")
+            partial_conflict = run_cli(
+                "voice-handoff", root, "demo",
+                "--id", vh1,
+                "--decision", decision1,
+                "--next-action", "Changed next action",
+                "--date", "2026-12-09",
+            )
+            self.assertEqual(partial_conflict.returncode, 1)
+            recover = run_cli(
+                "voice-handoff", root, "demo",
+                "--id", vh1,
+                "--decision", decision1,
+                "--next-action", next1,
+                "--date", "2026-12-09",
+                "--json",
+            )
+            self.assertEqual(recover.returncode, 0, recover.stderr)
+            rec_data = json.loads(recover.stdout)
+            self.assertTrue(rec_data["updated"])
+            self.assertFalse(rec_data["tasksUpdated"])
+            self.assertTrue(rec_data["handoffUpdated"])
+            self.assertEqual((tasks_file.read_bytes(), handoff_file.read_bytes()), (delivered_tasks, delivered_handoff))
+
+            # Archive failure before recording VH-2 leaves BOTH TASKS.md and HANDOFF.md intact
+            archive_dir = root / "90 Archive" / "demo"
+            archive_dir.write_text("blocker", encoding="utf-8")
+            vh2 = "VH-20261209-2222bbbb"
+            fail_arch = run_cli(
+                "voice-handoff", root, "demo",
+                "--id", vh2,
+                "--decision", "Promote preview build.",
+                "--next-action", "Run smoke check.",
+                "--date", "2026-12-09",
+            )
+            self.assertEqual(fail_arch.returncode, 1)
+            self.assertEqual((tasks_file.read_bytes(), handoff_file.read_bytes()), (delivered_tasks, delivered_handoff))
+            archive_dir.unlink()
+
+            # Second voice handoff archives VH-1 and writes VH-2
+            second = run_cli(
+                "voice-handoff", root, "demo",
+                "--id", vh2,
+                "--decision", "Promote preview build.",
+                "--next-action", "Run smoke check.",
+                "--date", "2026-12-09",
+                "--json",
+            )
+            self.assertEqual(second.returncode, 0, second.stderr)
+            second_data = json.loads(second.stdout)
+            self.assertTrue(second_data["updated"])
+            self.assertIsNotNone(second_data["archivedHandoff"])
+            self.assertEqual(Path(second_data["archivedHandoff"]).read_bytes(), delivered_handoff)
+
+            # Stale replay of already-archived VH-1 is a safe no-op and does NOT clobber VH-2
+            vh2_handoff = handoff_file.read_bytes()
+            stale_replay = run_cli(
+                "voice-handoff", root, "demo",
+                "--id", vh1,
+                "--decision", decision1,
+                "--next-action", next1,
+                "--date", "2026-12-09",
+                "--json",
+            )
+            self.assertEqual(stale_replay.returncode, 0, stale_replay.stderr)
+            self.assertFalse(json.loads(stale_replay.stdout)["updated"])
+            self.assertEqual(handoff_file.read_bytes(), vh2_handoff)
+
+            # A lost row for archived VH-1 must never displace the current VH-2.
+            saved_rows = tasks_file.read_text(encoding="utf-8").splitlines(keepends=True)
+            row_prefix = f"| Voice handoff `{vh1}`:"
+            tasks_file.write_text("".join(row for row in saved_rows if not row.startswith(row_prefix)),
+                                  encoding="utf-8")
+            missing_row = tasks_file.read_bytes()
+            archive_path = Path(second_data["archivedHandoff"])
+            archive_before = sorted(archive_path.parent.iterdir())
+            with self.assertRaisesRegex(ValueError, "Conflicting archived handoff"):
+                aiworkspace.voice_handoff(root, "demo", vh1, "Changed decision", next1)
+            self.assertEqual(tasks_file.read_bytes(), missing_row)
+            self.assertEqual(handoff_file.read_bytes(), vh2_handoff)
+            repair = aiworkspace.voice_handoff(root, "demo", vh1, decision1, next1)
+            self.assertTrue(repair["tasksUpdated"])
+            self.assertFalse(repair["handoffUpdated"])
+            self.assertEqual(repair["archivedHandoff"], str(archive_path))
+            self.assertEqual(repair["date"], "2026-12-09")
+            self.assertCountEqual(tasks_file.read_text(encoding="utf-8").splitlines(keepends=True),
+                                  saved_rows)
+            self.assertEqual(handoff_file.read_bytes(), vh2_handoff)
+            self.assertEqual(sorted(archive_path.parent.iterdir()), archive_before)
+            self.assertEqual(archive_path.read_bytes(), delivered_handoff)
+            replay = aiworkspace.voice_handoff(root, "demo", vh1, decision1, next1)
+            self.assertFalse(replay["updated"])
+
 
 if __name__ == "__main__":
     unittest.main()
