@@ -338,6 +338,176 @@ class VoiceHandoffFixtureTests(unittest.TestCase):
             replay = aiworkspace.voice_handoff(root, "demo", vh1, decision1, next1)
             self.assertFalse(replay["updated"])
 
+    def test_voice_lookup_reopens_current_and_archived_sessions_and_rejects_inconsistencies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            temp = Path(tmp)
+            root = temp / "AIWorkspace"
+            env = dict(os.environ, AIWORKSPACE_STATE_HOME=str(temp / "state"))
+
+            def run_cli(*args):
+                return subprocess.run(
+                    [sys.executable, str(CLI), *map(str, args)],
+                    capture_output=True, text=True, env=env,
+                )
+
+            self.assertEqual(run_cli("setup", root, "demo").returncode, 0)
+            self.assertEqual(run_cli("new", root, "another").returncode, 0)
+            self.assertEqual(run_cli("select", root, "another").returncode, 0)
+
+            vh1 = "VH-20261209-7788ccdd"
+            decision1 = r"Preserve A\|B and C\\|D summaries only."
+            next1 = "Review checklist in desktop session."
+            blocker1 = "Pending mobile microphone rehearsal."
+            self.assertEqual(
+                run_cli(
+                    "voice-handoff", root, "demo",
+                    "--id", vh1,
+                    "--decision", decision1,
+                    "--next-action", next1,
+                    "--blocker", blocker1,
+                    "--date", "2026-12-09",
+                ).returncode,
+                0,
+            )
+
+            # Lookup across workspace without slug succeeds even when ACTIVE_PROJECT is 'another'
+            text_res = run_cli("voice-lookup", root, "--id", vh1)
+            self.assertEqual(text_res.returncode, 0, text_res.stderr)
+            self.assertIn("Project: demo", text_res.stdout)
+            self.assertIn(f"Verified ID: {vh1}", text_res.stdout)
+            self.assertIn(f"Decision: {decision1}", text_res.stdout)
+            self.assertIn(f"Next action: {next1}", text_res.stdout)
+            self.assertIn(f"Blockers: {blocker1}", text_res.stdout)
+
+            json_current = json.loads(run_cli("voice-lookup", root, "--id", vh1, "--json").stdout)
+            self.assertEqual(json_current["project"], "demo")
+            self.assertEqual(json_current["handoffSource"], "current")
+            self.assertIsNone(json_current["archivedHandoff"])
+            self.assertTrue(json_current["verified"])
+
+            # Explicit archive copy alongside matching current HANDOFF.md does not trigger false conflict
+            self.assertEqual(run_cli("archive-handoff", root, "demo").returncode, 0)
+            both_present = json.loads(run_cli("voice-lookup", root, "demo", "--id", vh1, "--json").stdout)
+            self.assertEqual(both_present["handoffSource"], "current")
+            self.assertIsNotNone(both_present["archivedHandoff"])
+
+            # Subsequent handoff (even referencing vh1 in passing) rotates vh1 to archived lookup
+            self.assertEqual(
+                run_cli(
+                    "handoff", root, "demo",
+                    "--result", f"Completed follow-up after `{vh1}`.",
+                    "--evidence", "Local check",
+                    "--next-action", "Ship PR.",
+                    "--date", "2026-12-10",
+                ).returncode,
+                0,
+            )
+            self.assertEqual(
+                run_cli(
+                    "task-update", root, "demo",
+                    "--task", f"Voice handoff `{vh1}`: {decision1}",
+                    "--next-action", "Completed in desktop session.",
+                ).returncode,
+                0,
+            )
+
+            archived_lookup = json.loads(run_cli("voice-lookup", root, "--id", vh1, "--json").stdout)
+            self.assertEqual(archived_lookup["handoffSource"], "archived")
+            self.assertEqual(archived_lookup["date"], "2026-12-09")
+            self.assertEqual(archived_lookup["decision"], decision1)
+            self.assertEqual(archived_lookup["nextAction"], "Completed in desktop session.")
+            self.assertEqual(archived_lookup["handoffNextAction"], next1)
+
+            # Scoped lookup to the wrong project fails cleanly; invalid and missing IDs fail cleanly
+            self.assertEqual(run_cli("voice-lookup", root, "another", "--id", vh1).returncode, 1)
+            self.assertEqual(run_cli("voice-lookup", root, "--id", "../bad").returncode, 1)
+            self.assertEqual(run_cli("voice-lookup", root, "--id", "VH-20261209-missing").returncode, 1)
+
+            # Duplicate ID across two projects requires an explicit project slug
+            self.assertEqual(
+                run_cli(
+                    "voice-handoff", root, "another",
+                    "--id", vh1,
+                    "--decision", "Other project decision.",
+                    "--next-action", "Other next.",
+                    "--date", "2026-12-09",
+                ).returncode,
+                0,
+            )
+            dup_res = run_cli("voice-lookup", root, "--id", vh1)
+            self.assertEqual(dup_res.returncode, 1)
+            self.assertIn("Multiple projects", dup_res.stderr)
+            self.assertEqual(run_cli("voice-lookup", root, "demo", "--id", vh1).returncode, 0)
+
+            # Partial writes and conflicting decisions in 'another' are rejected
+            another_dir = root / "10 Projects" / "another"
+            another_handoff = another_dir / "HANDOFF.md"
+            saved_another_handoff = another_handoff.read_text(encoding="utf-8")
+            another_handoff.write_text(
+                saved_another_handoff.replace("Other project decision.", "Tampered decision."),
+                encoding="utf-8",
+            )
+            conflict_res = run_cli("voice-lookup", root, "another", "--id", vh1)
+            self.assertEqual(conflict_res.returncode, 1)
+            self.assertIn("Conflicting decision", conflict_res.stderr)
+
+            another_handoff.write_text(aiworkspace.template("HANDOFF.md"), encoding="utf-8")
+            missing_handoff_res = run_cli("voice-lookup", root, "another", "--id", vh1)
+            self.assertEqual(missing_handoff_res.returncode, 1)
+            self.assertIn("missing handoff record", missing_handoff_res.stderr)
+
+            another_handoff.write_text(saved_another_handoff, encoding="utf-8")
+            (another_dir / "TASKS.md").write_text(aiworkspace.template("TASKS.md"), encoding="utf-8")
+            missing_task_res = run_cli("voice-lookup", root, "another", "--id", vh1)
+            self.assertEqual(missing_task_res.returncode, 1)
+            self.assertIn("missing task row", missing_task_res.stderr)
+
+    def test_voice_handoff_preserves_crlf_tasks_and_exact_archived_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            temp = Path(tmp)
+            root = temp / "AIWorkspace"
+            env = dict(os.environ, AIWORKSPACE_STATE_HOME=str(temp / "state"))
+            setup_res = subprocess.run(
+                [sys.executable, str(CLI), "setup", str(root), "demo"],
+                capture_output=True, text=True, env=env,
+            )
+            self.assertEqual(setup_res.returncode, 0, setup_res.stderr)
+            project = root / "10 Projects" / "demo"
+            tasks_file = project / "TASKS.md"
+            handoff_file = project / "HANDOFF.md"
+
+            crlf_tasks = (
+                "# Tasks\r\n\r\n"
+                "| Task | Owner | Evidence of completion | Status | Blocker or next action |\r\n"
+                "| --- | --- | --- | --- | --- |\r\n"
+            )
+            prior_handoff = (
+                b"# Latest handoff\r\n\r\n"
+                b"- Date: 2026-12-08\r\n"
+                b"- Last verified result: Prior CRLF milestone.\r\n"
+                b"- Evidence: check\r\n"
+                b"- Decisions: Keep CRLF.\r\n"
+                b"- Open questions or blockers: None.\r\n"
+                b"- Next action: Continue.\r\n"
+            )
+            tasks_file.write_bytes(crlf_tasks.encode("utf-8"))
+            handoff_file.write_bytes(prior_handoff)
+
+            res = aiworkspace.voice_handoff(
+                root,
+                "demo",
+                "VH-20261209-crlf01",
+                "Keep Windows line endings intact in TASKS.md.",
+                "Verify lookup.",
+                date_str="2026-12-09",
+            )
+            raw_tasks = tasks_file.read_bytes()
+            self.assertIn(b"\r\n", raw_tasks)
+            self.assertNotIn(b"\n", raw_tasks.replace(b"\r\n", b""))
+            self.assertEqual(Path(res["archivedHandoff"]).read_bytes(), prior_handoff)
+            looked_up = aiworkspace.voice_lookup(root, "VH-20261209-crlf01")
+            self.assertEqual(looked_up["decision"], "Keep Windows line endings intact in TASKS.md.")
+
 
 if __name__ == "__main__":
     unittest.main()

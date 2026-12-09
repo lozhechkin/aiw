@@ -155,6 +155,31 @@ class CloseAndUpgradeTests(unittest.TestCase):
         aiworkspace.upgrade_workspace(self.root, update_agents=True, date_str="2026-12-09")
         self.assertEqual(first_backup.with_name("AGENTS-2026-12-09-2.md").read_bytes(), previous)
 
+        # archive-handoff and handoff preserve exact CRLF bytes and deduplicate with close
+        crlf_handoff = (
+            b"# Latest handoff\r\n\r\n"
+            b"- Date: 2026-12-08\r\n"
+            b"- Last verified result: Verified CRLF handoff.\r\n"
+            b"- Evidence: local check\r\n"
+            b"- Decisions: Preserve exact bytes.\r\n"
+            b"- Open questions or blockers: None.\r\n"
+            b"- Next action: Archive once.\r\n"
+        )
+        (project / "HANDOFF.md").write_bytes(crlf_handoff)
+        arch_res = self.call("archive-handoff", self.root, "demo")
+        self.assertEqual(arch_res.returncode, 0, arch_res.stderr)
+        archived_once = self.root / "90 Archive" / "demo" / "HANDOFF-2026-12-08.md"
+        self.assertEqual(archived_once.read_bytes(), crlf_handoff)
+        recorded = aiworkspace.record_handoff(
+            self.root, "demo",
+            result="Updated after CRLF archive.",
+            evidence="tests",
+            next_action="Verify single archive.",
+            date_str="2026-12-09",
+        )
+        self.assertEqual(Path(recorded["archivedHandoff"]), archived_once)
+        self.assertFalse((self.root / "90 Archive" / "demo" / "HANDOFF-2026-12-08-2.md").exists())
+
     def test_upgrade_dry_run_legacy_workspace_and_agents_backup(self):
         repo_url = "https://github.com/example/pilot"
         self.assertEqual(self.call("setup", self.root, "alpha", "--github", repo_url).returncode, 0)

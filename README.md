@@ -21,7 +21,7 @@ python3 aiworkspace.py check "$workspace"
 
 Open the workspace in Drive to verify synchronization. Then follow the [Drive and GitHub walkthrough](docs/QUICKSTART.md) to create a test change and continue it in a second chat.
 
-For a clean installation on a new computer, account, or assistant, use the [external acceptance checklist](docs/EXTERNAL-ACCEPTANCE.md).
+For a clean installation on a new computer, account, or assistant, use the [blank-profile onboarding path](docs/ONBOARDING.md) and [external acceptance checklist](docs/EXTERNAL-ACCEPTANCE.md).
 
 ## Working in a chat
 
@@ -35,7 +35,7 @@ Give your assistant the workspace's `AGENTS.md` and your project folder. Use `ai
 - Checks the local layout and the format of saved repository URLs without writing.
 - Optionally reads a native Google Doc, appends text with a revision guard and readback, and reports a GitHub PR head and CI checks.
 
-Drive synchronization is managed by Google Drive for desktop. GitHub pull requests are opened in GitHub or with your authenticated GitHub CLI. See [integrations](docs/INTEGRATIONS.md) for optional native Docs and PR reporting, [scheduled reports](docs/SCHEDULED-REPORTS.md) for opt-in local status reporting and how to stop it, and [static-site deploy](docs/STATIC-DEPLOY.md) for opt-in preview-before-production static hosting gates. Richer integrations are described in the [roadmap](docs/ROADMAP.md).
+Drive synchronization is managed by Google Drive for desktop. GitHub pull requests are opened in GitHub or with your authenticated GitHub CLI. See [integrations](docs/INTEGRATIONS.md) for optional native Docs and PR reporting, [scheduled reports](docs/SCHEDULED-REPORTS.md) for opt-in local status reporting and how to stop it, [status cards](docs/STATUS-CARDS.md) for phone-friendly project cards and selected-project indexes, [portable skills](docs/SKILLS-BUNDLE.md) for deterministic `SKILL.md` bundles and Markdown mirrors, and [static-site deploy](docs/STATIC-DEPLOY.md) for opt-in preview-before-production static hosting gates. Richer integrations are described in the [roadmap](docs/ROADMAP.md).
 
 A local-only pilot remains available. Choose a local root and omit `--github` and `--checkout`. Rerunning `setup` preserves existing project files. To link a local project to GitHub later, rerun `setup` with `--github`. With `--checkout`, an existing checkout must have a commit, the expected Git root, and the original origin URL. You can also run `doctor --root <workspace>` to diagnose an existing layout.
 

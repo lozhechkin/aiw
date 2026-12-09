@@ -2,7 +2,13 @@
 
 ## Unreleased
 
-- None yet.
+- Added `voice-lookup` to locate and verify recorded voice-to-text handoffs by durable session ID across active `HANDOFF.md` and rotated `90 Archive/<slug>/HANDOFF-*.md` records while detecting missing, duplicate, or conflicting entries.
+- Preserved exact raw `HANDOFF.md` bytes when archiving across `archive-handoff`, `handoff`, `voice-handoff`, `review-handoff`, and `deploy-*`, and preserved existing CRLF line endings in `TASKS.md` during `voice-handoff`.
+- Added single-PR exact-revision WP58 handoff lookup (`inbox-lookup`) and persistent project inbox configuration (`inbox-config`) in `project.json` with `--dry-run`, `--show`, and `--disable`.
+- Added phone-friendly shareable project status cards (`status-card`) and selected-project status indexes (`status-index`) with local-path redaction and separate observation vs. update dates.
+- Added deterministic portable `SKILL.md` packaging (`skills-bundle`), verified local installation with conflict preservation (`skills-install`), and single-file Markdown bundle mirrors (`skills-mirror`).
+- Added standard Python packaging (`pyproject.toml`, `aiwa` console entry point, and `aiwa_templates` wheel data), extracted pure Markdown helpers into `markdown_docs.py`, and added `close` and `upgrade` workspace lifecycle commands.
+- Hardened static-site staging in `deploy.py` to preserve concurrent operator edits, retain POSIX serving permissions across directory replacement without broadening access, and clean up read-only retired backups safely.
 
 ## 0.5.0
 

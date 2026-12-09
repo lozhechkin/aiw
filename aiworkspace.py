@@ -498,11 +498,12 @@ def archive_handoff(root, slug, date_str=None):
     require_directory(project)
     handoff_file = project / "HANDOFF.md"
     require_file(handoff_file)
-    content = handoff_file.read_text(encoding="utf-8")
+    with handoff_file.open(encoding="utf-8", newline="") as handle:
+        content = handle.read()
     fields = _parse_handoff_text(content)
     if not fields["Last verified result"]:
         raise ValueError("Cannot archive an empty handoff; record a verified result first.")
-    candidate, created = _write_handoff_archive(root, slug, content, fields, date_str=date_str)
+    candidate, created = _write_handoff_archive(root, slug, content, fields, date_str=date_str, newline="")
     if created:
         print(f"Handoff archived: {candidate}")
     else:
@@ -1093,7 +1094,9 @@ def _check_archive_dir_ready(root, slug):
 def _write_deploy_handoff(root, slug, content, date_str_explicit):
     handoff_file = root / "10 Projects" / slug / "HANDOFF.md"
     require_file(handoff_file)
-    existing_content = handoff_file.read_text(encoding="utf-8")
+    with handoff_file.open(encoding="utf-8", newline="") as handle:
+        raw_existing = handle.read()
+    existing_content = raw_existing.replace("\r\n", "\n").replace("\r", "\n")
     existing_fields = _parse_handoff_text(existing_content)
     expected_fields = _parse_handoff_text(content)
     prior_date = existing_fields["Date"]
@@ -1111,7 +1114,7 @@ def _write_deploy_handoff(root, slug, content, date_str_explicit):
     )
     archived_path = None
     if has_meaningful_handoff:
-        archived_path, _ = _write_handoff_archive(root, slug, existing_content, existing_fields)
+        archived_path, _ = _write_handoff_archive(root, slug, raw_existing, existing_fields, newline="")
     write_verified_text(handoff_file, content, overwrite=True)
     return archived_path, True
 
@@ -1689,7 +1692,9 @@ def record_handoff(
         f"- Next action: {clean_next_action}\n\n"
         "Keep earlier handoffs as dated files when they are needed for history.\n"
     )
-    existing_content = handoff_file.read_text(encoding="utf-8")
+    with handoff_file.open(encoding="utf-8", newline="") as handle:
+        raw_existing = handle.read()
+    existing_content = raw_existing.replace("\r\n", "\n").replace("\r", "\n")
     existing_fields = _parse_handoff_text(existing_content)
     prior_date = existing_fields["Date"]
     same_handoff = existing_content == content
@@ -1713,7 +1718,7 @@ def record_handoff(
         or existing_content.strip() != template("HANDOFF.md").strip()
     )
     if has_meaningful_handoff:
-        archived_path, _ = _write_handoff_archive(root, target_slug, existing_content, existing_fields)
+        archived_path, _ = _write_handoff_archive(root, target_slug, raw_existing, existing_fields, newline="")
     write_verified_text(handoff_file, content, overwrite=True)
     return {
         "project": target_slug,
@@ -2168,6 +2173,7 @@ def voice_handoff(
     handoff_file = project / "HANDOFF.md"
     require_file(tasks_file)
     require_file(handoff_file)
+    _check_archive_dir_ready(root, slug)
 
     expected_task = f"Voice handoff `{session_id}`: {clean_decision}"
     expected_item = {
@@ -2195,8 +2201,9 @@ def voice_handoff(
         "Keep earlier handoffs as dated files when they are needed for history.\n"
     )
 
-    existing_tasks_text = tasks_file.read_text(encoding="utf-8")
-    existing_items, _ = parse_tasks(tasks_file)
+    with tasks_file.open(encoding="utf-8", newline="") as handle:
+        existing_tasks_text = handle.read()
+    existing_items, _ = markdown_docs.parse_tasks_text(existing_tasks_text)
     id_token = f"`{session_id}`"
     task_prefix = f"Voice handoff {id_token}:"
     matching_items = [item for item in existing_items if item["task"].startswith(task_prefix)]
@@ -2205,7 +2212,9 @@ def voice_handoff(
     if len(matching_items) == 1 and matching_items[0] != expected_item:
         raise ValueError(f"Conflicting task row already exists for voice session ID: {session_id}")
 
-    existing_handoff_text = handoff_file.read_text(encoding="utf-8")
+    with handoff_file.open(encoding="utf-8", newline="") as handle:
+        raw_existing_handoff = handle.read()
+    existing_handoff_text = raw_existing_handoff.replace("\r\n", "\n").replace("\r", "\n")
     existing_fields = _parse_handoff_text(existing_handoff_text)
     expected_fields = _parse_handoff_text(handoff_content)
     expected_result = expected_fields["Last verified result"]
@@ -2237,12 +2246,12 @@ def voice_handoff(
         )
         if has_meaningful_handoff:
             archived_path, _ = _write_handoff_archive(
-                root, slug, existing_handoff_text, existing_fields
+                root, slug, raw_existing_handoff, existing_fields, newline=""
             )
 
     tasks_updated = False
     if updated_tasks_text is not None:
-        write_verified_text(tasks_file, updated_tasks_text, overwrite=True)
+        write_verified_text(tasks_file, updated_tasks_text, overwrite=True, newline="")
         tasks_updated = True
 
     handoff_updated = False
@@ -2261,6 +2270,134 @@ def voice_handoff(
         "tasksFile": str(tasks_file),
         "handoffFile": str(handoff_file),
     }
+
+
+def _collect_project_voice_handoffs(root, project, session_id, task_decision=None):
+    result_prefix = f"Recorded voice session handoff `{session_id}`"
+    id_token = f"`{session_id}`"
+    handoff_file = project / "HANDOFF.md"
+    current_fields = parse_handoff(handoff_file)
+
+    def _matches(fields):
+        res = fields["Last verified result"]
+        if res.startswith(result_prefix):
+            return True
+        return task_decision is not None and id_token in res and fields["Decisions"] == task_decision
+
+    current_match = (handoff_file, current_fields) if _matches(current_fields) else None
+    archived_matches = []
+    archive_dir = root / "90 Archive" / project.name
+    if archive_dir.exists() or archive_dir.is_symlink():
+        _check_archive_dir_ready(root, project.name)
+        for entry in sorted(archive_dir.iterdir()):
+            if not entry.name.startswith("HANDOFF-") or not entry.name.endswith(".md"):
+                continue
+            require_file(entry)
+            fields = parse_handoff(entry)
+            if _matches(fields):
+                archived_matches.append((entry, fields))
+    return current_match, archived_matches
+
+
+def voice_lookup(root, session_id, slug=None):
+    if not isinstance(session_id, str) or not VOICE_SESSION_ID.fullmatch(session_id):
+        raise ValueError(
+            "Use a durable voice session ID (3-80 ASCII letters, digits, '.', '_', ':', or '-')."
+        )
+    _validate_workspace(root)
+    if slug is not None:
+        project_slug(slug)
+        target = root / "10 Projects" / slug
+        if not target.exists():
+            raise ValueError(f"Project does not exist: {slug}")
+        require_directory(target)
+        projects = [target]
+    else:
+        projects = list(iter_project_dirs(root))
+
+    task_prefix = f"Voice handoff `{session_id}`:"
+    found = []
+    for project in projects:
+        items, _ = parse_tasks(project / "TASKS.md")
+        task_matches = [item for item in items if item["task"].startswith(task_prefix)]
+        if len(task_matches) > 1:
+            raise ValueError(f"Duplicate task rows exist for voice session ID: {session_id}")
+        task_decision = task_matches[0]["task"][len(task_prefix):].strip() if task_matches else None
+        current_match, archived_matches = _collect_project_voice_handoffs(
+            root, project, session_id, task_decision=task_decision
+        )
+        all_handoffs = ([current_match] if current_match is not None else []) + archived_matches
+        if not task_matches and not all_handoffs:
+            continue
+        if task_matches and not all_handoffs:
+            raise ValueError(
+                f"Incomplete voice handoff for session ID {session_id} in {project.name}: missing handoff record."
+            )
+        if all_handoffs and not task_matches:
+            raise ValueError(
+                f"Incomplete voice handoff for session ID {session_id} in {project.name}: missing task row in TASKS.md."
+            )
+
+        reference_fields = all_handoffs[0][1]
+        for _, other_fields in all_handoffs[1:]:
+            if any(other_fields[key] != reference_fields[key] for key in HANDOFF_KEYS if key != "Date"):
+                raise ValueError(f"Conflicting handoff records exist for voice session ID: {session_id}")
+
+        if current_match is not None:
+            handoff_source = "current"
+            handoff_path, handoff_fields = current_match
+            archived_path = archived_matches[-1][0] if archived_matches else None
+        else:
+            handoff_source = "archived"
+            handoff_path, handoff_fields = archived_matches[-1]
+            archived_path = handoff_path
+
+        if handoff_fields["Decisions"] != task_decision:
+            raise ValueError(
+                f"Conflicting decision between TASKS.md and handoff for voice session ID: {session_id}"
+            )
+        task_item = task_matches[0]
+        found.append({
+            "sessionId": session_id,
+            "project": project.name,
+            "verified": True,
+            "date": handoff_fields["Date"] or None,
+            "decision": task_decision,
+            "nextAction": task_item["nextAction"],
+            "handoffNextAction": handoff_fields["Next action"],
+            "status": task_item["status"],
+            "owner": task_item["owner"],
+            "evidence": task_item["evidence"],
+            "blocker": handoff_fields["Open questions or blockers"],
+            "handoffSource": handoff_source,
+            "tasksFile": str(project / "TASKS.md"),
+            "handoffFile": str(handoff_path),
+            "archivedHandoff": str(archived_path) if archived_path is not None else None,
+        })
+
+    if not found:
+        raise ValueError(f"No recorded voice handoff found for session ID: {session_id}")
+    if len(found) > 1:
+        names = ", ".join(entry["project"] for entry in found)
+        raise ValueError(
+            f"Multiple projects contain voice session ID {session_id} ({names}); pass an explicit project slug."
+        )
+    return found[0]
+
+
+def format_voice_lookup_text(data):
+    lines = [
+        f"Project: {data['project']}",
+        f"Verified ID: {data['sessionId']}",
+        f"Date: {data['date'] or 'not recorded'}",
+        f"Status: {data['status']}",
+        f"Handoff source: {data['handoffSource']} ({data['handoffFile']})",
+        f"Decision: {data['decision']}",
+        f"Next action: {data['nextAction']}",
+    ]
+    if data["blocker"] and data["blocker"] != "None.":
+        lines.append(f"Blockers: {data['blocker']}")
+    return "\n".join(lines)
 
 
 def review_handoff(root, slug, number, repository=None, question=None):
@@ -2315,7 +2452,9 @@ def review_handoff(root, slug, number, repository=None, question=None):
     )
     handoff_file = project / "HANDOFF.md"
     require_file(handoff_file)
-    existing_content = handoff_file.read_text(encoding="utf-8")
+    with handoff_file.open(encoding="utf-8", newline="") as handle:
+        raw_existing = handle.read()
+    existing_content = raw_existing.replace("\r\n", "\n").replace("\r", "\n")
     existing_fields = _parse_handoff_text(existing_content)
     prior_date = existing_fields["Date"]
     same_review = existing_content == content
@@ -2332,7 +2471,7 @@ def review_handoff(root, slug, number, repository=None, question=None):
         )
         if has_meaningful_handoff:
             archived_path, _ = _write_handoff_archive(
-                root, slug, existing_content, existing_fields
+                root, slug, raw_existing, existing_fields, newline=""
             )
         write_verified_text(handoff_file, content, overwrite=True)
     return {
@@ -2717,6 +2856,12 @@ def main(argv=None):
     cli.add_argument("--status", default="Done", help="task status in TASKS.md")
     cli.add_argument("--blocker", default="None.", help="open questions or blockers")
     cli.add_argument("--evidence", help="override evidence string")
+    cli.add_argument("--json", action="store_true")
+
+    cli = sub.add_parser("voice-lookup", help="locate and verify a recorded voice handoff by durable session ID without writing")
+    cli.add_argument("root", type=Path)
+    cli.add_argument("slug", nargs="?", help="optional project slug (searches all workspace projects when omitted)")
+    cli.add_argument("--id", dest="session_id", required=True, help="durable voice session ID to look up")
     cli.add_argument("--json", action="store_true")
 
     cli = sub.add_parser("task-add", help="idempotently add a task row to a project's TASKS.md")
@@ -3131,6 +3276,12 @@ def main(argv=None):
                 print(f"Voice handoff recorded: {result['sessionId']} ({result['project']})")
             else:
                 print(f"Voice handoff already recorded: {result['sessionId']} ({result['project']})")
+        elif args.command == "voice-lookup":
+            result = voice_lookup(root, args.session_id, slug=args.slug)
+            if args.json:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            else:
+                print(format_voice_lookup_text(result))
         elif args.command == "task-add":
             result = task_add(
                 root,
