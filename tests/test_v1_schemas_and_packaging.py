@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -61,6 +62,7 @@ class V1SchemasAndPackagingTests(unittest.TestCase):
             proj_cfg_path = ws / "10 Projects" / "alpha" / "project.json"
             proj_cfg = json.loads(proj_cfg_path.read_text(encoding="utf-8"))
             self.assertEqual(proj_cfg["schemaVersion"], 1)
+            self.assertEqual(proj_cfg["slug"], "alpha")
             self.assertEqual(proj_cfg["repository"], "https://github.com/example/alpha")
 
             # Reject unsupported future schemaVersion in project.json
@@ -92,6 +94,9 @@ class V1SchemasAndPackagingTests(unittest.TestCase):
             self.assertEqual(deploy_data["schemaVersion"], 1)
             self.assertIn("preview", deploy_data)
             self.assertIn("buildDigest", deploy_data["preview"])
+            self.assertEqual(deploy_data["preview"]["date"], "2026-12-09")
+            self.assertTrue(deploy_data["preview"]["localVerified"])
+            self.assertNotIn("pendingHandoff", deploy_data)
 
             # Reject unsupported future schemaVersion in DEPLOY.json
             saved_deploy_bytes = deploy_json_path.read_bytes()
@@ -118,7 +123,16 @@ class V1SchemasAndPackagingTests(unittest.TestCase):
             manifest = json.loads((bundle_dir / "manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["schemaVersion"], 1)
             self.assertIn("bundleDigest", manifest)
-            self.assertIn("files", manifest)
+            payload = (skill_dir / "SKILL.md").read_bytes()
+            self.assertEqual(manifest["files"]["demo-skill/SKILL.md"], {
+                "sha256": hashlib.sha256(payload).hexdigest(), "bytes": len(payload),
+            })
+            manifest["schemaVersion"] = 99
+            (bundle_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            rejected = self._run_cli("skills-mirror", str(bundle_dir),
+                                     "--output", str(root / "mirror.md"), env_extra=env, check=False)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("schemaVersion", rejected.stderr)
 
     def test_v05_workspace_upgrade_preserves_user_files_byte_for_byte(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
