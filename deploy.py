@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import tempfile
 import unicodedata
 from urllib.error import HTTPError, URLError
@@ -191,8 +192,44 @@ def _copy_tree_regular(source_dir, dest_dir):
             shutil.copyfile(src_file, dst_file)
 
 
+def _apply_posix_serving_modes(stage_dir, root_mode):
+    if os.name != "posix":
+        return None
+    dir_mode = (root_mode & 0o775) | 0o700
+    file_mode = (dir_mode & 0o664) | 0o600
+    for dirpath, dirnames, filenames in os.walk(stage_dir, topdown=True, followlinks=False, onerror=_raise_walk_error):
+        current = Path(dirpath)
+        os.chmod(current, dir_mode)
+        for fname in filenames:
+            os.chmod(current / fname, file_mode)
+    return dir_mode
+
+
+def _capture_expected_posix_mode(target_dir):
+    if os.name != "posix":
+        return None
+    if target_dir.exists():
+        # Preserve owner/group/other serving bits without special bits or world-writable bits.
+        return (stat.S_IMODE(target_dir.stat().st_mode) & 0o775) | 0o700
+    # First deploy to a new destination stays owner-only by default (no access broadening).
+    return 0o700
+
+
+def _revalidate_captured_previous(backup_dir, has_existing_files, managed_digest):
+    if has_existing_files:
+        try:
+            captured = build_manifest(backup_dir)
+        except (OSError, ValueError):
+            return False
+        return captured["buildDigest"] == managed_digest
+    try:
+        return not any(backup_dir.iterdir())
+    except OSError:
+        return False
+
+
 def mirror_static_site(source_dir, target_dir, expected_digest, managed_digest=None):
-    """Safely mirror source_dir into target_dir with rollback preservation.
+    """Safely mirror source_dir into target_dir with concurrent-edit, permission, and rollback guards.
 
     A non-empty target_dir is only replaced when it already matches expected_digest
     (idempotent no-op) or matches managed_digest previously recorded in DEPLOY.json.
@@ -227,6 +264,7 @@ def mirror_static_site(source_dir, target_dir, expected_digest, managed_digest=N
                 f"Refusing to replace target directory whose contents differ from DEPLOY.json: {target_dir}."
             )
 
+    expected_posix_mode = _capture_expected_posix_mode(target_dir)
     stage_dir = Path(tempfile.mkdtemp(prefix=".aiwa-deploy-stage-", dir=target_dir.parent))
     backup_parent = None
     backup_dir = None
@@ -236,11 +274,24 @@ def mirror_static_site(source_dir, target_dir, expected_digest, managed_digest=N
         staged_manifest = build_manifest(stage_dir)
         if staged_manifest["buildDigest"] != expected_digest:
             raise ValueError("Staged static site digest mismatch before switch.")
+        applied_posix_mode = _apply_posix_serving_modes(stage_dir, expected_posix_mode)
 
         if target_dir.exists():
             backup_parent = Path(tempfile.mkdtemp(prefix=".aiwa-deploy-backup-", dir=target_dir.parent))
             backup_dir = backup_parent / "previous"
             target_dir.rename(backup_dir)
+            if not _revalidate_captured_previous(backup_dir, has_existing_files, managed_digest):
+                try:
+                    backup_dir.rename(target_dir)
+                except Exception as restore_error:
+                    raise ValueError(
+                        f"Target directory changed during staging and restore failed ({restore_error}); "
+                        f"edited contents preserved at: {backup_dir}"
+                    ) from None
+                shutil.rmtree(backup_parent, ignore_errors=True)
+                raise ValueError(
+                    f"Target directory changed during staging; aborted switch and restored edited contents at: {target_dir}"
+                )
         try:
             stage_dir.rename(target_dir)
             stage_dir = None
@@ -248,6 +299,12 @@ def mirror_static_site(source_dir, target_dir, expected_digest, managed_digest=N
             verified = build_manifest(target_dir)
             if verified["buildDigest"] != expected_digest:
                 raise ValueError("Post-switch static site readback digest mismatch.")
+            if applied_posix_mode is not None:
+                actual_mode = stat.S_IMODE(target_dir.stat().st_mode) & 0o777
+                if actual_mode != applied_posix_mode:
+                    raise ValueError(
+                        f"Post-switch permission mismatch: expected {oct(applied_posix_mode)}, got {oct(actual_mode)}."
+                    )
         except Exception as switch_error:
             if backup_dir is not None and backup_dir.exists():
                 failed_dir = backup_parent / "failed"
