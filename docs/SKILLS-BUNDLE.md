@@ -56,4 +56,3 @@ python3 skills_mirror.py status /path/to/mirror-fixture --json
 ```
 
 See [the reproducible synthetic mirror update and recovery exercise](SKILLS-MIRROR-UPDATE-EVIDENCE.md) for full commands, write-count proofs, interruption/conflict recovery checks, and how the offline document adapter differs from live Google Drive or Google Docs deployment.
-

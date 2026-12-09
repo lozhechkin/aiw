@@ -419,6 +419,44 @@ class SkillsMirrorUpdateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "integrity check"):
             skills_mirror.read_skills_mirror(adapter)
 
+    def test_concurrent_adapter_writers_and_interrupted_state_commit(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        fixture = self.temp / "transactional"
+        adapter = skills_mirror.OfflineDocumentAdapter(fixture)
+        original = adapter.write_document("index", "A")
+        barrier = Barrier(2)
+        def update(text):
+            other = skills_mirror.OfflineDocumentAdapter(fixture)
+            barrier.wait(timeout=5)
+            try:
+                other.write_document("index", text, required_revision=original["revision"])
+            except skills_mirror.RevisionConflictError:
+                return False
+            return True
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(sorted(pool.map(update, ["B", "C"])), [False, True])
+        before = adapter.read_document("index")
+        # A fresh adapter must recover the old revision after process interruption.
+        script = """import os, sys, skills_mirror as sm
+from pathlib import Path
+adapter = sm.OfflineDocumentAdapter(Path(sys.argv[1]))
+atomic = sm._atomic_write_utf8
+def stop_before_state(path, text):
+    if path.name == "state.json":
+        os._exit(47)
+    atomic(path, text)
+sm._atomic_write_utf8 = stop_before_state
+adapter.write_document("index", "interrupted", required_revision=sys.argv[2])
+"""
+        interrupted = subprocess.run([sys.executable, "-c", script, str(fixture), before["revision"]], cwd=ROOT)
+        self.assertEqual(interrupted.returncode, 47)
+        restored = skills_mirror.OfflineDocumentAdapter(fixture)
+        self.assertEqual(restored.read_document("index"), before)
+        self.assertEqual(restored.write_count, 2)
+        restored.write_document("index", "D", required_revision=before["revision"])
+        self.assertEqual(restored.read_document("index")["text"], "D")
+
     def test_published_evidence_matches_deterministic_synthetic_digests_and_is_owner_neutral(self):
         evidence_path = ROOT / "docs" / "SKILLS-MIRROR-UPDATE-EVIDENCE.md"
         self.assertTrue(evidence_path.is_file(), "Missing docs/SKILLS-MIRROR-UPDATE-EVIDENCE.md")

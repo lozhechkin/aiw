@@ -1,5 +1,6 @@
 """Versioned multi-document skills mirror publisher, reader, and offline document adapter."""
 
+from contextlib import contextmanager
 import argparse
 import base64
 import hashlib
@@ -11,6 +12,7 @@ import sys
 import tempfile
 import unicodedata
 
+import aiworkspace
 import integrations
 import markdown_docs
 import skills_bundle
@@ -72,7 +74,13 @@ def _atomic_write_utf8(target_path, content):
     parent = target_path.parent
     if parent.is_symlink() or not parent.is_dir():
         raise ValueError(f"Destination parent must be a real directory: {parent}")
-    fd, tmp_name = tempfile.mkstemp(prefix=".aiwa-tmp-", dir=str(parent))
+    # Temporary writes must never appear in the committed list of documents.
+    fixture = parent.parent if target_path.suffix == ".md" else parent
+    stage = fixture / ".mirror-stage"
+    if stage.is_symlink():
+        raise ValueError("Invalid mirror staging directory.")
+    stage.mkdir(exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".aiwa-tmp-", dir=str(stage))
     tmp_path = Path(tmp_name)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
@@ -111,7 +119,65 @@ class OfflineDocumentAdapter:
         self.state_file = self.fixture_dir / "state.json"
         self.docs_dir = self.fixture_dir / "documents"
         if self.fixture_dir.exists():
-            self._load_and_verify_layout()
+            with self._transaction():
+                self._load_and_verify_layout()
+
+    @contextmanager
+    def _transaction(self, create=False):
+        if not self.fixture_dir.exists() and not create:
+            yield
+            return
+        if create:
+            self.fixture_dir.mkdir(parents=True, exist_ok=True)
+        _check_directory_ancestors(self.fixture_dir, "Mirror fixture")
+        if os.name == "posix":
+            import fcntl
+            fd = os.open(self.fixture_dir, os.O_RDONLY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                self._recover_write()
+                yield
+            finally:
+                os.close(fd)
+        else:
+            with aiworkspace.checkout_registry_lock(self.fixture_dir / ".mirror-state.json"):
+                self._recover_write()
+                yield
+
+    def _recover_write(self):
+        pending = self.fixture_dir / ".mirror-pending.json"
+        if pending.is_symlink():
+            raise ValueError("Invalid mirror transaction record.")
+        if not pending.exists():
+            return
+        record = json.loads(pending.read_text(encoding="utf-8"))
+        if not isinstance(record, dict) or record.get("format") != "aiwa-mirror-write-v1":
+            raise ValueError("Unrecognized mirror transaction record.")
+        doc_id = _validate_doc_id(record["document"])
+        doc = self.docs_dir / f"{doc_id}.md"
+        if doc.is_symlink() or self.docs_dir.is_symlink() or self.state_file.is_symlink():
+            raise ValueError("Invalid paths in mirror transaction.")
+        state = json.loads(self.state_file.read_bytes()) if self.state_file.exists() else self._empty_state()
+        current_meta = state["documents"].get(doc_id)
+        previous, following = record["previous"], record["following"]
+        if current_meta not in (previous, following):
+            raise ValueError("Mirror transaction does not match the stored document revision.")
+        actual = _sha256_bytes(doc.read_bytes()) if doc.exists() else None
+        previous_hash = previous["sha256"] if previous else None
+        if current_meta == previous:
+            if actual == following["sha256"] and actual != previous_hash:
+                if previous is None:
+                    doc.unlink()
+                elif _sha256_utf8(record["previousText"])[0] == previous_hash:
+                    _atomic_write_utf8(doc, record["previousText"])
+                else:
+                    raise ValueError("Invalid previous document in mirror transaction.")
+            elif actual != previous_hash:
+                raise ValueError("Document was independently edited; preserving its contents.")
+        elif actual != following["sha256"]:
+            raise ValueError("Committed mirror document failed recovery verification.")
+        pending.unlink()
+
 
     def _empty_state(self):
         return {
@@ -128,7 +194,18 @@ class OfflineDocumentAdapter:
         if self.fixture_dir.is_symlink() or not self.fixture_dir.is_dir():
             raise ValueError(f"Expected a real mirror fixture directory: {self.fixture_dir}")
         entries = {entry.name for entry in self.fixture_dir.iterdir()}
-        if not entries:
+        if ".mirror-stage" in entries:
+            stage = self.fixture_dir / ".mirror-stage"
+            if stage.is_symlink() or not stage.is_dir() or any(
+                item.is_symlink() or not item.is_file() or not item.name.startswith(".aiwa-tmp-")
+                for item in stage.iterdir()
+            ):
+                raise ValueError("Invalid mirror staging directory.")
+            entries.remove(".mirror-stage")
+        if os.name == "nt":
+            entries.discard(".mirror-state.lock")
+        if not entries or (entries == {"documents"} and not self.docs_dir.is_symlink()
+                           and self.docs_dir.is_dir() and not any(self.docs_dir.iterdir())):
             return self._empty_state()
         if entries != {"state.json", "documents"}:
             raise ValueError(f"Mirror fixture contains unmanaged entries: {self.fixture_dir}")
@@ -176,10 +253,12 @@ class OfflineDocumentAdapter:
 
     @property
     def write_count(self):
-        return self._load_and_verify_layout()["writeCount"]
+        with self._transaction():
+            return self._load_and_verify_layout()["writeCount"]
 
     def status(self):
-        state = self._load_and_verify_layout()
+        with self._transaction():
+            state = self._load_and_verify_layout()
         docs = {
             doc_id: dict(meta)
             for doc_id, meta in sorted(state["documents"].items())
@@ -197,6 +276,10 @@ class OfflineDocumentAdapter:
         }
 
     def get_document(self, doc_id):
+        with self._transaction():
+            return self._get_document(doc_id)
+
+    def _get_document(self, doc_id):
         _validate_doc_id(doc_id)
         state = self._load_and_verify_layout()
         meta = state["documents"].get(doc_id)
@@ -235,6 +318,10 @@ class OfflineDocumentAdapter:
             _validate_doc_revision_token(required_revision)
 
         _check_directory_ancestors(self.fixture_dir, "Mirror fixture")
+        with self._transaction(create=True):
+            return self._write_document(doc_id, text, required_revision)
+
+    def _write_document(self, doc_id, text, required_revision):
         state = self._load_and_verify_layout()
         current = state["documents"].get(doc_id)
 
@@ -257,22 +344,13 @@ class OfflineDocumentAdapter:
                     actual_revision=actual_rev,
                 )
 
-        created_fixture_dir = not self.fixture_dir.exists()
-        if created_fixture_dir:
-            self.fixture_dir.mkdir(parents=True, exist_ok=True)
-        created_docs_dir = not self.docs_dir.exists()
         self.docs_dir.mkdir(exist_ok=True)
-
         doc_sha, doc_bytes = _sha256_utf8(text)
         next_seq = state["sequence"] + 1
         next_rev = f"rev-{next_seq:04d}-{doc_sha[:12]}"
         doc_path = self.docs_dir / f"{doc_id}.md"
-        previous_text = (
-            doc_path.read_bytes().decode("utf-8")
-            if current is not None and doc_path.is_file() and not doc_path.is_symlink()
-            else None
-        )
-        _atomic_write_utf8(doc_path, text)
+        previous = self._get_document(doc_id)
+        previous_text = previous["text"] if previous else None
 
         new_documents = dict(state["documents"])
         new_documents[doc_id] = {
@@ -287,23 +365,16 @@ class OfflineDocumentAdapter:
             "sequence": next_seq,
             "documents": dict(sorted(new_documents.items())),
         }
+        pending = self.fixture_dir / ".mirror-pending.json"
+        transaction = {"format": "aiwa-mirror-write-v1", "document": doc_id,
+                       "previous": current, "following": new_documents[doc_id], "previousText": previous_text}
+        _atomic_write_utf8(pending, json.dumps(transaction))
         try:
+            _atomic_write_utf8(doc_path, text)
             _atomic_write_utf8(self.state_file, json.dumps(new_state, indent=2) + "\n")
-        except Exception:
-            try:
-                if previous_text is None:
-                    if doc_path.exists():
-                        doc_path.unlink()
-                else:
-                    _atomic_write_utf8(doc_path, previous_text)
-                if created_docs_dir and self.docs_dir.exists() and not any(self.docs_dir.iterdir()):
-                    self.docs_dir.rmdir()
-                if created_fixture_dir and self.fixture_dir.exists() and not any(self.fixture_dir.iterdir()):
-                    self.fixture_dir.rmdir()
-            except OSError:
-                pass
-            raise
-        verified = self.read_document(doc_id)
+        finally:
+            self._recover_write()
+        verified = self._get_document(doc_id)
         if verified["revision"] != next_rev or verified["text"] != text:
             raise ValueError(f"Document write readback mismatch for {doc_id}.")
         return {"document_id": doc_id, "revision": next_rev, "verified": True}

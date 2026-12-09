@@ -100,8 +100,8 @@ rm -rf "$WORKDIR"
 
 ## Test verification results
 
-- `python3 -m unittest tests/test_skills_mirror_update.py -v` -> `5` tests passed (`OK`).
-- `python3 -m unittest discover -s tests` -> `81` tests passed (`OK`).
+- `python3 -m unittest tests/test_skills_mirror_update.py -v` -> `6` tests passed (`OK`).
+- `python3 -m unittest discover -s tests` -> `82` tests passed (`OK`).
 
 ## Offline document adapter vs. deployment to a real Drive folder
 
