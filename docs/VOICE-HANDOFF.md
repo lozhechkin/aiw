@@ -8,10 +8,12 @@ AIWA supports passing decisions and next steps from a short spoken session (`"AI
    Include or generate a short, unique token for the spoken turn (for example, `VH-YYYYMMDD-<8-hex>` or a UUID) so a later text reader or retried delivery can match the exact handoff.
 2. **Check for an existing delivery before writing (idempotent retry guard).**
    Read `10 Projects/<slug>/TASKS.md` and `10 Projects/<slug>/HANDOFF.md` first:
+   - Match the exact session ID in the task row and in the handoff’s verified result. Check each existing record against the supplied outcome, decision, and next action before writing either file. Stop on conflicting data or duplicate rows and preserve the files for reconciliation.
+   - If only one matching record exists, complete the missing record and read both back. Keep the matching record intact.
    - If the durable ID is already recorded with the same verified outcome, decision, and next action, **reuse the existing entry** without appending a duplicate row in `TASKS.md` or rotating `HANDOFF.md`.
    - If `HANDOFF.md` holds an earlier verified milestone with a different outcome, run `python3 aiworkspace.py archive-handoff "$workspace" <slug>` before replacing `HANDOFF.md`.
 3. **Record the verified voice summary on close (`AIWA close` / «Айва, закрыть»).**
-   - In `10 Projects/<slug>/TASKS.md`, add or update one row containing the durable ID, owner, file readback evidence, status, and next action.
+   - In `10 Projects/<slug>/TASKS.md`, add or update one row containing the durable ID, recorded decision, owner, file readback evidence, status, and next action.
    - In `10 Projects/<slug>/HANDOFF.md`, fill `- Date:`, `- Last verified result:` (naming the durable ID), `- Evidence:`, `- Decisions:` (the spoken decision in plain text), `- Open questions or blockers:`, and `- Next action:`.
    - Read both files back from disk and run `python3 aiworkspace.py check "$workspace"`. If the voice client only produces text output without Drive write access, paste the prepared blocks into `TASKS.md` and `HANDOFF.md` in the synced folder and confirm sync.
 4. **Continue in a clean text chat (`aiwa-start`).**

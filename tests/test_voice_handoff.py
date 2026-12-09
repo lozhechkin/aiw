@@ -18,15 +18,10 @@ def apply_voice_handoff(project_dir, session_id, date_str, decision, next_action
     handoff_file = project_dir / "HANDOFF.md"
     existing_tasks = tasks_file.read_text(encoding="utf-8")
     existing_handoff = handoff_file.read_text(encoding="utf-8")
-    if session_id in existing_tasks and session_id in existing_handoff:
-        return False
 
     row = (
-        f"| Voice handoff `{session_id}`: record spoken decision | AIWA / Owner | "
+        f"| Voice handoff `{session_id}`: {decision} | AIWA / Owner | "
         f"ID `{session_id}` verified in `TASKS.md` and `HANDOFF.md` | Done | {next_action} |\n"
-    )
-    aiworkspace.write_verified_text(
-        tasks_file, existing_tasks.rstrip("\n") + "\n" + row, overwrite=True
     )
     handoff_content = (
         "# Latest handoff\n\n"
@@ -38,7 +33,27 @@ def apply_voice_handoff(project_dir, session_id, date_str, decision, next_action
         f"- Next action: {next_action}\n\n"
         "Keep earlier handoffs as dated files when they are needed for history.\n"
     )
-    aiworkspace.write_verified_text(handoff_file, handoff_content, overwrite=True)
+    task_prefix = f"| Voice handoff `{session_id}`:"
+    matching_rows = [line for line in existing_tasks.splitlines() if line.startswith(task_prefix)]
+    if matching_rows and matching_rows != [row.rstrip("\n")]:
+        raise ValueError("Conflicting task row for this session")
+
+    fields = aiworkspace.parse_handoff(handoff_file)
+    result = fields["Last verified result"]
+    has_handoff = f"`{session_id}`" in result
+    if has_handoff and fields != aiworkspace._parse_handoff_text(handoff_content):
+        raise ValueError("Conflicting handoff for this session")
+    if matching_rows and has_handoff:
+        return False
+
+    if result and not has_handoff:
+        aiworkspace.archive_handoff(project_dir.parents[1], project_dir.name)
+    if not matching_rows:
+        aiworkspace.write_verified_text(
+            tasks_file, existing_tasks.rstrip("\n") + "\n" + row, overwrite=True
+        )
+    if not has_handoff:
+        aiworkspace.write_verified_text(handoff_file, handoff_content, overwrite=True)
     return True
 
 
@@ -64,6 +79,10 @@ class VoiceHandoffFixtureTests(unittest.TestCase):
             next_action = "Draft the static preview checklist in text chat."
             project_dir = root / "10 Projects" / "demo"
 
+            tasks = project_dir / "TASKS.md"
+            handoff = project_dir / "HANDOFF.md"
+            initial_tasks = tasks.read_bytes()
+            initial_handoff = handoff.read_bytes()
             # First delivery writes TASKS.md and HANDOFF.md
             wrote_first = apply_voice_handoff(
                 project_dir, durable_id, "2026-12-09", decision, next_action
@@ -77,6 +96,24 @@ class VoiceHandoffFixtureTests(unittest.TestCase):
             self.assertEqual(proj["handoff"]["Decisions"], decision)
             self.assertEqual(proj["handoff"]["Next action"], next_action)
             self.assertEqual(proj["taskCounts"]["done"], 1)
+
+            delivered_tasks = tasks.read_bytes()
+            delivered_handoff = handoff.read_bytes()
+            for missing, initial in [(tasks, initial_tasks), (handoff, initial_handoff)]:
+                with self.subTest(missing=missing.name):
+                    missing.write_bytes(initial)
+                    before = (tasks.read_bytes(), handoff.read_bytes())
+                    for altered_decision, altered_next in [
+                        ("Different decision", next_action), (decision, "Different action")
+                    ]:
+                        with self.assertRaises(ValueError):
+                            apply_voice_handoff(project_dir, durable_id, "2026-12-09",
+                                                altered_decision, altered_next)
+                        self.assertEqual((tasks.read_bytes(), handoff.read_bytes()), before)
+                    self.assertTrue(apply_voice_handoff(project_dir, durable_id, "2026-12-09",
+                                                        decision, next_action))
+                    self.assertEqual((tasks.read_bytes(), handoff.read_bytes()),
+                                     (delivered_tasks, delivered_handoff))
 
             # Retrying the same durable ID creates neither a duplicate task row nor a duplicate archive
             wrote_retry = apply_voice_handoff(
