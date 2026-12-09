@@ -7,7 +7,7 @@ The [public roadmap](ROADMAP.md) targets stable v1 formats for project configura
 - `schemaVersion`: `1` (`PROJECT_SCHEMA_VERSION`)
 - `slug`: matches the enclosing project directory name
 - `repository`: `null` or HTTPS GitHub URL (`https://github.com/<owner>/<repo>`) matching `REPOSITORY` when both exist
-- `inbox` *(optional)*: per-project WP58 read-only inbox settings (`repository`, `sender`, `receiver`, `receiverLogin`, `baseBranch`)
+- `inbox` *(optional)*: per-project WP58 routing used by lookup and receipt commands (`repository`, `sender`, `receiver`, `receiverLogin`, `baseBranch`). Posting a receipt requires separate authorization.
 
 ## 2. Machine-local checkout registry (`checkouts.json`)
 
