@@ -20,6 +20,7 @@ import integrations
 import markdown_docs
 import status_cards
 import skills_bundle
+import workspace_ops
 
 VERSION = "0.5.0"
 PROJECT_SCHEMA_VERSION = 1
@@ -2577,6 +2578,25 @@ def main(argv=None):
     cli.add_argument("--search-root", type=Path)
     cli.add_argument("--json", action="store_true")
 
+    cli = sub.add_parser("discover-sync", help="discover local synced folders across cloud/sync providers without writing")
+    cli.add_argument("--search-root", type=Path, help="explicit directory to scan instead of OS defaults")
+    cli.add_argument("--provider", dest="providers", action="append", choices=workspace_ops.KNOWN_SYNC_PROVIDERS, help="filter by sync provider (repeatable)")
+    cli.add_argument("--json", action="store_true")
+
+    cli = sub.add_parser("milestones", help="summarize cross-project milestones, blockers, and dependencies without writing")
+    cli.add_argument("root", type=Path)
+    cli.add_argument("--milestone", help="optional milestone name filter")
+    cli.add_argument("--json", action="store_true")
+
+    cli = sub.add_parser("preview-verify", help="verify a static-site preview URL against expected markers or SHA-256 without writing")
+    cli.add_argument("--url", required=True, help="HTTPS preview URL (or local loopback http:// for testing)")
+    cli.add_argument("--expect-marker", dest="markers", action="append", default=[], help="required text marker (repeatable)")
+    cli.add_argument("--expect-sha256", help="expected 64-char SHA-256 digest")
+    cli.add_argument("--expect-file", type=Path, help="local built file whose SHA-256 must match the preview response")
+    cli.add_argument("--timeout", type=float, default=workspace_ops.DEFAULT_TIMEOUT)
+    cli.add_argument("--max-bytes", type=int, default=workspace_ops.DEFAULT_MAX_BYTES)
+    cli.add_argument("--json", action="store_true")
+
     cli = sub.add_parser("setup", help="initialize a workspace and create or reuse one project")
     cli.add_argument("root", type=Path)
     cli.add_argument("slug")
@@ -2932,6 +2952,39 @@ def main(argv=None):
                     else:
                         print(f"{entry['error']} Path: {entry['path']}", file=sys.stderr)
             return 0 if all(entry["accessible"] for entry in drives) else 1
+        if args.command == "discover-sync":
+            folders = workspace_ops.discover_sync_folders(
+                search_root=args.search_root.expanduser() if args.search_root else None,
+                providers=args.providers,
+            )
+            if args.json:
+                print(json.dumps({"syncFolders": folders}, indent=2, ensure_ascii=False))
+            elif not folders:
+                print("No local synced folders detected.")
+            else:
+                for entry in folders:
+                    if entry["accessible"]:
+                        ws_note = f" (workspaces: {len(entry['workspaceCandidates'])})" if entry["workspaceCandidates"] else ""
+                        print(f"[{entry['provider']}] available: {entry['path']}{ws_note}")
+                    else:
+                        print(f"[{entry['provider']}] {entry['error']} Path: {entry['path']}", file=sys.stderr)
+            return 0 if all(entry["accessible"] for entry in folders) else 1
+        if args.command == "preview-verify":
+            result = workspace_ops.verify_preview_url(
+                args.url,
+                expect_markers=args.markers,
+                expect_sha256=args.expect_sha256,
+                expect_file=args.expect_file.expanduser() if args.expect_file else None,
+                timeout=args.timeout,
+                max_bytes=args.max_bytes,
+            )
+            if args.json:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            elif result["ok"]:
+                print(f"Preview verified: {result['url']} (HTTP {result['statusCode']}, sha256={result['sha256'][:12]})")
+            else:
+                print(f"Preview verification failed: {'; '.join(result['errors'])}", file=sys.stderr)
+            return 0 if result["ok"] else 1
         if args.command == "doctor":
             if args.check_remote and not args.github:
                 raise ValueError("--check-remote requires --github.")
@@ -3009,6 +3062,9 @@ def main(argv=None):
         elif args.command == "summary":
             data = workspace_summary(root)
             print(json.dumps(data, indent=2, ensure_ascii=False) if args.json else format_summary_text(data))
+        elif args.command == "milestones":
+            rollup = workspace_ops.build_milestone_rollup(root, milestone_filter=args.milestone)
+            print(json.dumps(rollup, indent=2, ensure_ascii=False) if args.json else workspace_ops.render_milestone_markdown(rollup), end="" if not args.json else "\n")
         elif args.command == "start":
             data = start_session(root, args.slug)
             print(json.dumps(data, indent=2, ensure_ascii=False) if args.json else format_start_text(data))

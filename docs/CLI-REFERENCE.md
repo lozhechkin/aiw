@@ -16,6 +16,7 @@ See [QUICKSTART.md](QUICKSTART.md), [ONBOARDING.md](ONBOARDING.md), and [ARCHITE
 | `check` | Read-only | Validate workspace layout, project metadata, and active-project pointers |
 | `doctor` | Read-only | Diagnose local Python, Git, GitHub CLI, checkout, and Drive setup |
 | `discover-drive` | Read-only | Discover local Google Drive for desktop mount paths |
+| `discover-sync` | Read-only | Discover local synced folders across Google Drive, iCloud, OneDrive, Dropbox, and Syncthing |
 | `select` | Writes workspace | Record the default active project in `99 System/ACTIVE_PROJECT` |
 | `upgrade` | Writes workspace or previews with `--dry-run` | Upgrade an existing workspace layout without overwriting user project files |
 
@@ -40,6 +41,7 @@ See [RESUMPTION-REHEARSAL.md](RESUMPTION-REHEARSAL.md) and [SCHEDULED-REPORTS.md
 | `close` | Writes workspace | Run verified `aiwa-close`: update `TASKS.md`, archive and write `HANDOFF.md`, and run `check` |
 | `archive-handoff` | Writes workspace | Copy a verified project `HANDOFF.md` into `90 Archive/<slug>/` |
 | `summary` | Read-only | Summarize tasks, handoffs, and local checkouts across projects |
+| `milestones` | Read-only | Summarize cross-project milestones, blockers, and dependency cycles |
 | `report` | Prints by default | Generate a cross-project report. Save with `--write-inbox` or `--output` |
 
 ## Task Management
@@ -98,6 +100,7 @@ See [STATIC-DEPLOY.md](STATIC-DEPLOY.md).
 | --- | --- | --- |
 | `deploy-preview` | Writes local evidence and optional preview directory | Verify a build and record preview evidence. Use `--verify-url` to read back an already published preview |
 | `deploy-promote` | Writes local evidence and optional production directory | Require matching preview proof, then stage locally or read back an already published site with `--verify-url` |
+| `preview-verify` | Read-only | Verify a static-site preview URL against expected markers or SHA-256 without writing |
 
 ## Portable Skills Distribution
 
