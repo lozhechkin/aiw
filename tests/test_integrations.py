@@ -274,6 +274,7 @@ class GitHubTests(unittest.TestCase):
         responses = [
             subprocess.CompletedProcess([], 0, json.dumps(pr_page_1) + "\n" + json.dumps(pr_page_2), ""),
             subprocess.CompletedProcess([], 0, json.dumps(c10_p1) + json.dumps(c10_p2), ""),
+            subprocess.CompletedProcess([], 0, json.dumps({"sha": sha_result}), ""),
             subprocess.CompletedProcess([], 0, json.dumps(c15), ""),
             subprocess.CompletedProcess([], 0, json.dumps(c16), ""),
         ]
@@ -296,6 +297,24 @@ class GitHubTests(unittest.TestCase):
         self.assertEqual(by_num[15]["resultComments"], [])
         self.assertEqual(by_num[16]["status"], "pending")
         self.assertEqual(by_num[16]["ackComments"], [])
+
+        for code, body, stderr in [(1, "", "HTTP 404"), (1, "", "HTTP 403"),
+                                   (0, json.dumps({"sha": sha_stale}), ""), (0, "{}", "")]:
+            with self.subTest(code=code, body=body, stderr=stderr):
+                replies = [
+                    subprocess.CompletedProcess([], 0, json.dumps([pr_page_1[0]]), ""),
+                    subprocess.CompletedProcess([], 0, json.dumps(c10_p2), ""),
+                    subprocess.CompletedProcess([], code, body, stderr),
+                ]
+                with patch.object(integrations.subprocess, "run", side_effect=replies) as gh:
+                    item = integrations.handoff_inbox(
+                        "owner/repo", "owner", "antigravity", receiver_login="receiver-bot"
+                    )["handoffs"][0]
+                self.assertEqual(gh.call_args.args[0], ["gh", "api", f"repos/owner/repo/git/commits/{sha_result}"])
+                self.assertEqual(item["status"], "pending")
+                self.assertEqual(item["resultComments"], [])
+                self.assertEqual(item["unverifiedResultComments"][0]["resultCommitSha"], sha_result)
+                self.assertTrue(item["unverifiedResultComments"][0]["error"])
 
         # Invalid inputs fail before calling gh
         with patch.object(integrations.subprocess, "run") as gh_mock:

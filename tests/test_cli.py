@@ -739,6 +739,7 @@ class WorkspaceTest(unittest.TestCase):
                  "created_at": "2026-12-09T01:00:00Z",
                  "user": {"login": "example"}, "body": f"WP58 RESULT {sha_done} {sha_res}"},
             ]), ""),
+            subprocess.CompletedProcess([], 0, json.dumps({"sha": sha_res}), ""),
             subprocess.CompletedProcess([], 0, json.dumps([]), ""),
         ]
         buf = io.StringIO()

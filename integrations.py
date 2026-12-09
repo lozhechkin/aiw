@@ -467,6 +467,23 @@ def _gh_api_paginated(endpoint, action, target):
         raise ValueError(f"GitHub API returned invalid JSON when trying to {action} {target}.") from None
 
 
+def _result_commit_error(repository, sha):
+    endpoint = f"repos/{repository}/git/commits/{sha}"
+    try:
+        reply = subprocess.run(["gh", "api", endpoint], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return "GitHub CLI is unavailable or timed out."
+    if reply.returncode:
+        return _classify_gh_error(reply.stderr, "verify result commit in", repository)
+    try:
+        commit = json.loads(reply.stdout)
+    except ValueError:
+        commit = None
+    if not isinstance(commit, dict) or commit.get("sha") != sha:
+        return "GitHub did not return the requested result commit."
+    return None
+
+
 def _parse_wp58_receipt(body):
     if not isinstance(body, str):
         return None
@@ -565,6 +582,7 @@ def handoff_inbox(repository, sender, receiver, base_branch="main", receiver_log
         )
         ack_comments = []
         result_comments = []
+        unverified_results = []
         for comment in comments:
             if not isinstance(comment, dict):
                 continue
@@ -586,7 +604,12 @@ def handoff_inbox(repository, sender, receiver, base_branch="main", receiver_log
                 ack_comments.append(entry)
             else:
                 entry["resultCommitSha"] = result_sha
-                result_comments.append(entry)
+                error = _result_commit_error(repository, result_sha)
+                if error:
+                    entry["error"] = error
+                    unverified_results.append(entry)
+                else:
+                    result_comments.append(entry)
         if result_comments:
             status = "completed"
         elif ack_comments:
@@ -599,6 +622,7 @@ def handoff_inbox(repository, sender, receiver, base_branch="main", receiver_log
             "status": status,
             "ackComments": ack_comments,
             "resultComments": result_comments,
+            "unverifiedResultComments": unverified_results,
         })
         handoffs.append(record)
 

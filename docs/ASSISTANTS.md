@@ -56,6 +56,8 @@ For discovery, you can run the read-only `inbox-check` command (which paginates 
 python3 aiworkspace.py inbox-check --repo OWNER/REPO --sender LOGIN --receiver antigravity --base BRANCH --json
 ```
 
+A RESULT counts as completed only when the commit API in the selected repository returns the exact result SHA. An inaccessible or missing commit leaves the delivery visible under `--pending-only`; the receipt and reason appear in `unverifiedResultComments`.
+
 Or run the equivalent read-only `gh api` lookup directly. Replace OWNER/REPO, LOGIN, BRANCH and the receiver prefix with the approved settings. It returns references to inspect, even if a PR has already merged. A GitHub connector can perform the same lookup.
 
 ```bash

@@ -901,6 +901,8 @@ def format_inbox_text(data):
         lines.append(
             f"- PR #{item['number']} [{item['status']}] ({item['headSha']}): {item['title']} ({item['url']})"
         )
+        for receipt in item["unverifiedResultComments"]:
+            lines.append(f"  Unverified RESULT {receipt['resultCommitSha']}: {receipt['error']}")
     return "\n".join(lines)
 
 
