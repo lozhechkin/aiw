@@ -648,7 +648,7 @@ class V1SchemasAndPackagingTests(unittest.TestCase):
                 capture_output=True,
                 text=True,
             )
-            if build_proc.returncode != 0 and "bdist_wheel" in (build_proc.stderr + build_proc.stdout):
+            if build_proc.returncode != 0 and "invalid command 'bdist_wheel'" in build_proc.stderr:
                 self.skipTest("wheel / bdist_wheel command is not available in this setuptools installation")
             self.assertEqual(build_proc.returncode, 0, msg=build_proc.stderr)
 
@@ -673,6 +673,7 @@ class V1SchemasAndPackagingTests(unittest.TestCase):
                 record_name = records[0]
                 record_rows = list(csv.reader(io.StringIO(zf.read(record_name).decode("utf-8"))))
                 self.assertGreater(len(record_rows), len(modules))
+                self.assertCountEqual([row[0] for row in record_rows], zf.namelist())
                 for row_path, row_hash, row_size in record_rows:
                     self.assertIn(row_path, names)
                     if row_path == record_name:
