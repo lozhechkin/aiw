@@ -17,12 +17,23 @@ import unicodedata
 
 import deploy
 import integrations
+import markdown_docs
 import status_cards
 
 VERSION = "0.4.0"
 PROJECT_SCHEMA_VERSION = 1
 CHECKOUTS_SCHEMA_VERSION = 1
-TEMPLATES = Path(__file__).resolve().parent / "templates"
+
+
+def _resolve_templates_dir():
+    base = Path(__file__).resolve().parent
+    packaged = base / "aiwa_templates"
+    if packaged.is_dir():
+        return packaged
+    return base / "templates"
+
+
+TEMPLATES = _resolve_templates_dir()
 DIRECTORIES = ("00 Inbox", "10 Projects", "20 Library", "30 Templates", "90 Archive", "99 System")
 PROJECT_FILES = ("PROJECT.md", "TASKS.md", "HANDOFF.md")
 GITHUB_URL = re.compile(r"https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", re.ASCII)
@@ -30,14 +41,21 @@ OWNER_REPO = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", re.ASCII)
 SLUG = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", re.ASCII)
 ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
 VOICE_SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{2,79}", re.ASCII)
-HANDOFF_KEYS = (
-    "Date",
-    "Last verified result",
-    "Evidence",
-    "Decisions",
-    "Open questions or blockers",
-    "Next action",
-)
+HANDOFF_KEYS = markdown_docs.HANDOFF_KEYS
+_parse_handoff_text = markdown_docs.parse_handoff_text
+_split_markdown_table_row = markdown_docs.split_markdown_table_row
+_is_table_delimiter_row = markdown_docs.is_table_delimiter_row
+_is_task_table_header = markdown_docs.is_task_table_header
+_iter_markdown_tables_with_spans = markdown_docs.iter_markdown_tables_with_spans
+_iter_markdown_tables = markdown_docs.iter_markdown_tables
+_escape_markdown_table_cell = markdown_docs.escape_markdown_table_cell
+_insert_task_table_row = markdown_docs.insert_task_table_row
+_format_task_row = markdown_docs.format_task_row
+_is_placeholder_task_row = markdown_docs.is_placeholder_task_row
+_iter_task_rows_with_lines = markdown_docs.iter_task_rows_with_lines
+_validate_single_line_text = markdown_docs.validate_single_line_text
+_validate_multiline_body = markdown_docs.validate_multiline_body
+_extract_project_goal = markdown_docs.extract_project_goal
 
 
 def template(name):
@@ -400,210 +418,14 @@ def checkout_path(root, slug):
     print(recorded)
 
 
-def _parse_handoff_text(text):
-    fields = {key: "" for key in HANDOFF_KEYS}
-    current = None
-    for raw_line in text.splitlines():
-        matched_key = None
-        for key in HANDOFF_KEYS:
-            prefix = f"- {key}:"
-            if raw_line.startswith(prefix):
-                matched_key = key
-                fields[key] = raw_line[len(prefix):].strip()
-                current = key
-                break
-        if matched_key is not None:
-            continue
-        if current is not None and (raw_line.startswith("  ") or raw_line.startswith("\t")):
-            extra = raw_line.strip()
-            if extra:
-                fields[current] = f"{fields[current]}\n{extra}".strip()
-        elif raw_line.strip():
-            current = None
-    return fields
-
-
 def parse_handoff(path):
     require_file(path)
     return _parse_handoff_text(path.read_text(encoding="utf-8"))
 
 
-def _split_markdown_table_row(raw_line):
-    stripped = raw_line.strip()
-    if len(stripped) < 2 or not stripped.startswith("|") or not stripped.endswith("|"):
-        return None
-    trailing_slashes = 0
-    idx = len(stripped) - 2
-    while idx >= 1 and stripped[idx] == "\\":
-        trailing_slashes += 1
-        idx -= 1
-    if trailing_slashes % 2 == 1:
-        return None
-    inner = stripped[1:-1]
-    cells = []
-    buf = []
-    pos = 0
-    length = len(inner)
-    while pos < length:
-        if inner[pos] == "\\":
-            run = 0
-            while pos + run < length and inner[pos + run] == "\\":
-                run += 1
-            if pos + run < length and inner[pos + run] == "|":
-                buf.append("\\" * (run // 2))
-                if run % 2 == 1:
-                    buf.append("|")
-                else:
-                    cells.append("".join(buf).strip())
-                    buf = []
-                pos += run + 1
-                continue
-            buf.append("\\" * run)
-            pos += run
-            continue
-        if inner[pos] == "|":
-            cells.append("".join(buf).strip())
-            buf = []
-        else:
-            buf.append(inner[pos])
-        pos += 1
-    cells.append("".join(buf).strip())
-    return cells
-
-
-def _is_table_delimiter_row(cells, expected_columns):
-    if len(cells) != expected_columns:
-        return False
-    for cell in cells:
-        if not cell or not set(cell) <= {"-", ":"} or "-" not in cell:
-            return False
-        if cell.count(":") > 2 or ":" in cell[1:-1]:
-            return False
-    return True
-
-
-def _is_task_table_header(cells):
-    if len(cells) != 5:
-        return False
-    normalized = tuple(" ".join(cell.lower().split()) for cell in cells)
-    return (
-        normalized[0] == "task"
-        and normalized[1] == "owner"
-        and normalized[2] in {"evidence of completion", "evidence"}
-        and normalized[3] == "status"
-        and normalized[4] in {"blocker or next action", "next action"}
-    )
-
-
-def _iter_markdown_tables_with_spans(text):
-    blocks = []
-    current = []
-    start_line = None
-    end_line = None
-    fence_char = None
-    fence_len = 0
-    for idx, raw_line in enumerate(text.splitlines()):
-        # At most three leading spaces are allowed on a Markdown fence or table.
-        line = re.sub(r"^ {0,3}", "", raw_line)
-        if fence_char is not None:
-            if line.startswith(fence_char * fence_len) and not line.lstrip(fence_char).strip(" \t"):
-                fence_char = None
-                fence_len = 0
-            continue
-        if line.startswith("```") or line.startswith("~~~"):
-            ch = line[0]
-            run = len(line) - len(line.lstrip(ch))
-            if not (ch == "`" and "`" in line[run:]):
-                if current:
-                    blocks.append((current, start_line, end_line))
-                    current = []
-                    start_line = None
-                    end_line = None
-                fence_char = ch
-                fence_len = run
-                continue
-        row = _split_markdown_table_row(line) if line.startswith("|") else None
-        if row is not None:
-            if not current:
-                start_line = idx
-            current.append(row)
-            end_line = idx
-        elif current:
-            blocks.append((current, start_line, end_line))
-            current = []
-            start_line = None
-            end_line = None
-    if current:
-        blocks.append((current, start_line, end_line))
-    return blocks
-
-
-def _iter_markdown_tables(text):
-    return [table for table, _, _ in _iter_markdown_tables_with_spans(text)]
-
-
-def _escape_markdown_table_cell(text):
-    return re.sub(r"(\\*)\|", lambda match: match.group(1) * 2 + r"\|", text)
-
-
-def _insert_task_table_row(text, row_line):
-    insert_at = None
-    for table, _, end_line in _iter_markdown_tables_with_spans(text):
-        if len(table) >= 2 and _is_task_table_header(table[0]) and _is_table_delimiter_row(table[1], 5):
-            insert_at = end_line + 1
-            break
-    if insert_at is None:
-        raise ValueError("TASKS.md does not contain a valid task table.")
-    lines = text.splitlines(keepends=True)
-    contents = text.splitlines()
-    previous = lines[insert_at - 1]
-    ending = previous[len(contents[insert_at - 1]):]
-    if ending:
-        lines.insert(insert_at, row_line + ending)
-    else:
-        # Preserve the absence of a final newline, using the header's line ending.
-        header_ending = lines[insert_at - 2][len(contents[insert_at - 2]):]
-        lines.append(header_ending + row_line)
-    return "".join(lines)
-
-
 def parse_tasks(path):
     require_file(path)
-    items = []
-    counts = {"open": 0, "in_progress": 0, "in_review": 0, "done": 0, "other": 0}
-    for table in _iter_markdown_tables(path.read_text(encoding="utf-8")):
-        if len(table) < 2:
-            continue
-        header, delimiter = table[0], table[1]
-        if not _is_task_table_header(header) or not _is_table_delimiter_row(delimiter, 5):
-            continue
-        for cells in table[2:]:
-            if len(cells) != 5:
-                continue
-            task, owner, evidence, status, next_action = cells
-            if (task == "Example" and owner == "Owner"
-                    and evidence == "One verified result file" and status == "Open"):
-                continue
-            lowered = status.lower().replace("-", " ").replace("_", " ")
-            if lowered == "done":
-                bucket = "done"
-            elif lowered == "in review":
-                bucket = "in_review"
-            elif lowered == "in progress":
-                bucket = "in_progress"
-            elif lowered == "open":
-                bucket = "open"
-            else:
-                bucket = "other"
-            counts[bucket] += 1
-            items.append({
-                "task": task,
-                "owner": owner,
-                "evidence": evidence,
-                "status": status,
-                "nextAction": next_action,
-            })
-    return items, counts
+    return markdown_docs.parse_tasks_text(path.read_text(encoding="utf-8"))
 
 
 def _write_handoff_archive(root, slug, content, fields, date_str=None):
@@ -1355,17 +1177,6 @@ def deploy_promote(
     }
 
 
-def _validate_single_line_text(value, field_name, required=True):
-    if not isinstance(value, str):
-        raise ValueError(f"Expected text for {field_name}.")
-    if any(unicodedata.category(c) in {"Cc", "Zl", "Zp", "Cs"} for c in value):
-        raise ValueError(f"Use single-line plain text without control characters for {field_name}.")
-    cleaned = value.strip()
-    if required and not cleaned:
-        raise ValueError(f"Provide a non-empty value for {field_name}.")
-    return cleaned
-
-
 def resolve_target_project(root, slug=None):
     _validate_workspace(root)
     if slug is not None:
@@ -1389,26 +1200,18 @@ def resolve_target_project(root, slug=None):
     )
 
 
-def _extract_project_goal(text):
-    lines = text.splitlines()
-    collecting = False
-    collected = []
-    for raw in lines:
-        stripped = raw.strip()
-        if stripped.startswith("## "):
-            if collecting:
-                break
-            if stripped.lower() == "## goal":
-                collecting = True
-            continue
-        if collecting:
-            collected.append(raw)
-    return "\n".join(collected).strip()
-
-
 def project_status_card(root, slug=None):
-    target_slug = resolve_target_project(root, slug)
-    project = root / "10 Projects" / target_slug
+    projects = projects_directory(root)
+    target_slug = project_slug(slug) if slug is not None else active_project(root)
+    if target_slug is None:
+        names = [entry.name for entry in iter_project_dirs(root)]
+        if len(names) != 1:
+            raise ValueError("Select one project for the status card.")
+        target_slug = names[0]
+    project = projects / target_slug
+    require_directory(project)
+    for filename in PROJECT_FILES:
+        require_file(project / filename)
     project_text = (project / "PROJECT.md").read_text(encoding="utf-8")
     tasks, counts = parse_tasks(project / "TASKS.md")
     handoff = parse_handoff(project / "HANDOFF.md")
@@ -1429,7 +1232,6 @@ def project_status_index(root, slugs, observed_date=None, stale_days=status_card
     if not slugs:
         raise ValueError("Specify at least one project slug with --project.")
     observed = validate_iso_date(observed_date) if observed_date is not None else datetime.date.today().isoformat()
-    _validate_workspace(root)
     ordered_slugs = []
     seen = set()
     for raw_slug in slugs:
@@ -1505,20 +1307,6 @@ def format_start_text(data):
     for item in data["openTasks"]:
         lines.append(f"- [{item['status']}] {item['task']} -> {item['nextAction']}")
     return "\n".join(lines)
-
-
-def _validate_multiline_body(value, field_name):
-    if not isinstance(value, str):
-        raise ValueError(f"Expected text for {field_name}.")
-    for ch in value:
-        if ch in "\n\r\t":
-            continue
-        if unicodedata.category(ch) in {"Cc", "Zl", "Zp", "Cs"}:
-            raise ValueError(f"Use plain text without unsupported control characters for {field_name}.")
-    normalized = value.replace("\r\n", "\n").replace("\r", "\n").strip()
-    if not normalized:
-        raise ValueError(f"Provide a non-empty value for {field_name}.")
-    return normalized
 
 
 def create_note(root, slug, title, body, project=None, date_str=None):
@@ -1630,49 +1418,6 @@ def record_handoff(
         "archivedHandoff": str(archived_path) if archived_path is not None else None,
         "updated": True,
     }
-
-
-def _format_task_row(task, owner, evidence, status, next_action):
-    return (
-        f"| {_escape_markdown_table_cell(task)} "
-        f"| {_escape_markdown_table_cell(owner)} "
-        f"| {_escape_markdown_table_cell(evidence)} "
-        f"| {_escape_markdown_table_cell(status)} "
-        f"| {_escape_markdown_table_cell(next_action)} |"
-    )
-
-
-def _is_placeholder_task_row(task, owner, evidence, status):
-    return (
-        task == "Example"
-        and owner == "Owner"
-        and evidence == "One verified result file"
-        and status == "Open"
-    )
-
-
-def _iter_task_rows_with_lines(text):
-    rows = []
-    for table, start_line, _ in _iter_markdown_tables_with_spans(text):
-        if len(table) < 2 or not _is_task_table_header(table[0]) or not _is_table_delimiter_row(table[1], 5):
-            continue
-        for offset, cells in enumerate(table[2:]):
-            if len(cells) != 5:
-                continue
-            task, owner, evidence, status, next_action = cells
-            if _is_placeholder_task_row(task, owner, evidence, status):
-                continue
-            rows.append((
-                start_line + 2 + offset,
-                {
-                    "task": task,
-                    "owner": owner,
-                    "evidence": evidence,
-                    "status": status,
-                    "nextAction": next_action,
-                },
-            ))
-    return rows
 
 
 def task_add(root, slug, task, owner, evidence, next_action, status="Open"):
