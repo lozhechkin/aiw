@@ -6,9 +6,10 @@ AIWA provides an opt-in, file-verified deployment gate for static sites so a **p
 
 - **No secrets or symlinks in builds:** `deploy-preview` and `deploy-promote` require a regular `index.html` in `--source` and reject any symlink, VCS directory (`.git`, `.hg`, `.svn`), `.env` / `.env.*` file, or key file (`*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.kdbx`).
 - **Outside synced storage:** `--source`, `--preview-dir`, and `--prod-dir` must live outside the synced AIWA workspace and must not overlap each other.
-- **Deterministic content digest:** Every file under `--source` is hashed with SHA-256 in sorted path order to compute one `buildDigest`.
+- **No false URL verification:** A URL plus a local hash alone cannot verify publication. `deploy-preview` and `deploy-promote` refuse URL-only invocations unless `--verify-url` is passed, which fetches every manifest file over HTTPS (without redirects) and verifies its SHA-256 byte-for-byte. When a local target directory is verified alongside a URL without `--verify-url`, `DEPLOY.json` records `"urlVerified": false` and `HANDOFF.md` explicitly lists the remote URL as unverified.
+- **Conservative directory replacement:** Local target directories (`--preview-dir` and `--prod-dir`) must be new or empty on first deploy. An existing non-empty directory is only replaced when it is already recorded as that stage's `targetDir` in `DEPLOY.json` and its current contents still match the last recorded `buildDigest`.
 - **Preview-before-production gate:** `deploy-promote` refuses to run unless `10 Projects/<slug>/DEPLOY.json` records a verified preview with the **exact same `buildDigest`** (and matching `--commit` if recorded), the current `--source` still matches that digest, and any recorded local `--preview-dir` still matches byte-for-byte.
-- **Rollback-safe directory switch & handoff preservation:** Local switches stage into a sibling directory, verify the digest before renaming, restore the previous directory if verification fails, and archive any prior meaningful `HANDOFF.md` into `90 Archive/<slug>/`.
+- **Rollback-safe directory switch & recovery preservation:** Local switches stage into a sibling directory, verify the digest before renaming, move the previous directory into a sibling backup before switching, and restore the backup if post-switch verification fails. If rollback itself fails, the backup recovery copy is preserved on disk and its exact path is reported in stderr.
 
 ## 1. Stage and verify a preview build
 
@@ -21,16 +22,26 @@ commit_sha="$(git -C "$HOME/Projects/demo" rev-parse HEAD)"
 python3 aiworkspace.py deploy-preview "$workspace" demo \
   --source "$build_dir" \
   --preview-dir "$preview_dir" \
-  --preview-url "https://preview.example.com/demo" \
   --commit "$commit_sha" \
   --json
 ```
 
-This writes `10 Projects/demo/DEPLOY.json`, updates `10 Projects/demo/HANDOFF.md` with the verified `buildDigest` and preview location, and prints the JSON receipt. Rerunning the command on an unchanged build is idempotent (`"updated": false`).
+To verify a remotely published HTTPS preview instead of (or in addition to) a local directory, pass `--preview-url` together with `--verify-url`:
+
+```bash
+python3 aiworkspace.py deploy-preview "$workspace" demo \
+  --source "$build_dir" \
+  --preview-url "https://preview.example.com/demo" \
+  --verify-url \
+  --commit "$commit_sha" \
+  --json
+```
+
+This writes `10 Projects/demo/DEPLOY.json`, updates `10 Projects/demo/HANDOFF.md` with the verified `buildDigest` and proof mode, and prints the JSON receipt. Rerunning the command on an unchanged build is idempotent (`"updated": false`).
 
 ## 2. Promote the verified digest to production
 
-After inspecting the preview, switch production using the exact `buildDigest` from step 1:
+After inspecting the preview, switch production using the exact `buildDigest` from step 1 (`--prod-dir` must be new, empty, or already managed by this project's `DEPLOY.json` at its previous digest):
 
 ```bash
 prod_dir="$HOME/Deploys/demo-prod"
@@ -40,18 +51,19 @@ python3 aiworkspace.py deploy-promote "$workspace" demo \
   --source "$build_dir" \
   --digest "$digest" \
   --prod-dir "$prod_dir" \
-  --prod-url "https://demo.example.com" \
   --commit "$commit_sha" \
   --json
 ```
 
-If `--source` was modified after the preview, if `--preview-dir` drifted, or if `--digest` does not match the verified preview in `DEPLOY.json`, `deploy-promote` exits with status `1` and leaves production and `HANDOFF.md` untouched.
+For remote HTTPS production verification, pass `--prod-url "https://demo.example.com" --verify-url` so every published file is read back and matched against the verified preview digest.
+
+If `--source` was modified after the preview, if `--preview-dir` drifted, if `--prod-dir` is an unmanaged non-empty directory, or if `--digest` does not match the verified preview in `DEPLOY.json`, `deploy-promote` exits with status `1` and leaves production and `HANDOFF.md` untouched.
 
 ## 3. Optional shared CI workflow pattern (opt-in)
 
-When hosting on a shared static platform (such as GitHub Pages, Cloudflare Pages, or an rsync/object-storage bucket), keep preview and production as two separate opt-in jobs:
+When hosting on a shared static platform (such as GitHub Pages, Cloudflare Pages, or an object-storage bucket), keep preview and production as two separate opt-in jobs:
 
-1. **Preview job (pull request or branch push):** Build the static site, upload/deploy to the preview environment, verify HTTP readback, and run `deploy-preview ... --source dist --preview-url <preview-url> --commit $GITHUB_SHA --json` to record the verified `buildDigest`.
-2. **Production switch job (manual `workflow_dispatch` with required `digest` input):** Rebuild or download the exact preview artifact, run `deploy-promote ... --source dist --digest "$INPUT_DIGEST" --prod-url <prod-url> --commit $GITHUB_SHA` to enforce the preview-digest gate, and only then publish the verified artifact to production.
+1. **Preview job (pull request or branch push):** Build the static site, deploy to the preview URL, and run `deploy-preview ... --source dist --preview-url <preview-url> --verify-url --commit $GITHUB_SHA --json` to prove every published file matches the local build digest.
+2. **Production switch job (manual `workflow_dispatch` with required `digest` input):** Deploy the exact preview artifact to production, then run `deploy-promote ... --source dist --digest "$INPUT_DIGEST" --prod-url <prod-url> --verify-url --commit $GITHUB_SHA` to enforce the preview-digest gate and verify live production readback.
 
 AIWA's own repository does not enable live deployments in `.github/workflows/ci.yml`; adopt this pattern only in projects where the owner has explicitly configured hosting and deployment permissions.

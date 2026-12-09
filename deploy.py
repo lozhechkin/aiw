@@ -7,7 +7,10 @@ from pathlib import Path
 import re
 import shutil
 import tempfile
-from urllib.parse import urlsplit
+import unicodedata
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 DEPLOY_SCHEMA_VERSION = 1
 SHA256_RE = re.compile(r"[0-9a-f]{64}", re.ASCII)
@@ -16,12 +19,28 @@ FORBIDDEN_NAMES = frozenset({".git", ".hg", ".svn", ".env"})
 FORBIDDEN_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".kdbx")
 
 
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 def validate_https_url(value, label="URL"):
-    if not isinstance(value, str) or not value or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value):
+    if (
+        not isinstance(value, str)
+        or not value
+        or any(c.isspace() or unicodedata.category(c) in {"Cc", "Zl", "Zp", "Cs"} for c in value)
+    ):
         raise ValueError(f"Use an HTTPS {label} without whitespace or control characters.")
     parsed = urlsplit(value)
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None or parsed.password is not None:
-        raise ValueError(f"Use an HTTPS {label} without embedded credentials.")
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError(f"Use an HTTPS {label} without embedded credentials, query, or fragment.")
     return value
 
 
@@ -106,6 +125,52 @@ def build_manifest(source_dir):
     }
 
 
+def verify_published_url(base_url, manifest):
+    """Read back every file in manifest over HTTPS and verify byte-for-byte SHA-256."""
+    validate_https_url(base_url, label="published URL")
+    base = base_url.rstrip("/") + "/"
+    opener = build_opener(NoRedirect())
+    for rel in sorted(manifest["files"]):
+        expected = manifest["files"][rel]
+        target_url = base + quote(rel, safe="/")
+        request = Request(target_url, method="GET")
+        try:
+            with opener.open(request, timeout=25) as response:
+                status = getattr(response, "status", response.getcode())
+                if status != 200:
+                    raise ValueError(
+                        f"Published URL verification failed for {rel}: HTTP {status}."
+                    )
+                digest = hashlib.sha256()
+                received = 0
+                max_bytes = expected["bytes"] + 1
+                while True:
+                    chunk = response.read(min(65536, max_bytes - received))
+                    if not chunk:
+                        break
+                    digest.update(chunk)
+                    received += len(chunk)
+                    if received > expected["bytes"]:
+                        raise ValueError(
+                            f"Published URL size mismatch for {rel}: exceeded expected {expected['bytes']} bytes."
+                        )
+        except HTTPError as error:
+            code = error.code
+            error.close()
+            raise ValueError(
+                f"Published URL verification failed for {rel}: HTTP {code}."
+            ) from None
+        except (URLError, OSError):
+            raise ValueError(
+                f"Published URL verification could not fetch {rel} from {base_url}."
+            ) from None
+        if received != expected["bytes"] or digest.hexdigest() != expected["sha256"]:
+            raise ValueError(
+                f"Published URL content mismatch for {rel}: remote bytes differ from build digest."
+            )
+    return True
+
+
 def _copy_tree_regular(source_dir, dest_dir):
     for dirpath, dirnames, filenames in os.walk(source_dir, topdown=True, followlinks=False):
         current = Path(dirpath)
@@ -122,8 +187,15 @@ def _copy_tree_regular(source_dir, dest_dir):
             shutil.copyfile(src_file, dst_file)
 
 
-def mirror_static_site(source_dir, target_dir, expected_digest):
+def mirror_static_site(source_dir, target_dir, expected_digest, managed_digest=None):
+    """Safely mirror source_dir into target_dir with rollback preservation.
+
+    A non-empty target_dir is only replaced when it already matches expected_digest
+    (idempotent no-op) or matches managed_digest previously recorded in DEPLOY.json.
+    """
     validate_digest(expected_digest)
+    if managed_digest is not None:
+        validate_digest(managed_digest)
     if target_dir.is_symlink():
         raise ValueError(f"Deploy target cannot be a symlink: {target_dir}")
     if target_dir.parent.is_symlink() or not target_dir.parent.is_dir():
@@ -133,16 +205,28 @@ def mirror_static_site(source_dir, target_dir, expected_digest):
     if target_dir.exists() and not target_dir.is_dir():
         raise ValueError(f"Deploy target exists and is not a directory: {target_dir}")
 
-    if target_dir.exists():
+    has_existing_files = target_dir.exists() and any(target_dir.iterdir())
+    if has_existing_files:
         try:
             existing_manifest = build_manifest(target_dir)
-            if existing_manifest["buildDigest"] == expected_digest:
-                return False
         except ValueError:
-            pass
+            existing_manifest = None
+        if existing_manifest is not None and existing_manifest["buildDigest"] == expected_digest:
+            return False
+        if managed_digest is None:
+            raise ValueError(
+                f"Refusing to replace non-empty directory not managed by DEPLOY.json: {target_dir}. "
+                "Use a new or empty target directory."
+            )
+        if existing_manifest is None or existing_manifest["buildDigest"] != managed_digest:
+            raise ValueError(
+                f"Refusing to replace target directory whose contents differ from DEPLOY.json: {target_dir}."
+            )
 
     stage_dir = Path(tempfile.mkdtemp(prefix=".aiwa-deploy-stage-", dir=target_dir.parent))
+    backup_parent = None
     backup_dir = None
+    switched = False
     try:
         _copy_tree_regular(source_dir, stage_dir)
         staged_manifest = build_manifest(stage_dir)
@@ -150,31 +234,39 @@ def mirror_static_site(source_dir, target_dir, expected_digest):
             raise ValueError("Staged static site digest mismatch before switch.")
 
         if target_dir.exists():
-            backup_dir = Path(tempfile.mkdtemp(prefix=".aiwa-deploy-backup-", dir=target_dir.parent))
-            backup_dir.rmdir()
+            backup_parent = Path(tempfile.mkdtemp(prefix=".aiwa-deploy-backup-", dir=target_dir.parent))
+            backup_dir = backup_parent / "previous"
             target_dir.rename(backup_dir)
         try:
             stage_dir.rename(target_dir)
             stage_dir = None
+            switched = True
             verified = build_manifest(target_dir)
             if verified["buildDigest"] != expected_digest:
                 raise ValueError("Post-switch static site readback digest mismatch.")
-        except Exception:
-            if target_dir.exists() and not target_dir.is_symlink():
-                shutil.rmtree(target_dir, ignore_errors=True)
+        except Exception as switch_error:
             if backup_dir is not None and backup_dir.exists():
-                backup_dir.rename(target_dir)
-                backup_dir = None
+                failed_dir = backup_parent / "failed"
+                try:
+                    if switched and target_dir.exists() and not target_dir.is_symlink():
+                        target_dir.rename(failed_dir)
+                    backup_dir.rename(target_dir)
+                except Exception as rollback_error:
+                    raise ValueError(
+                        f"Deploy switch failed ({switch_error}) and rollback failed ({rollback_error}); "
+                        f"recovery copy preserved at: {backup_dir}"
+                    ) from None
+                shutil.rmtree(backup_parent, ignore_errors=True)
+            elif switched and target_dir.exists() and not target_dir.is_symlink():
+                shutil.rmtree(target_dir, ignore_errors=True)
             raise
-        if backup_dir is not None and backup_dir.exists():
-            shutil.rmtree(backup_dir)
-            backup_dir = None
+
+        if backup_parent is not None and backup_parent.exists():
+            shutil.rmtree(backup_parent)
         return True
     finally:
         if stage_dir is not None and stage_dir.exists():
             shutil.rmtree(stage_dir, ignore_errors=True)
-        if backup_dir is not None and backup_dir.exists():
-            shutil.rmtree(backup_dir, ignore_errors=True)
 
 
 def _validate_stage_record(stage, name):
@@ -201,8 +293,18 @@ def _validate_stage_record(stage, name):
     url = stage.get("url")
     if url is not None:
         validate_https_url(url, label=f"{name} URL")
-    if target_dir is None and url is None:
-        raise ValueError(f"Deploy {name} record must specify targetDir or url.")
+    local_verified = stage.get("localVerified")
+    url_verified = stage.get("urlVerified")
+    if type(local_verified) is not bool or type(url_verified) is not bool:
+        raise ValueError(f"Deploy {name} record must include boolean localVerified and urlVerified flags.")
+    if local_verified and target_dir is None:
+        raise ValueError(f"Deploy {name} record claims localVerified without targetDir.")
+    if url_verified and url is None:
+        raise ValueError(f"Deploy {name} record claims urlVerified without url.")
+    if not (local_verified or url_verified):
+        raise ValueError(
+            f"Deploy {name} record cannot claim verified without local directory or HTTPS readback proof."
+        )
     return stage
 
 

@@ -914,12 +914,20 @@ def deploy_preview(
     source_dir,
     preview_dir=None,
     preview_url=None,
+    verify_url=False,
     commit_sha=None,
     date_str=None,
 ):
     project_slug(slug)
     if preview_dir is None and preview_url is None:
-        raise ValueError("Provide at least one preview target via --preview-dir or --preview-url.")
+        raise ValueError("Provide a preview target via --preview-dir or --preview-url with --verify-url.")
+    if verify_url and preview_url is None:
+        raise ValueError("--verify-url requires --preview-url.")
+    if preview_dir is None and not verify_url:
+        raise ValueError(
+            "Cannot verify preview publication from a URL and local hash alone; "
+            "pass --preview-dir for local verification or --verify-url to read back the published HTTPS site."
+        )
     if preview_url is not None:
         deploy.validate_https_url(preview_url, label="preview URL")
     if commit_sha is not None:
@@ -944,12 +952,29 @@ def deploy_preview(
     digest = manifest["buildDigest"]
     existing_record = deploy.read_deploy_record(project)
 
+    url_verified = False
+    if verify_url:
+        deploy.verify_published_url(preview_url, manifest)
+        url_verified = True
+
+    local_verified = False
     target_changed = False
     if preview_dir is not None:
-        target_changed = deploy.mirror_static_site(source_dir, preview_dir, digest)
+        prior_preview = existing_record.get("preview") if existing_record else None
+        managed_digest = (
+            prior_preview["buildDigest"]
+            if prior_preview is not None and prior_preview.get("targetDir") == resolved_preview_dir
+            else None
+        )
+        target_changed = deploy.mirror_static_site(
+            source_dir, preview_dir, digest, managed_digest=managed_digest
+        )
+        local_verified = True
 
     preview_stage = {
         "verified": True,
+        "localVerified": local_verified,
+        "urlVerified": url_verified,
         "date": chosen_date,
         "buildDigest": digest,
         "fileCount": manifest["fileCount"],
@@ -977,20 +1002,30 @@ def deploy_preview(
         and (date_str is None or existing_record["preview"]["date"] == chosen_date)
     )
 
-    location_parts = []
-    if preview_url:
-        location_parts.append(preview_url)
-    if resolved_preview_dir:
-        location_parts.append(f"`{resolved_preview_dir}`")
-    location_text = ", ".join(location_parts)
+    verified_targets = []
+    if local_verified:
+        verified_targets.append(f"`{resolved_preview_dir}`")
+    if url_verified:
+        verified_targets.append(preview_url)
+    location_text = ", ".join(verified_targets)
     commit_text = f" from commit `{commit_sha}`" if commit_sha else ""
+    proof_modes = []
+    if local_verified:
+        proof_modes.append("local directory readback")
+    if url_verified:
+        proof_modes.append("HTTPS published-file readback")
+    blockers = ["Production switch not yet promoted for this build digest."]
+    if preview_url and not url_verified:
+        blockers.append(
+            f"Unverified: remote preview URL {preview_url} was not fetched (pass --verify-url to verify live publication)."
+        )
     handoff_content = (
         "# Latest handoff\n\n"
         f"- Date: {chosen_date}\n"
         f"- Last verified result: Verified static preview deploy digest `{digest}` ({manifest['fileCount']} file(s), {manifest['totalBytes']} bytes){commit_text} at {location_text}.\n"
-        f"- Evidence: Read back `10 Projects/{slug}/DEPLOY.json` and static build manifest (`{digest}`).\n"
+        f"- Evidence: Verified via {' and '.join(proof_modes)}; recorded in `10 Projects/{slug}/DEPLOY.json` (`{digest}`).\n"
         f"- Decisions: Preview build `{digest}` verified prior to production switch.\n"
-        "- Open questions or blockers: Production switch not yet promoted for this build digest.\n"
+        f"- Open questions or blockers: {' '.join(blockers)}\n"
         f"- Next action: Inspect preview ({location_text}) and promote with `deploy-promote {slug} --digest {digest}`.\n\n"
         "Keep earlier handoffs as dated files when they are needed for history.\n"
     )
@@ -1005,6 +1040,8 @@ def deploy_preview(
         "stage": "preview",
         "project": slug,
         "verified": True,
+        "localVerified": local_verified,
+        "urlVerified": url_verified,
         "buildDigest": digest,
         "fileCount": manifest["fileCount"],
         "totalBytes": manifest["totalBytes"],
@@ -1025,13 +1062,21 @@ def deploy_promote(
     expected_digest,
     prod_dir=None,
     prod_url=None,
+    verify_url=False,
     commit_sha=None,
     date_str=None,
 ):
     project_slug(slug)
     deploy.validate_digest(expected_digest)
     if prod_dir is None and prod_url is None:
-        raise ValueError("Provide at least one production target via --prod-dir or --prod-url.")
+        raise ValueError("Provide a production target via --prod-dir or --prod-url with --verify-url.")
+    if verify_url and prod_url is None:
+        raise ValueError("--verify-url requires --prod-url.")
+    if prod_dir is None and not verify_url:
+        raise ValueError(
+            "Cannot verify production publication from a URL and local hash alone; "
+            "pass --prod-dir for local verification or --verify-url to read back the published HTTPS site."
+        )
     if prod_url is not None:
         deploy.validate_https_url(prod_url, label="production URL")
     if commit_sha is not None:
@@ -1088,13 +1133,30 @@ def deploy_promote(
                 "Production promotion blocked: recorded preview directory no longer matches verified preview digest."
             )
 
+    url_verified = False
+    if verify_url:
+        deploy.verify_published_url(prod_url, manifest)
+        url_verified = True
+
     effective_commit = commit_sha if commit_sha is not None else preview["commitSha"]
+    local_verified = False
     target_changed = False
     if prod_dir is not None:
-        target_changed = deploy.mirror_static_site(source_dir, prod_dir, expected_digest)
+        prior_prod = existing_record.get("production")
+        managed_digest = (
+            prior_prod["buildDigest"]
+            if prior_prod is not None and prior_prod.get("targetDir") == resolved_prod_dir
+            else None
+        )
+        target_changed = deploy.mirror_static_site(
+            source_dir, prod_dir, expected_digest, managed_digest=managed_digest
+        )
+        local_verified = True
 
     production_stage = {
         "verified": True,
+        "localVerified": local_verified,
+        "urlVerified": url_verified,
         "date": chosen_date,
         "buildDigest": expected_digest,
         "previewDigest": preview["buildDigest"],
@@ -1122,20 +1184,31 @@ def deploy_promote(
         and (date_str is None or existing_record["production"]["date"] == chosen_date)
     )
 
-    location_parts = []
-    if prod_url:
-        location_parts.append(prod_url)
-    if resolved_prod_dir:
-        location_parts.append(f"`{resolved_prod_dir}`")
-    location_text = ", ".join(location_parts)
+    verified_targets = []
+    if local_verified:
+        verified_targets.append(f"`{resolved_prod_dir}`")
+    if url_verified:
+        verified_targets.append(prod_url)
+    location_text = ", ".join(verified_targets)
     commit_text = f" from commit `{effective_commit}`" if effective_commit else ""
+    proof_modes = []
+    if local_verified:
+        proof_modes.append("local production directory readback")
+    if url_verified:
+        proof_modes.append("HTTPS published-file readback")
+    blockers = []
+    if prod_url and not url_verified:
+        blockers.append(
+            f"Unverified: remote production URL {prod_url} was not fetched (pass --verify-url to verify live publication)."
+        )
+    blockers_text = " ".join(blockers) if blockers else "None."
     handoff_content = (
         "# Latest handoff\n\n"
         f"- Date: {chosen_date}\n"
         f"- Last verified result: Promoted verified static build `{expected_digest}` ({manifest['fileCount']} file(s), {manifest['totalBytes']} bytes){commit_text} to production ({location_text}).\n"
-        f"- Evidence: Matched verified preview digest `{preview['buildDigest']}` in `10 Projects/{slug}/DEPLOY.json` and read back production target.\n"
+        f"- Evidence: Matched verified preview digest `{preview['buildDigest']}` in `10 Projects/{slug}/DEPLOY.json` and verified via {' and '.join(proof_modes)}.\n"
         f"- Decisions: Switched production to preview-verified digest `{expected_digest}`.\n"
-        "- Open questions or blockers: None.\n"
+        f"- Open questions or blockers: {blockers_text}\n"
         f"- Next action: Smoke-check production ({location_text}) and record any post-release follow-up.\n\n"
         "Keep earlier handoffs as dated files when they are needed for history.\n"
     )
@@ -1150,6 +1223,8 @@ def deploy_promote(
         "stage": "production",
         "project": slug,
         "verified": True,
+        "localVerified": local_verified,
+        "urlVerified": url_verified,
         "buildDigest": expected_digest,
         "previewDigest": preview["buildDigest"],
         "fileCount": manifest["fileCount"],
@@ -1478,6 +1553,7 @@ def main(argv=None):
     cli.add_argument("--source", type=Path, required=True, help="built static site directory outside the synced workspace")
     cli.add_argument("--preview-dir", type=Path, help="optional local preview output directory outside the workspace")
     cli.add_argument("--preview-url", help="optional HTTPS preview URL without credentials")
+    cli.add_argument("--verify-url", action="store_true", help="fetch and SHA-256 verify every manifest file at --preview-url")
     cli.add_argument("--commit", help="optional 40-char Git commit SHA for traceability")
     cli.add_argument("--date", help="ISO date YYYY-MM-DD")
     cli.add_argument("--json", action="store_true")
@@ -1489,6 +1565,7 @@ def main(argv=None):
     cli.add_argument("--digest", required=True, help="expected 64-char SHA-256 build digest from deploy-preview")
     cli.add_argument("--prod-dir", type=Path, help="optional local production directory outside the workspace")
     cli.add_argument("--prod-url", help="optional HTTPS production URL without credentials")
+    cli.add_argument("--verify-url", action="store_true", help="fetch and SHA-256 verify every manifest file at --prod-url")
     cli.add_argument("--commit", help="optional 40-char Git commit SHA to cross-check against preview")
     cli.add_argument("--date", help="ISO date YYYY-MM-DD")
     cli.add_argument("--json", action="store_true")
@@ -1596,6 +1673,7 @@ def main(argv=None):
                 args.source.expanduser(),
                 preview_dir=args.preview_dir.expanduser() if args.preview_dir else None,
                 preview_url=args.preview_url,
+                verify_url=args.verify_url,
                 commit_sha=args.commit,
                 date_str=args.date,
             )
@@ -1611,6 +1689,7 @@ def main(argv=None):
                 args.digest,
                 prod_dir=args.prod_dir.expanduser() if args.prod_dir else None,
                 prod_url=args.prod_url,
+                verify_url=args.verify_url,
                 commit_sha=args.commit,
                 date_str=args.date,
             )
