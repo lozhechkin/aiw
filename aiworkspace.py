@@ -655,24 +655,68 @@ def _summarize_deploy_status(project):
     }
 
 
+def _doctor_repair_hints(failures, warnings):
+    hints = []
+    seen = set()
+    for level, items in (("error", failures), ("warning", warnings)):
+        for text in items:
+            low = text.lower()
+            hint = None
+            if "active project does not exist" in low:
+                hint = "Run 'select <root> <existing-slug>' to point 99 System/ACTIVE_PROJECT to an existing project."
+            elif "recorded checkout is invalid" in low:
+                hint = "Re-clone or verify the local repository outside the synced workspace with 'clone <root> <slug> <dest>'."
+            elif "deploy target is drifted" in low or "deploy target is invalid" in low:
+                hint = "Re-stage with 'deploy-preview' (and promote with matching digest via 'deploy-promote') to repair drift."
+            elif "deploy handoff pending recovery" in low:
+                hint = "Re-run the interrupted deploy command with the same source build to complete handoff recovery."
+            elif "git is required" in low or "git unavailable" in low:
+                hint = "Install Git and confirm 'git --version' succeeds before enabling GitHub workflows."
+            elif "drive folder permission" in low or "mount failure" in low:
+                hint = "Confirm Google Drive for desktop is signed in and mounted locally, then re-run 'discover-drive'."
+            elif "handoff pending verified result" in low:
+                hint = "Record a verified result and next action with 'handoff <root> <slug>' or 'close <root> <slug>'."
+            elif "missing" in low or "expected a real directory" in low or "expected a regular file" in low:
+                hint = "Preview non-destructive workspace repair with 'upgrade <root> --dry-run' (or initialize a new folder with 'init')."
+            elif "github" in low:
+                hint = "Pass an HTTPS URL 'https://github.com/<owner>/<repo>' and verify GitHub credentials with 'gh auth status'."
+            if hint is None or hint in seen:
+                continue
+            seen.add(hint)
+            hints.append({"level": level, "issue": text, "hint": hint})
+    return hints
+
+
 def doctor(root, workspace_parent, require_git=False, discover_drive=False,
-           drive_search_root=None, github=None, check_remote=False):
+           drive_search_root=None, github=None, check_remote=False,
+           return_report=False, include_hints=False):
     failures = []
+    warnings = []
+    messages = []
+
+    def emit(line):
+        messages.append(line)
+        if not return_report:
+            print(line)
+
     if root is not None:
         try:
-            check(root)
+            count = _validate_workspace(root)
+            emit(f"Workspace layout is valid ({count} project(s)).")
             selected = active_project(root)
             if selected is not None:
-                print(f"Active project: {selected}")
+                emit(f"Active project: {selected}")
             for project in iter_project_dirs(root):
                 handoff = parse_handoff(project / "HANDOFF.md")
                 if not handoff["Last verified result"]:
-                    print(f"Handoff pending verified result: {project.name}")
+                    msg = f"Handoff pending verified result: {project.name}"
+                    warnings.append(msg)
+                    emit(msg)
                 recorded = lookup_checkout(root, project.name)
                 if recorded is not None:
                     valid = is_valid_checkout(recorded, project_repository(project))
                     state = "verified" if valid else "invalid"
-                    print(f"Checkout ({project.name}): {state} ({recorded})")
+                    emit(f"Checkout ({project.name}): {state} ({recorded})")
                     if not valid:
                         failures.append(f"Recorded checkout is invalid for {project.name}: {recorded}")
                 deploy_info = _summarize_deploy_status(project)
@@ -682,7 +726,7 @@ def doctor(root, workspace_parent, require_git=False, discover_drive=False,
                         if stage is None:
                             continue
                         short_digest = stage["buildDigest"][:12]
-                        print(
+                        emit(
                             f"Deploy {stage_name} ({project.name}): {short_digest} "
                             f"(local={stage['localStatus']}, urlVerified={stage['urlVerified']})"
                         )
@@ -693,7 +737,7 @@ def doctor(root, workspace_parent, require_git=False, discover_drive=False,
                             )
                     if deploy_info["pendingHandoff"] is not None:
                         pending_stage = deploy_info["pendingHandoff"]
-                        print(f"Deploy handoff pending recovery ({project.name}): {pending_stage}")
+                        emit(f"Deploy handoff pending recovery ({project.name}): {pending_stage}")
                         failures.append(
                             f"Interrupted {pending_stage} deploy handoff pending recovery for {project.name}."
                         )
@@ -702,21 +746,24 @@ def doctor(root, workspace_parent, require_git=False, discover_drive=False,
     if workspace_parent is not None:
         try:
             require_directory(workspace_parent)
-            print(f"Workspace parent available: {workspace_parent}")
+            emit(f"Workspace parent available: {workspace_parent}")
         except ValueError as error:
             failures.append(str(error))
     git = shutil.which("git")
-    print("Git available." if git else "Git unavailable. Install Git before using GitHub.")
+    git_msg = "Git available." if git else "Git unavailable. Install Git before using GitHub."
+    emit(git_msg)
+    if not git:
+        warnings.append(git_msg)
     if require_git and not git:
         failures.append("Git is required for this setup.")
     if discover_drive:
         try:
             drives = discover_drive_paths(drive_search_root)
             if not drives:
-                print("No local Google Drive for desktop folder detected.")
+                emit("No local Google Drive for desktop folder detected.")
             for entry in drives:
                 if entry["accessible"]:
-                    print(f"Drive path available: {entry['path']}")
+                    emit(f"Drive path available: {entry['path']}")
                 else:
                     failures.append(f"{entry['error']} Path: {entry['path']}")
         except (OSError, ValueError) as error:
@@ -724,12 +771,26 @@ def doctor(root, workspace_parent, require_git=False, discover_drive=False,
     if github is not None:
         try:
             github_url(github)
-            print("GitHub URL format valid.")
+            emit("GitHub URL format valid.")
             if check_remote:
                 check_github_remote(github)
-                print("GitHub remote access verified.")
+                emit("GitHub remote access verified.")
         except ValueError as error:
             failures.append(str(error))
+
+    hints = _doctor_repair_hints(failures, warnings) if (include_hints or return_report) else []
+    if return_report:
+        return {
+            "ok": not failures,
+            "messages": messages,
+            "warnings": warnings,
+            "failures": failures,
+            "hints": hints,
+        }
+    if include_hints and hints:
+        print("Repair hints (read-only):")
+        for item in hints:
+            print(f"- [{item['level']}] {item['hint']}")
     if failures:
         raise ValueError(" ".join(failures))
 
@@ -2564,6 +2625,8 @@ def main(argv=None):
     cli.add_argument("--drive-search-root", type=Path)
     cli.add_argument("--github", help="validate a GitHub HTTPS repository URL")
     cli.add_argument("--check-remote", action="store_true", help="verify read access to --github via git ls-remote")
+    cli.add_argument("--hints", action="store_true", help="print read-only repair hints for reported issues")
+    cli.add_argument("--json", action="store_true", help="print structured JSON diagnostics and hints")
 
     cli = sub.add_parser("discover-drive", help="discover local Google Drive for desktop paths without writing")
     cli.add_argument("--search-root", type=Path)
@@ -2931,7 +2994,7 @@ def main(argv=None):
         if args.command == "doctor":
             if args.check_remote and not args.github:
                 raise ValueError("--check-remote requires --github.")
-            doctor(
+            report = doctor(
                 args.root.expanduser() if args.root else None,
                 args.workspace_parent.expanduser() if args.workspace_parent else None,
                 require_git=args.require_git,
@@ -2939,7 +3002,12 @@ def main(argv=None):
                 drive_search_root=args.drive_search_root.expanduser() if args.drive_search_root else None,
                 github=args.github,
                 check_remote=args.check_remote,
+                return_report=args.json,
+                include_hints=args.hints,
             )
+            if args.json:
+                print(json.dumps(report, indent=2, ensure_ascii=False))
+                return 0 if report["ok"] else 1
             return 0
         root = args.root.expanduser()
         if args.command == "setup":
