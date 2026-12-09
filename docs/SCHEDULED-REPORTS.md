@@ -13,51 +13,52 @@ AIWA does **not** install background jobs during `init` or `setup`. If you want 
 
 ## 1. Test the exact command manually first
 
-Replace the two paths below and run the command directly in a shell before enabling any schedule:
+Create the local directories for the report command and its error log:
 
-```bash
+```sh
+mkdir -p "$HOME/.local/bin" "$HOME/.local/state/aiwa"
+```
+
+Save this script as `$HOME/.local/bin/aiwa-report`. Set the clone, workspace, and Python paths to the ones you use locally. Find the interpreter with `command -v python3` and use its absolute path so the scheduler runs the same version. Keep paths quoted.
+
+```sh
+#!/bin/sh
+exec 2>>"$HOME/.local/state/aiwa/report.err.log"
 aiw_cli_dir="$HOME/Tools/aiw"
-workspace="/path/to/synced-drive/AIWorkspace"
-log_dir="$HOME/.local/state/aiwa"
+workspace='/path/to/synced-drive/AIWorkspace'
+python='/usr/bin/python3'
+cd "$aiw_cli_dir" || exit 1
+exec "$python" aiworkspace.py report "$workspace" --write-inbox >/dev/null
+```
 
-mkdir -p "$log_dir" &&
-  cd "$aiw_cli_dir" &&
-  /usr/bin/env python3 aiworkspace.py report "$workspace" --write-inbox \
-    >/dev/null 2>>"$log_dir/report.err.log"
+Run it manually and check the exit status:
+
+```sh
+chmod u+x "$HOME/.local/bin/aiwa-report" &&
+  "$HOME/.local/bin/aiwa-report"
 ```
 
 Check the generated report and confirm the error log is empty:
 
 ```bash
+workspace='/path/to/synced-drive/AIWorkspace'  # use the same path as the script
 ls -l "$workspace/00 Inbox"/status-report-*.md
-cat "$log_dir/report.err.log"
+cat "$HOME/.local/state/aiwa/report.err.log"
 ```
 
-Re-running the command on the same date when nothing in the workspace changed leaves `status-report-YYYY-MM-DD.md` untouched (same bytes and modification timestamp) and creates no duplicate files. If `$workspace` is unavailable (for example, Google Drive for desktop is quit or unmounted), the command exits with status `1`, writes nothing to `00 Inbox`, and appends an explicit error line (`AIWorkspace: Expected a real directory: ...`) to `$log_dir/report.err.log`.
+Re-running the command on the same date when nothing in the workspace changed leaves `status-report-YYYY-MM-DD.md` untouched (same bytes and modification timestamp) and creates no duplicate files. If `$workspace` is unavailable (for example, Google Drive for desktop is quit or unmounted), the command exits with status `1`, writes nothing to `00 Inbox`, and appends an explicit error line (`AIWorkspace: Expected a real directory: ...`) to `$HOME/.local/state/aiwa/report.err.log`.
 
 ## 2. Enable in POSIX `cron` (opt-in)
 
-To run daily at `08:30` local time with an explicit tag comment (`# aiwa-scheduled-report`) so it is easy to inspect and remove:
+Open your user schedule with `crontab -e`. Add the following single line for 08:30 local time, or update the existing line with the same marker. Save the edited table and inspect it with `crontab -l`.
 
-```bash
-aiw_cli_dir="$HOME/Tools/aiw"
-workspace="/path/to/synced-drive/AIWorkspace"
-log_dir="$HOME/.local/state/aiwa"
-mkdir -p "$log_dir"
-
-cron_line="30 8 * * * cd \"$aiw_cli_dir\" && /usr/bin/env python3 aiworkspace.py report \"$workspace\" --write-inbox >/dev/null 2>>\"$log_dir/report.err.log\" # aiwa-scheduled-report"
-
-( crontab -l 2>/dev/null | grep -v '# aiwa-scheduled-report$' ; printf '%s\n' "$cron_line" ) | crontab -
-crontab -l | grep '# aiwa-scheduled-report$'
+```cron
+30 8 * * * "$HOME/.local/bin/aiwa-report" # aiwa-scheduled-report
 ```
 
 ### How to stop and remove the `cron` schedule
 
-```bash
-crontab -l 2>/dev/null | grep -v '# aiwa-scheduled-report$' | crontab -
-```
-
-Verify removal with `crontab -l` (no `# aiwa-scheduled-report` entry should remain). Existing `status-report-YYYY-MM-DD.md` files in `00 Inbox` and `$log_dir/report.err.log` stay on disk until you delete them.
+Open `crontab -e` again. Delete only the line ending in `# aiwa-scheduled-report` and save. Use `crontab -l` to verify that the marker is gone and your other entries are present. Reports and the error log stay on disk.
 
 ## 3. Alternative: macOS `launchd` user agent (opt-in)
 
@@ -70,15 +71,9 @@ On macOS, if you prefer `launchd` (which also runs after wake when scheduled via
 <dict>
   <key>Label</key>
   <string>local.aiwa.report</string>
-  <key>WorkingDirectory</key>
-  <string>/Users/you/Tools/aiw</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/usr/bin/python3</string>
-    <string>aiworkspace.py</string>
-    <string>report</string>
-    <string>/Users/you/path/to/synced-drive/AIWorkspace</string>
-    <string>--write-inbox</string>
+    <string>/Users/you/.local/bin/aiwa-report</string>
   </array>
   <key>StandardOutPath</key>
   <string>/dev/null</string>
@@ -103,8 +98,8 @@ launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/local.aiwa.report
 launchctl kickstart -k "gui/$(id -u)/local.aiwa.report"
 
 # Stop and remove the launchd schedule:
-launchctl bootout "gui/$(id -u)" "$HOME/Library/LaunchAgents/local.aiwa.report.plist"
-rm -f "$HOME/Library/LaunchAgents/local.aiwa.report.plist"
+launchctl bootout "gui/$(id -u)" "$HOME/Library/LaunchAgents/local.aiwa.report.plist" &&
+  rm -f "$HOME/Library/LaunchAgents/local.aiwa.report.plist"
 ```
 
 ## Manual verification record (synthetic workspace — no live schedule installed)
