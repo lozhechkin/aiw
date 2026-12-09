@@ -38,6 +38,7 @@ See [RESUMPTION-REHEARSAL.md](RESUMPTION-REHEARSAL.md) and [SCHEDULED-REPORTS.md
 | `note` | Writes workspace | Create a readback-verified dated note in `00 Inbox` without overwriting |
 | `handoff` | Writes workspace | Archive prior meaningful `HANDOFF.md` and record a verified work handoff |
 | `close` | Writes workspace | Run verified `aiwa-close`: update `TASKS.md`, archive and write `HANDOFF.md`, and run `check` |
+| `project-archive` | Writes workspace and local checkout registry | Move one project into a dated archive, verify its contents and clear its active and checkout pointers. Use `--dry-run` to preview. |
 | `archive-handoff` | Writes workspace | Copy a verified project `HANDOFF.md` into `90 Archive/<slug>/` |
 | `summary` | Read-only | Summarize tasks, handoffs, and local checkouts across projects |
 | `report` | Prints by default | Generate a cross-project report. Save with `--write-inbox` or `--output` |

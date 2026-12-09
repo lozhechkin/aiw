@@ -369,37 +369,32 @@ def lookup_checkout(root, slug):
 
 
 def remove_checkout(root, slug):
-    reg_path, explicit = _checkout_registry_location()
-    try:
-        if reg_path.is_symlink() or reg_path.parent.is_symlink():
-            raise ValueError(f"Checkout registry cannot use a symlink: {reg_path}")
-        if not reg_path.exists():
-            return False
-        if reg_path.resolve().is_relative_to(root.resolve()):
-            raise ValueError("Keep local state outside the synced workspace.")
-        require_directory(reg_path.parent)
-        with checkout_registry_lock(reg_path):
-            entries = _read_checkout_registry(strict=True)
-            key = _checkout_key(root, slug)
-            if key not in entries:
-                return False
-            del entries[key]
-            payload = json.dumps({
-                "schemaVersion": CHECKOUTS_SCHEMA_VERSION,
-                "checkouts": dict(sorted(entries.items())),
-            }, indent=2) + "\n"
-            with tempfile.NamedTemporaryFile(dir=reg_path.parent, delete=False) as tmp:
-                temp_path = Path(tmp.name)
-            try:
-                write_verified_text(temp_path, payload, overwrite=True)
-                temp_path.replace(reg_path)
-            finally:
-                temp_path.unlink(missing_ok=True)
-            return True
-    except OSError:
-        if explicit:
-            raise
+    reg_path, _ = _checkout_registry_location()
+    if reg_path.is_symlink() or reg_path.parent.is_symlink():
+        raise ValueError(f"Checkout registry cannot use a symlink: {reg_path}")
+    if not reg_path.exists():
         return False
+    if reg_path.resolve().is_relative_to(root.resolve()):
+        raise ValueError("Keep local state outside the synced workspace.")
+    require_directory(reg_path.parent)
+    with checkout_registry_lock(reg_path):
+        entries = _read_checkout_registry(strict=True)
+        key = _checkout_key(root, slug)
+        if key not in entries:
+            return False
+        del entries[key]
+        payload = json.dumps({
+            "schemaVersion": CHECKOUTS_SCHEMA_VERSION,
+            "checkouts": dict(sorted(entries.items())),
+        }, indent=2) + "\n"
+        with tempfile.NamedTemporaryFile(dir=reg_path.parent, delete=False) as tmp:
+            temp_path = Path(tmp.name)
+        try:
+            write_verified_text(temp_path, payload, overwrite=True)
+            temp_path.replace(reg_path)
+        finally:
+            temp_path.unlink(missing_ok=True)
+        return True
 
 
 def is_valid_checkout(destination, expected_github=None):
@@ -567,7 +562,10 @@ def _snapshot_project_tree(base_dir):
     require_directory(base_dir)
     dirs = []
     files = {}
-    for current_root, dirnames, filenames in os.walk(base_dir, topdown=True, followlinks=False):
+    def fail_traversal(error):
+        raise error
+
+    for current_root, dirnames, filenames in os.walk(base_dir, topdown=True, followlinks=False, onerror=fail_traversal):
         dirnames.sort()
         filenames.sort()
         current_path = Path(current_root)
@@ -611,14 +609,14 @@ def _next_project_archive_destination(root, slug, chosen_date):
 
 
 def _inspect_checkout_for_removal(root, slug):
-    reg_path, explicit = _checkout_registry_location()
+    reg_path, _ = _checkout_registry_location()
     if reg_path.is_symlink() or reg_path.parent.is_symlink():
         raise ValueError(f"Checkout registry cannot use a symlink: {reg_path}")
     if reg_path.exists():
         if reg_path.resolve().is_relative_to(root.resolve()):
             raise ValueError("Keep local state outside the synced workspace.")
         require_directory(reg_path.parent)
-    entries = _read_checkout_registry(strict=explicit)
+    entries = _read_checkout_registry(strict=True)
     raw = entries.get(_checkout_key(root, slug))
     return Path(raw) if raw else None
 
@@ -654,33 +652,62 @@ def archive_project(root, slug, date_str=None, dry_run=False):
 
     archive_parent.mkdir(exist_ok=True)
     require_directory(archive_parent)
-    try:
-        os.rename(project, destination)
-    except OSError as error:
-        if error.errno != errno.EXDEV:
-            raise
-        shutil.copytree(project, destination, symlinks=False)
-        copied_dirs, copied_files = _snapshot_project_tree(destination)
-        if copied_dirs != before_dirs or copied_files != before_files:
-            raise ValueError(f"Archive readback verification failed before removing source: {destination}")
-        shutil.rmtree(project)
-
-    if project.exists() or project.is_symlink():
-        raise ValueError(f"Source project directory still exists after archive: {project}")
-    after_dirs, after_files = _snapshot_project_tree(destination)
-    if after_dirs != before_dirs or after_files != before_files:
-        raise ValueError(f"Archive readback verification failed: {destination}")
-
+    # A sibling on the source volume keeps the captured tree available for
+    # rollback even when the archive itself is on a different device.
+    holding = None
+    source_copy = None
+    staged = None
+    published = False
+    marker = root / "99 System" / "ACTIVE_PROJECT"
     cleared_active = False
-    if active_matches:
-        marker = root / "99 System" / "ACTIVE_PROJECT"
-        require_file(marker)
-        marker.unlink()
-        if marker.exists() or marker.is_symlink():
-            raise ValueError(f"Failed to clear active project marker: {marker}")
-        cleared_active = True
-
-    removed_checkout = remove_checkout(root, slug)
+    try:
+        try:
+            os.rename(project, destination)
+            published = True
+        except OSError as error:
+            if error.errno != errno.EXDEV:
+                raise
+            holding = Path(tempfile.mkdtemp(prefix=".project-archive-", dir=project.parent))
+            source_copy = holding / "project"
+            os.rename(project, source_copy)
+            staged = Path(tempfile.mkdtemp(prefix=".project-copy-", dir=archive_parent))
+            shutil.copytree(source_copy, staged / "project", symlinks=True)
+            if _snapshot_project_tree(staged / "project") != (before_dirs, before_files):
+                raise ValueError(f"Staged archive verification failed: {project}")
+            if destination.exists() or destination.is_symlink():
+                raise ValueError(f"Archive destination has become occupied: {destination}")
+            os.rename(staged / "project", destination)
+            published = True
+        if _snapshot_project_tree(destination) != (before_dirs, before_files):
+            raise ValueError(f"Archive readback verification failed: {destination}")
+        if source_copy is not None and _snapshot_project_tree(source_copy) != (before_dirs, before_files):
+            raise ValueError(f"Project changed while its archive was being copied: {project}")
+        if project.exists() or project.is_symlink():
+            raise ValueError(f"Project path was recreated during archive: {project}")
+        if active_matches and marker.exists() and not marker.is_symlink():
+            marker_bytes = marker.read_bytes()
+            if marker_bytes.decode("utf-8").strip() == slug:
+                marker.unlink()
+                cleared_active = True
+        removed_checkout = remove_checkout(root, slug)
+    except BaseException:
+        previous = source_copy if source_copy is not None else destination
+        if (published or source_copy is not None) and previous.exists() and not project.exists() and not project.is_symlink():
+            os.rename(previous, project)
+            if published and previous != destination and _snapshot_project_tree(destination) == (before_dirs, before_files):
+                shutil.rmtree(destination)
+        if cleared_active and not marker.exists() and not marker.is_symlink():
+            with marker.open("xb") as handle:
+                handle.write(marker_bytes)
+        if holding is not None and not any(holding.iterdir()):
+            holding.rmdir()
+        raise
+    finally:
+        if staged is not None:
+            shutil.rmtree(staged)
+    if holding is not None:
+        shutil.rmtree(holding)
+    after_dirs, after_files = before_dirs, before_files
     remaining_projects = _validate_workspace(root)
     return {
         "project": slug,

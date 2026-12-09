@@ -1,9 +1,11 @@
+import errno
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 
@@ -38,6 +40,44 @@ class ProjectArchiveTests(unittest.TestCase):
         subprocess.run(["git", "init", str(path)], capture_output=True, check=True)
         (path / "README.md").write_text("keep me on disk\n", encoding="utf-8")
         return path
+
+    def test_default_registry_must_be_valid_before_archive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            ws, _ = self._init_workspace_with_project(base)
+            self._run_cli("select", str(ws), "alpha")
+            config = base / "config"
+            registry = config / "aiwa" / "checkouts.json"
+            registry.parent.mkdir(parents=True)
+            registry.write_text("unfinished local file")
+            env = {"AIWORKSPACE_STATE_HOME": "", "XDG_CONFIG_HOME": str(config), "APPDATA": str(config)}
+            result = self._run_cli("project-archive", str(ws), "alpha", env_extra=env, check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertTrue((ws / "10 Projects" / "alpha" / "PROJECT.md").is_file())
+            self.assertEqual((ws / "99 System" / "ACTIVE_PROJECT").read_text().strip(), "alpha")
+
+    def test_cross_device_failure_restores_original_project_and_active_marker(self):
+        import aiworkspace
+        with tempfile.TemporaryDirectory() as tmp:
+            ws, state = self._init_workspace_with_project(Path(tmp))
+            self._run_cli("select", str(ws), "alpha")
+            project = ws / "10 Projects" / "alpha"
+            marker = ws / "99 System" / "ACTIVE_PROJECT"
+            marker.write_bytes(b"alpha\r\n")
+            original = (project / "PROJECT.md").read_bytes()
+            rename = os.rename
+            def cross_device(src, dst):
+                if Path(src) == project and Path(dst).parent.parent == ws / "90 Archive":
+                    raise OSError(errno.EXDEV, "different device")
+                return rename(src, dst)
+            with patch.dict(os.environ, {"AIWORKSPACE_STATE_HOME": str(state)}), patch.object(
+                aiworkspace.os, "rename", side_effect=cross_device
+            ), patch.object(aiworkspace, "remove_checkout", side_effect=OSError("registry unavailable")):
+                with self.assertRaisesRegex(OSError, "registry unavailable"):
+                    aiworkspace.archive_project(ws, "alpha")
+            self.assertEqual((project / "PROJECT.md").read_bytes(), original)
+            self.assertEqual(marker.read_bytes(), b"alpha\r\n")
+            self.assertEqual(list((ws / "90 Archive" / "alpha").iterdir()), [])
 
     def test_dry_run_previews_without_modifying_workspace_or_registry(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
