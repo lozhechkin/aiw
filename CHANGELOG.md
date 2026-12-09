@@ -2,7 +2,13 @@
 
 ## Unreleased
 
-- None yet.
+- Added `close` (`aiwa-close`) and `upgrade` (`--dry-run`, `--claude-md`, `--update-agents`) CLI commands, preserving original file bytes when archiving `HANDOFF.md` and `AGENTS.md`.
+- Surfaced `DEPLOY.json` stage status and observed local target drift across `summary`, `doctor`, and `report`, and hardened `deploy.py` to revalidate managed trees during staging, preserve captured POSIX serving permissions, and separate verified site switches from retired backup cleanup.
+- Added single-PR exact-head handoff lookup (`inbox-lookup`) and persistent per-project read-only inbox configuration (`inbox-config` in `project.json` with `--dry-run`, `--show`, and `--disable`).
+- Added phone-friendly shareable single-project status cards (`status-card`) and selected-project freshness indexes (`status-index`) with machine-local path redaction (`status_cards.py`, `docs/STATUS-CARDS.md`).
+- Added portable `SKILL.md` bundle creation (`skills-bundle`), checksum-verified local installation with user-edit preservation (`skills-install`), and deterministic single-file Markdown mirror rendering (`skills-mirror`) (`skills_bundle.py`, `docs/SKILLS-BUNDLE.md`).
+- Added Python packaging metadata (`pyproject.toml` with the `aiwa` console entry point and bundled `aiwa_templates`) and extracted `markdown_docs.py`.
+- Documented blank-profile onboarding (`docs/ONBOARDING.md`), interrupted worklist resumption (`docs/RESUMPTION-REHEARSAL.md`), cross-project voice session ID lookup (`docs/VOICE-HANDOFF.md`), and two-conversation receiver restart acceptance (`docs/RECEIVER-RESTART-ACCEPTANCE.md`).
 
 ## 0.5.0
 
