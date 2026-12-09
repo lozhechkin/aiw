@@ -12,12 +12,27 @@ DEFAULT_STALE_DAYS = 7
 
 def _clean_shareable_url(raw_url):
     trimmed = raw_url.rstrip(".,;:!?")
-    parsed = urlsplit(trimmed)
+    try:
+        parsed = urlsplit(trimmed)
+    except ValueError:
+        return None
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         return None
     if parsed.username is not None or parsed.password is not None:
         return None
     return trimmed
+
+
+# Withhold the whole field because a path may contain spaces.
+LOCAL_REFERENCE_RE = re.compile(
+    r"(?:file:/{1,3}|(?<![\w/])(?:/[\w.~]|~[/\\]|\$(?:HOME|\{HOME\})|"
+    r"%USERPROFILE%|[A-Za-z]:[/\\]|\\\\[^\s]))", re.IGNORECASE
+)
+
+
+def shareable_text(text):
+    without_web_urls = BARE_URL_RE.sub("", text)
+    return "[local reference omitted]" if LOCAL_REFERENCE_RE.search(without_web_urls) else text
 
 
 def extract_project_links(project_md_text, repository_url=None):
@@ -30,7 +45,7 @@ def extract_project_links(project_md_text, repository_url=None):
         url = _clean_shareable_url(match.group(2))
         if url and url not in seen:
             seen.add(url)
-            links.append({"label": label or url, "url": url})
+            links.append({"label": shareable_text(label) or url, "url": url})
 
     stripped_md = MARKDOWN_LINK_RE.sub("", project_md_text)
     for match in BARE_URL_RE.finditer(stripped_md):
@@ -70,23 +85,23 @@ def build_status_card(slug, goal, project_md_text, tasks, task_counts, handoff, 
     next_action = (handoff.get("Next action") or "").strip()
     open_tasks = [
         {
-            "task": item["task"],
-            "status": item["status"],
-            "owner": item["owner"],
-            "nextAction": item["nextAction"],
+            "task": shareable_text(item["task"]),
+            "status": shareable_text(item["status"]),
+            "owner": shareable_text(item["owner"]),
+            "nextAction": shareable_text(item["nextAction"]),
         }
         for item in tasks
         if item["status"].lower() != "done"
     ]
     return {
         "project": slug,
-        "goal": (goal or "").strip(),
+        "goal": shareable_text((goal or "").strip()),
         "lastUpdated": last_updated,
         "lastUpdatedStatus": "recorded" if last_updated else "missing",
-        "lastVerifiedResult": last_result or None,
-        "evidence": evidence or None,
-        "blocker": blocker or None,
-        "nextAction": next_action or None,
+        "lastVerifiedResult": shareable_text(last_result) or None,
+        "evidence": shareable_text(evidence) or None,
+        "blocker": shareable_text(blocker) or None,
+        "nextAction": shareable_text(next_action) or None,
         "taskCounts": dict(task_counts),
         "openWork": open_tasks,
         "links": links,

@@ -48,7 +48,7 @@ class StatusCardsTests(unittest.TestCase):
             "# Latest handoff\n\n"
             "- Date:\n"
             "- Last verified result: Card parser implemented.\n"
-            "- Evidence: tests/test_status_cards.py\n"
+            "- Evidence: /Users/example/Private Notes/check.txt\n"
             "- Decisions: Exclude machine-local paths.\n"
             "- Open questions or blockers: Confirm phone font sizing.\n"
             "- Next action: Publish index page.\n",
@@ -65,6 +65,10 @@ class StatusCardsTests(unittest.TestCase):
             ).returncode,
             0,
         )
+
+        public_card = self.call("status-card", self.root, "alpha", "--json")
+        self.assertNotIn("Private Notes", public_card.stdout)
+        self.assertEqual(json.loads(public_card.stdout)["evidence"], "[local reference omitted]")
 
         # Render only alpha from two-project fixture; identical inputs produce identical output
         card1_md = self.call("status-card", self.root, "alpha")
