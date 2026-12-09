@@ -30,4 +30,4 @@ Open a fresh chat in a different model or client. Provide the workspace instruct
 
 The external pilot passes when all three checks have evidence. Report each as pass, fail, or unverified, with the failing step and the exact error if available. A local repeat-install test gives evidence for the bootstrap; account authorization, Drive readback and continuation in a different client each need their own evidence.
 
-Owner actions are sign-in and consent, choosing the local Drive folder and test repository, and opening the second client. Use the same test artifacts through the run. The native Docs API is optional for this checklist.
+Owner actions are sign-in and consent, choosing the local Drive folder and test repository, and opening the second client. Use the same test artifacts through the run. The native Docs API is optional for this checklist. For a side-by-side comparison of commands in `v0.2.0` versus `main` and a temporary-directory `setup` rerun rehearsal, see [clean-install rehearsal](CLEAN-INSTALL-REHEARSAL.md).
