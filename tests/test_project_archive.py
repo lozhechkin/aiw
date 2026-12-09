@@ -79,6 +79,32 @@ class ProjectArchiveTests(unittest.TestCase):
             self.assertEqual(marker.read_bytes(), b"alpha\r\n")
             self.assertEqual(list((ws / "90 Archive" / "alpha").iterdir()), [])
 
+    @unittest.skipUnless(os.name == "posix", "POSIX directory modes required")
+    def test_cross_device_retired_read_only_child_cleanup_preserves_archive_mode(self):
+        import aiworkspace
+        with tempfile.TemporaryDirectory() as tmp:
+            ws, state = self._init_workspace_with_project(Path(tmp))
+            project = ws / "10 Projects" / "alpha"
+            child = project / "published"
+            child.mkdir()
+            (child / "notes.txt").write_bytes(b"reviewed notes")
+            child.chmod(0o555)
+            rename = os.rename
+            def cross_device(src, dst):
+                if Path(src) == project and Path(dst).parent.parent == ws / "90 Archive":
+                    raise OSError(errno.EXDEV, "different device")
+                return rename(src, dst)
+            with patch.dict(os.environ, {"AIWORKSPACE_STATE_HOME": str(state)}), patch.object(
+                aiworkspace.os, "rename", side_effect=cross_device
+            ):
+                result = aiworkspace.archive_project(ws, "alpha")
+            archived_child = Path(result["destination"]) / "published"
+            self.assertEqual(archived_child.stat().st_mode & 0o777, 0o555)
+            self.assertEqual((archived_child / "notes.txt").read_bytes(), b"reviewed notes")
+            self.assertEqual(list(project.parent.iterdir()), [])
+            self.assertEqual(result["remainingProjectCount"], 0)
+            archived_child.chmod(0o755)
+
     def test_dry_run_previews_without_modifying_workspace_or_registry(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)

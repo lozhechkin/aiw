@@ -695,7 +695,7 @@ def archive_project(root, slug, date_str=None, dry_run=False):
         if (published or source_copy is not None) and previous.exists() and not project.exists() and not project.is_symlink():
             os.rename(previous, project)
             if published and previous != destination and _snapshot_project_tree(destination) == (before_dirs, before_files):
-                shutil.rmtree(destination)
+                deploy._remove_retired_backup(destination)
         if cleared_active and not marker.exists() and not marker.is_symlink():
             with marker.open("xb") as handle:
                 handle.write(marker_bytes)
@@ -704,9 +704,9 @@ def archive_project(root, slug, date_str=None, dry_run=False):
         raise
     finally:
         if staged is not None:
-            shutil.rmtree(staged)
+            deploy._remove_retired_backup(staged)
     if holding is not None:
-        shutil.rmtree(holding)
+        deploy._remove_retired_backup(holding)
     after_dirs, after_files = before_dirs, before_files
     remaining_projects = _validate_workspace(root)
     return {
