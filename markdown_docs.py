@@ -1,0 +1,280 @@
+"""Pure Markdown parsing, validation, and formatting helpers for AIWA project files."""
+
+import re
+import unicodedata
+
+HANDOFF_KEYS = (
+    "Date",
+    "Last verified result",
+    "Evidence",
+    "Decisions",
+    "Open questions or blockers",
+    "Next action",
+)
+
+
+def validate_single_line_text(value, field_name, required=True):
+    if not isinstance(value, str):
+        raise ValueError(f"Expected text for {field_name}.")
+    if any(unicodedata.category(c) in {"Cc", "Zl", "Zp", "Cs"} for c in value):
+        raise ValueError(f"Use single-line plain text without control characters for {field_name}.")
+    cleaned = value.strip()
+    if required and not cleaned:
+        raise ValueError(f"Provide a non-empty value for {field_name}.")
+    return cleaned
+
+
+def validate_multiline_body(value, field_name):
+    if not isinstance(value, str):
+        raise ValueError(f"Expected text for {field_name}.")
+    for ch in value:
+        if ch in "\n\r\t":
+            continue
+        if unicodedata.category(ch) in {"Cc", "Zl", "Zp", "Cs"}:
+            raise ValueError(f"Use plain text without unsupported control characters for {field_name}.")
+    normalized = value.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not normalized:
+        raise ValueError(f"Provide a non-empty value for {field_name}.")
+    return normalized
+
+
+def extract_project_goal(text):
+    lines = text.splitlines()
+    collecting = False
+    collected = []
+    for raw in lines:
+        stripped = raw.strip()
+        if stripped.startswith("## "):
+            if collecting:
+                break
+            if stripped.lower() == "## goal":
+                collecting = True
+            continue
+        if collecting:
+            collected.append(raw)
+    return "\n".join(collected).strip()
+
+
+def parse_handoff_text(text):
+    fields = {key: "" for key in HANDOFF_KEYS}
+    current = None
+    for raw_line in text.splitlines():
+        matched_key = None
+        for key in HANDOFF_KEYS:
+            prefix = f"- {key}:"
+            if raw_line.startswith(prefix):
+                matched_key = key
+                fields[key] = raw_line[len(prefix):].strip()
+                current = key
+                break
+        if matched_key is not None:
+            continue
+        if current is not None and (raw_line.startswith("  ") or raw_line.startswith("\t")):
+            extra = raw_line.strip()
+            if extra:
+                fields[current] = f"{fields[current]}\n{extra}".strip()
+        elif raw_line.strip():
+            current = None
+    return fields
+
+
+def split_markdown_table_row(raw_line):
+    stripped = raw_line.strip()
+    if len(stripped) < 2 or not stripped.startswith("|") or not stripped.endswith("|"):
+        return None
+    trailing_slashes = 0
+    idx = len(stripped) - 2
+    while idx >= 1 and stripped[idx] == "\\":
+        trailing_slashes += 1
+        idx -= 1
+    if trailing_slashes % 2 == 1:
+        return None
+    inner = stripped[1:-1]
+    cells = []
+    buf = []
+    pos = 0
+    length = len(inner)
+    while pos < length:
+        if inner[pos] == "\\":
+            run = 0
+            while pos + run < length and inner[pos + run] == "\\":
+                run += 1
+            if pos + run < length and inner[pos + run] == "|":
+                buf.append("\\" * (run // 2))
+                if run % 2 == 1:
+                    buf.append("|")
+                else:
+                    cells.append("".join(buf).strip())
+                    buf = []
+                pos += run + 1
+                continue
+            buf.append("\\" * run)
+            pos += run
+            continue
+        if inner[pos] == "|":
+            cells.append("".join(buf).strip())
+            buf = []
+        else:
+            buf.append(inner[pos])
+        pos += 1
+    cells.append("".join(buf).strip())
+    return cells
+
+
+def is_table_delimiter_row(cells, expected_columns):
+    if len(cells) != expected_columns:
+        return False
+    for cell in cells:
+        if not cell or not set(cell) <= {"-", ":"} or "-" not in cell:
+            return False
+        if cell.count(":") > 2 or ":" in cell[1:-1]:
+            return False
+    return True
+
+
+def is_task_table_header(cells):
+    if len(cells) != 5:
+        return False
+    normalized = tuple(" ".join(cell.lower().split()) for cell in cells)
+    return (
+        normalized[0] == "task"
+        and normalized[1] == "owner"
+        and normalized[2] in {"evidence of completion", "evidence"}
+        and normalized[3] == "status"
+        and normalized[4] in {"blocker or next action", "next action"}
+    )
+
+
+def iter_markdown_tables_with_spans(text):
+    blocks = []
+    current = []
+    start_line = None
+    end_line = None
+    fence_char = None
+    fence_len = 0
+    for idx, raw_line in enumerate(text.splitlines()):
+        # At most three leading spaces are allowed on a Markdown fence or table.
+        line = re.sub(r"^ {0,3}", "", raw_line)
+        if fence_char is not None:
+            if line.startswith(fence_char * fence_len) and not line.lstrip(fence_char).strip(" \t"):
+                fence_char = None
+                fence_len = 0
+            continue
+        if line.startswith("```") or line.startswith("~~~"):
+            ch = line[0]
+            run = len(line) - len(line.lstrip(ch))
+            if not (ch == "`" and "`" in line[run:]):
+                if current:
+                    blocks.append((current, start_line, end_line))
+                    current = []
+                    start_line = None
+                    end_line = None
+                fence_char = ch
+                fence_len = run
+                continue
+        row = split_markdown_table_row(line) if line.startswith("|") else None
+        if row is not None:
+            if not current:
+                start_line = idx
+            current.append(row)
+            end_line = idx
+        elif current:
+            blocks.append((current, start_line, end_line))
+            current = []
+            start_line = None
+            end_line = None
+    if current:
+        blocks.append((current, start_line, end_line))
+    return blocks
+
+
+def iter_markdown_tables(text):
+    return [table for table, _, _ in iter_markdown_tables_with_spans(text)]
+
+
+def escape_markdown_table_cell(text):
+    return re.sub(r"(\\*)\|", lambda match: match.group(1) * 2 + r"\|", text)
+
+
+def format_task_row(task, owner, evidence, status, next_action):
+    return (
+        f"| {escape_markdown_table_cell(task)} "
+        f"| {escape_markdown_table_cell(owner)} "
+        f"| {escape_markdown_table_cell(evidence)} "
+        f"| {escape_markdown_table_cell(status)} "
+        f"| {escape_markdown_table_cell(next_action)} |"
+    )
+
+
+def is_placeholder_task_row(task, owner, evidence, status):
+    return (
+        task == "Example"
+        and owner == "Owner"
+        and evidence == "One verified result file"
+        and status == "Open"
+    )
+
+
+def iter_task_rows_with_lines(text):
+    rows = []
+    for table, start_line, _ in iter_markdown_tables_with_spans(text):
+        if len(table) < 2 or not is_task_table_header(table[0]) or not is_table_delimiter_row(table[1], 5):
+            continue
+        for offset, cells in enumerate(table[2:]):
+            if len(cells) != 5:
+                continue
+            task, owner, evidence, status, next_action = cells
+            if is_placeholder_task_row(task, owner, evidence, status):
+                continue
+            rows.append((
+                start_line + 2 + offset,
+                {
+                    "task": task,
+                    "owner": owner,
+                    "evidence": evidence,
+                    "status": status,
+                    "nextAction": next_action,
+                },
+            ))
+    return rows
+
+
+def insert_task_table_row(text, row_line):
+    insert_at = None
+    for table, _, end_line in iter_markdown_tables_with_spans(text):
+        if len(table) >= 2 and is_task_table_header(table[0]) and is_table_delimiter_row(table[1], 5):
+            insert_at = end_line + 1
+            break
+    if insert_at is None:
+        raise ValueError("TASKS.md does not contain a valid task table.")
+    lines = text.splitlines(keepends=True)
+    contents = text.splitlines()
+    previous = lines[insert_at - 1]
+    ending = previous[len(contents[insert_at - 1]):]
+    if ending:
+        lines.insert(insert_at, row_line + ending)
+    else:
+        # Preserve the absence of a final newline, using the header's line ending.
+        header_ending = lines[insert_at - 2][len(contents[insert_at - 2]):]
+        lines.append(header_ending + row_line)
+    return "".join(lines)
+
+
+def parse_tasks_text(text):
+    items = []
+    counts = {"open": 0, "in_progress": 0, "in_review": 0, "done": 0, "other": 0}
+    for _, item in iter_task_rows_with_lines(text):
+        lowered = item["status"].lower().replace("-", " ").replace("_", " ")
+        if lowered == "done":
+            bucket = "done"
+        elif lowered == "in review":
+            bucket = "in_review"
+        elif lowered == "in progress":
+            bucket = "in_progress"
+        elif lowered == "open":
+            bucket = "open"
+        else:
+            bucket = "other"
+        counts[bucket] += 1
+        items.append(item)
+    return items, counts
