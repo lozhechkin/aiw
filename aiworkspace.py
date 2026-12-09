@@ -908,7 +908,7 @@ def format_summary_text(data):
 def _validate_single_line_text(value, field_name, required=True):
     if not isinstance(value, str):
         raise ValueError(f"Expected text for {field_name}.")
-    if any(ord(c) < 32 or ord(c) == 127 for c in value):
+    if any(ord(c) < 32 or 127 <= ord(c) <= 159 or c in "\u2028\u2029" for c in value):
         raise ValueError(f"Use single-line plain text without control characters for {field_name}.")
     cleaned = value.strip()
     if required and not cleaned:
@@ -998,7 +998,8 @@ def voice_handoff(
     existing_tasks_text = tasks_file.read_text(encoding="utf-8")
     existing_items, _ = parse_tasks(tasks_file)
     id_token = f"`{session_id}`"
-    matching_items = [item for item in existing_items if id_token in item["task"]]
+    task_prefix = f"Voice handoff {id_token}:"
+    matching_items = [item for item in existing_items if item["task"].startswith(task_prefix)]
     if len(matching_items) > 1:
         raise ValueError(f"Duplicate task rows already exist for voice session ID: {session_id}")
     if len(matching_items) == 1 and matching_items[0] != expected_item:

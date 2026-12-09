@@ -179,10 +179,16 @@ class VoiceHandoffFixtureTests(unittest.TestCase):
             )
             self.assertEqual((tasks_file.read_bytes(), handoff_file.read_bytes()), before_invalid)
 
-            # First voice handoff with literal pipe characters in decision and next action
+            for char in ("\x84", "\x85", "\u2028", "\u2029"):
+                with self.subTest(code_point=ord(char)):
+                    with self.assertRaisesRegex(ValueError, "single-line"):
+                        aiworkspace.voice_handoff(root, "demo", "VH-001", "Before" + char + "After", "Next")
+                    self.assertEqual((tasks_file.read_bytes(), handoff_file.read_bytes()), before_invalid)
+
+            # Verify strings with existing escapes and references to a different session.
             vh1 = "VH-20261209-1111aaaa"
-            decision1 = "Keep audio | raw transcripts outside Git."
-            next1 = "Verify preview | production deploy steps."
+            decision1 = r"Keep A\|B and C\\|D for `VH-20261209-2222bbbb`."
+            next1 = "Verify A|||B and trailing backslash " + chr(92)
             first = run_cli(
                 "voice-handoff", root, "demo",
                 "--id", vh1,
