@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import io
 import json
 import subprocess
@@ -98,6 +100,20 @@ class _FakeGitHub:
 
 
 class InboxReceiptHelpersTests(unittest.TestCase):
+    def test_unavailable_existing_result_prevents_another_receipt(self):
+        fake = _FakeGitHub()
+        arguments = dict(sender="owner", receiver="antigravity")
+        with mock.patch.object(integrations.subprocess, "run", side_effect=fake):
+            integrations.handoff_result("owner/repo", 42, REQ_HEAD, RES_SHA_1,
+                                        allow_without_ack=True, **arguments)
+            fake.valid_commits.remove(RES_SHA_1)
+            with self.assertRaises(ValueError):
+                integrations.handoff_ack("owner/repo", 42, REQ_HEAD, **arguments)
+            with self.assertRaises(ValueError):
+                integrations.handoff_result("owner/repo", 42, REQ_HEAD, RES_SHA_2,
+                                            allow_without_ack=True, **arguments)
+        self.assertEqual(len(fake.posted_bodies), 1)
+
     def test_inbox_ack_dry_run_post_verify_and_idempotent_rerun(self) -> None:
         fake = _FakeGitHub()
         with mock.patch.object(integrations.subprocess, "run", side_effect=fake):

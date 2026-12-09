@@ -837,9 +837,9 @@ def handoff_ack(
             "comment": lookup["ackComments"][-1],
             "ackCount": len(lookup["ackComments"]),
         }
-    if lookup["status"] == "verified_result":
+    if lookup["resultComments"] or lookup["unverifiedResultComments"]:
         raise ValueError(
-            f"PR #{number} already has a verified WP58 RESULT for {expected_head_sha}; "
+            f"PR #{number} already has a WP58 RESULT for {expected_head_sha}; "
             "refusing to post a late WP58 ACK."
         )
 
@@ -936,6 +936,11 @@ def handoff_result(
             "refusing to post WP58 RESULT."
         )
 
+    if lookup["unverifiedResultComments"]:
+        raise ValueError("A WP58 RESULT already exists but its commit could not be verified; retry lookup before posting.")
+    if any(item.get("resultCommitSha") != result_commit_sha for item in lookup["resultComments"]):
+        raise ValueError("An existing WP58 RESULT points to a different commit; refusing to post conflicting result.")
+
     commit_error = _result_commit_error(repository, result_commit_sha)
     if commit_error is not None:
         raise ValueError(f"Cannot post WP58 RESULT for {result_commit_sha}: {commit_error}")
@@ -957,12 +962,6 @@ def handoff_result(
                 "comment": existing,
                 "resultCount": len(lookup["resultComments"]),
             }
-    if lookup["resultComments"]:
-        existing_sha = lookup["resultComments"][-1].get("resultCommitSha")
-        raise ValueError(
-            f"PR #{number} already has a verified WP58 RESULT for {expected_head_sha} "
-            f"pointing to {existing_sha}; refusing to post conflicting result {result_commit_sha}."
-        )
     if not lookup["ackComments"] and not allow_without_ack:
         raise ValueError(
             f"PR #{number} has no WP58 ACK for {expected_head_sha}; "
