@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import sys
 import tempfile
 import unicodedata
 from urllib.error import HTTPError, URLError
@@ -228,6 +229,21 @@ def _revalidate_captured_previous(backup_dir, has_existing_files, managed_digest
         return False
 
 
+def _remove_retired_backup(backup_parent):
+    try:
+        shutil.rmtree(backup_parent)
+    except PermissionError:
+        if os.name != "posix":
+            raise
+        # The verified switch is complete. Only relax directory permissions
+        # inside the disposable backup, never on the active or recovery site.
+        for directory, _, _ in os.walk(backup_parent, followlinks=False, onerror=_raise_walk_error):
+            metadata = os.lstat(directory)
+            if stat.S_ISDIR(metadata.st_mode) and metadata.st_uid == os.geteuid():
+                os.chmod(directory, stat.S_IMODE(metadata.st_mode) | stat.S_IRWXU)
+        shutil.rmtree(backup_parent)
+
+
 def mirror_static_site(source_dir, target_dir, expected_digest, managed_digest=None):
     """Safely mirror source_dir into target_dir with concurrent-edit, permission, and rollback guards.
 
@@ -326,8 +342,14 @@ def mirror_static_site(source_dir, target_dir, expected_digest, managed_digest=N
                 shutil.rmtree(target_dir, ignore_errors=True)
             raise
 
-        if backup_parent is not None and backup_parent.exists():
-            shutil.rmtree(backup_parent)
+        if backup_parent is not None:
+            try:
+                _remove_retired_backup(backup_parent)
+            except OSError as error:
+                # The new target already passed readback. Report cleanup
+                # separately so callers can still persist the actual result.
+                print(f"Verified site active; retired backup cleanup incomplete at {backup_parent}: {error}",
+                      file=sys.stderr)
         return True
     finally:
         if stage_dir is not None and stage_dir.exists():

@@ -13,7 +13,8 @@ AIWA provides an opt-in, file-verified deployment gate for static sites so a **p
 - **POSIX serving permissions & platform limits:**
   - **First deploy to a new directory:** keeps restrictive owner-only permissions (`0700` directories / `0600` files) so access is never broadened by default. If a web-server account needs shared read access from the first deploy, pre-create an empty destination with the intended mode (for example `mkdir -m 0755 /path/to/site` or `0750`) before running `deploy-preview` / `deploy-promote`, or `chmod` it once after the initial deploy.
   - **Managed updates on POSIX:** preserve each existing directory and matching file’s supported serving permission bits; new paths inherit their parent’s supported serving bits (stripping special bits and world-writable bits): e.g., `0700` stays `0700`/`0600`, `0750` stays `0750`/`0640`, and `0755` stays `0755`/`0644`, verified after the switch.
-  - **Platform limits:** POSIX permission preservation applies when `os.name == "posix"`. Extended ACLs, SELinux/AppArmor contexts, ownership (`chown`), and Windows NTFS ACLs remain outside AIWA's scope and are managed by the host operator.
+  - **Retired backup cleanup:** After successful target readback, cleanup can make owned backup directories writable. If cleanup still fails, stderr identifies the leftover backup and the verified deployment record is saved.
+  - **Platform limits:** On POSIX systems that require write permission on a directory when moving it to another parent, a non-writable target root can prevent the switch before publication. POSIX permission preservation applies when `os.name == "posix"`. Extended ACLs, SELinux/AppArmor contexts, ownership (`chown`), and Windows NTFS ACLs remain outside AIWA's scope and are managed by the host operator.
 
 ## 1. Stage and verify a preview build
 

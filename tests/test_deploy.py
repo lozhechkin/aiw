@@ -533,6 +533,42 @@ class StaticDeployTests(unittest.TestCase):
         self.assertEqual((recovery_path / "operator-hotfix.txt").read_text(encoding="utf-8"), operator_note)
 
     @unittest.skipUnless(os.name == "posix", "POSIX mode bits")
+    def test_managed_update_cleans_read_only_retired_tree_and_records_result(self):
+        self.assertEqual(self.call("setup", self.root, "site").returncode, 0)
+        build, target = self.temp / "build", self.temp / "preview"
+        write_site(build, "V1")
+        args = ("deploy-preview", self.root, "site", "--source", build, "--preview-dir", target)
+        self.assertEqual(self.call(*args).returncode, 0)
+        (target / "assets").chmod(0o555)
+        self.addCleanup(lambda: (target / "assets").chmod(0o700))
+        write_site(build, "V2")
+        updated = self.call(*args, "--json")
+        self.assertEqual(updated.returncode, 0, updated.stderr)
+        digest = deploy.build_manifest(build)["buildDigest"]
+        project = self.root / "10 Projects" / "site"
+        self.assertEqual(json.loads((project / "DEPLOY.json").read_text())["preview"]["buildDigest"], digest)
+        self.assertIn(digest, (project / "HANDOFF.md").read_text())
+        self.assertEqual(stat.S_IMODE((target / "assets").stat().st_mode), 0o555)
+        self.assertEqual(list(self.temp.glob(".aiwa-deploy-backup-*")), [])
+
+    def test_cleanup_warning_does_not_hide_successful_switch(self):
+        self.assertEqual(self.call("setup", self.root, "site").returncode, 0)
+        build, target = self.temp / "build", self.temp / "preview"
+        write_site(build, "V1")
+        args = (self.root, "site", build, target)
+        aiworkspace.deploy_preview(*args)
+        write_site(build, "V2")
+        with patch.object(deploy, "_remove_retired_backup", side_effect=OSError("busy")), \
+             patch.object(sys, "stderr", new_callable=io.StringIO) as diagnostic:
+            updated = aiworkspace.deploy_preview(*args)
+        backup, = self.temp.glob(".aiwa-deploy-backup-*")
+        self.assertIn(str(backup), diagnostic.getvalue())
+        self.assertTrue(updated["targetChanged"])
+        self.assertEqual(deploy.build_manifest(target)["buildDigest"], updated["buildDigest"])
+        record = json.loads(Path(updated["recordFile"]).read_text())
+        self.assertEqual(record["preview"]["buildDigest"], updated["buildDigest"])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX mode bits")
     def test_managed_update_keeps_operator_mode_changes_and_removal(self):
         build, target = self.temp / "build", self.temp / "site"
         write_site(build, "V1")
