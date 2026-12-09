@@ -1,0 +1,110 @@
+# CLI Reference
+
+`aiworkspace.py` (or the installed `aiwa` console script) is a pure Python 3.9+ standard-library CLI. Run `python3 aiworkspace.py <command> --help` (or `aiwa <command> --help`) for exact flags and defaults.
+
+The mode column describes the default side effects and any flags that enable writes.
+
+## Bootstrap, Layout, and Diagnostics
+
+See [QUICKSTART.md](QUICKSTART.md), [ONBOARDING.md](ONBOARDING.md), and [ARCHITECTURE.md](ARCHITECTURE.md).
+
+| Command | Mode | Purpose |
+| --- | --- | --- |
+| `init` | Writes workspace | Initialize a new or empty AIWA workspace folder |
+| `setup` | Writes workspace | Initialize a workspace and create or reuse one project in a single guided step |
+| `new` | Writes workspace | Create a project under `10 Projects/<slug>/` without replacing existing files |
+| `check` | Read-only | Validate workspace layout, project metadata, and active-project pointers |
+| `doctor` | Read-only | Diagnose local Python, Git, GitHub CLI, checkout, and Drive setup |
+| `discover-drive` | Read-only | Discover local Google Drive for desktop mount paths |
+| `select` | Writes workspace | Record the default active project in `99 System/ACTIVE_PROJECT` |
+| `upgrade` | Writes workspace or previews with `--dry-run` | Upgrade an existing workspace layout without overwriting user project files |
+
+## Git Checkouts
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) and [INTEGRATIONS.md](INTEGRATIONS.md).
+
+| Command | Mode | Purpose |
+| --- | --- | --- |
+| `clone` | Writes local checkout and machine-local registry | Clone a project's linked GitHub repository outside the synced workspace and record its local path |
+| `checkout-path` | Read-only | Print and verify the machine-local Git checkout path for a project |
+
+## Daily Session, Notes, and Handoffs
+
+See [RESUMPTION-REHEARSAL.md](RESUMPTION-REHEARSAL.md) and [SCHEDULED-REPORTS.md](SCHEDULED-REPORTS.md).
+
+| Command | Mode | Purpose |
+| --- | --- | --- |
+| `start` | Read-only | Read the selected or active project's brief, tasks, and latest handoff |
+| `note` | Writes workspace | Create a readback-verified dated note in `00 Inbox` without overwriting |
+| `handoff` | Writes workspace | Archive prior meaningful `HANDOFF.md` and record a verified work handoff |
+| `close` | Writes workspace | Run verified `aiwa-close`: update `TASKS.md`, archive and write `HANDOFF.md`, and run `check` |
+| `archive-handoff` | Writes workspace | Copy a verified project `HANDOFF.md` into `90 Archive/<slug>/` |
+| `summary` | Read-only | Summarize tasks, handoffs, and local checkouts across projects |
+| `report` | Prints by default | Generate a cross-project report. Save with `--write-inbox` or `--output` |
+
+## Task Management
+
+See [QUICKSTART.md](QUICKSTART.md).
+
+| Command | Mode | Purpose |
+| --- | --- | --- |
+| `task-add` | Writes workspace | Idempotently add a task row to a project's `TASKS.md` |
+| `task-update` | Writes workspace | Update an existing task row in a project's `TASKS.md` |
+
+## Status Cards and Phone Index
+
+See [STATUS-CARDS.md](STATUS-CARDS.md).
+
+| Command | Mode | Purpose |
+| --- | --- | --- |
+| `status-card` | Read-only / optional output file | Render a phone-friendly shareable status card for one project without local paths |
+| `status-index` | Read-only / optional output file | Render a one-page index of explicitly selected project status cards |
+
+## Voice Handoffs
+
+See [VOICE-HANDOFF.md](VOICE-HANDOFF.md).
+
+| Command | Mode | Purpose |
+| --- | --- | --- |
+| `voice-handoff` | Writes workspace | Idempotently record a voice-to-text handoff into `TASKS.md` and `HANDOFF.md` |
+
+## GitHub PRs and WP58 Inbox
+
+See [INTEGRATIONS.md](INTEGRATIONS.md) and [RECEIVER-RESTART-ACCEPTANCE.md](RECEIVER-RESTART-ACCEPTANCE.md).
+
+| Command | Mode | Purpose |
+| --- | --- | --- |
+| `pr-status` | Read-only | Report a GitHub PR head SHA and its CI check results |
+| `pr-queue` | Read-only | Report open PR heads across linked or specified GitHub repositories |
+| `review-handoff` | Writes workspace | Record verified GitHub PR evidence into a project's `HANDOFF.md` |
+| `inbox-check` | Read-only | Discover WP58 inter-assistant handoff PRs and ACK/RESULT receipts |
+| `inbox-lookup` | Read-only | Look up one WP58 handoff PR at an exact request head SHA |
+| `inbox-config` | Read-only or writes `project.json` | Inspect, preview, or update per-project inbox settings in `project.json` |
+
+## Google Docs (Optional)
+
+See [INTEGRATIONS.md](INTEGRATIONS.md).
+
+| Command | Mode | Purpose |
+| --- | --- | --- |
+| `docs-read` | Read-only | Read a Google Doc and report its current revision ID |
+| `docs-append` | Writes remote Doc | Append `stdin` to a Google Doc with a revision guard |
+
+## Static-Site Deploy Gate (Optional)
+
+See [STATIC-DEPLOY.md](STATIC-DEPLOY.md).
+
+| Command | Mode | Purpose |
+| --- | --- | --- |
+| `deploy-preview` | Writes local evidence and optional preview directory | Verify a build and record preview evidence. Use `--verify-url` to read back an already published preview |
+| `deploy-promote` | Writes local evidence and optional production directory | Require matching preview proof, then stage locally or read back an already published site with `--verify-url` |
+
+## Portable Skills Distribution
+
+See [SKILLS-BUNDLE.md](SKILLS-BUNDLE.md).
+
+| Command | Mode | Purpose |
+| --- | --- | --- |
+| `skills-bundle` | Writes bundle output | Build a deterministic portable skills bundle with a SHA-256 manifest |
+| `skills-install` | Preview or writes target dir | Install or update a verified portable skills bundle locally with conflict preservation |
+| `skills-mirror` | Prints by default | Render a verified skills bundle as Markdown. Save to a file with `--output` |
