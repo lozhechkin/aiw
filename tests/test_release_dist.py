@@ -4,6 +4,7 @@ import base64
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import stat
@@ -116,6 +117,63 @@ class ReleaseDistributionTests(unittest.TestCase):
             text=True,
             check=check,
         )
+
+    @unittest.skipUnless(os.name == "posix", "POSIX directory lock")
+    def test_producer_directory_lock_is_held_until_exit(self) -> None:
+        import fcntl
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            fd = os.open(dist, os.O_RDONLY)
+            try:
+                with release_dist._release_producer_lock(dist):
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                os.close(fd)
+
+    @unittest.skipUnless(os.name == "posix", "signing requires inherited descriptors")
+    def test_signed_write_restores_pair_after_readback_failure(self) -> None:
+        for failing_name in (release_dist.MANIFEST_FILENAME, release_dist.SIGNATURE_FILENAME):
+            with self.subTest(failing_name=failing_name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                dist = root / "dist"
+                dist.mkdir()
+                with zipfile.ZipFile(dist / "example.zip", "w") as archive:
+                    archive.writestr("file.txt", "example")
+                key = root / "key"
+                key.write_bytes(b"-----BEGIN MOCK PRIVATE KEY-----")
+                manifest = dist / release_dist.MANIFEST_FILENAME
+                signature = dist / release_dist.SIGNATURE_FILENAME
+                manifest.write_bytes(b"old manifest")
+                signature.write_bytes(b"old signature")
+                signature_bytes = b"-----BEGIN SSH SIGNATURE-----\nfixture\n-----END SSH SIGNATURE-----\n"
+                def mock_ssh(args, **kwargs):
+                    if "sign" in args:
+                        descriptor = Path(args[args.index("-f") + 1])
+                        self.assertNotEqual(descriptor, key)
+                        self.assertTrue(os.path.samefile(descriptor, key))
+                        self.assertEqual(kwargs["pass_fds"], (int(descriptor.name),))
+                        Path(args[-1] + ".sig").write_bytes(signature_bytes)
+                    return subprocess.CompletedProcess(args, 0)
+                read = release_dist._read_regular_file_bytes
+                original = (dist / failing_name).read_bytes()
+                failed = False
+                def mock_read(path, **kwargs):
+                    nonlocal failed
+                    result = read(path, **kwargs)
+                    if path == dist / failing_name and result != original and not failed:
+                        failed = True
+                        raise OSError("simulated readback error")
+                    return result
+                with patch.object(release_dist, "_run_ssh_keygen", side_effect=mock_ssh), patch.object(
+                    release_dist, "_read_regular_file_bytes", side_effect=mock_read
+                ):
+                    with self.assertRaisesRegex(OSError, "simulated readback error"):
+                        release_dist.build_release_manifest(dist, signing_key=key, signer_identity="demo")
+                self.assertTrue(failed)
+                self.assertEqual(manifest.read_bytes(), b"old manifest")
+                self.assertEqual(signature.read_bytes(), b"old signature")
 
     def test_signed_release_manifest_verify_and_idempotent_rerun(self) -> None:
         if shutil.which("ssh-keygen") is None:

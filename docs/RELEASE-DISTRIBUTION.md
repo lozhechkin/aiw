@@ -12,6 +12,10 @@ AIWA supports deterministic SHA-256 release manifests (`SHA256SUMS`) and detache
 
 ## 1. Build and sign a release directory (`release-manifest`)
 
+Signing requires a POSIX host with inherited file descriptors available through `/dev/fd` or `/proc/self/fd`. The signer opens the same file that AIWA validated. It makes no named temporary copy of the private key. On hosts without that mechanism use a supported host to sign; unsigned manifest generation and signature verification remain available.
+
+Manifest producers using this command take an exclusive OS lock for the distribution directory during generation and rollback. On Windows the lock file lives next to the directory. If a producer stops between replacing the two files, rerun generation with the intended signer and verify the pair before distribution.
+
 Keep the signing key and `allowed_signers` file outside the distribution directory:
 
 ```bash

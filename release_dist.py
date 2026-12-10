@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import csv
+from contextlib import contextmanager
 import hashlib
 import io
 import os
@@ -14,7 +15,7 @@ import stat
 import subprocess
 import tarfile
 import tempfile
-from typing import BinaryIO
+from typing import BinaryIO, Callable
 import unicodedata
 import zipfile
 
@@ -651,7 +652,9 @@ def _validate_private_signing_key_bytes(key_bytes: bytes) -> bytes:
     return key_bytes
 
 
-def _run_ssh_keygen(args: list[str], *, input_bytes: bytes | None = None) -> subprocess.CompletedProcess:
+def _run_ssh_keygen(
+    args: list[str], *, input_bytes: bytes | None = None, pass_fds: tuple[int, ...] = ()
+) -> subprocess.CompletedProcess:
     env = os.environ.copy()
     for blocked_var in ("SSH_AUTH_SOCK", "SSH_ASKPASS", "DISPLAY", "WAYLAND_DISPLAY"):
         env.pop(blocked_var, None)
@@ -663,6 +666,7 @@ def _run_ssh_keygen(args: list[str], *, input_bytes: bytes | None = None) -> sub
             input=input_bytes,
             stdin=subprocess.DEVNULL if input_bytes is None else None,
             env=env,
+            pass_fds=pass_fds,
             capture_output=True,
             check=False,
         )
@@ -670,6 +674,35 @@ def _run_ssh_keygen(args: list[str], *, input_bytes: bytes | None = None) -> sub
         raise ValueError(
             "OpenSSH ssh-keygen is required for release signature operations; install OpenSSH 8.2+ and retry."
         ) from None
+
+
+def _sign_manifest(manifest: Path, signing_key: Path, namespace: str) -> subprocess.CompletedProcess:
+    handle, size = _open_regular_file_nofollow(signing_key, "OpenSSH private key")
+    with handle:
+        if not 0 < size <= MAX_SIGNING_KEY_BYTES:
+            raise ValueError("Invalid private key file size.")
+        _validate_private_signing_key_bytes(handle.read(MAX_SIGNING_KEY_BYTES + 1))
+        handle.seek(0)
+        fd = handle.fileno()
+        initial = os.fstat(fd)
+        if os.name != "posix":
+            raise ValueError("Signing requires POSIX inherited file descriptors.")
+        for directory in (Path("/dev/fd"), Path("/proc/self/fd")):
+            key_path = directory / str(fd)
+            if key_path.exists() and os.path.samestat(initial, key_path.stat()):
+                break
+        else:
+            raise ValueError("Signing requires a descriptor filesystem for the pinned key.")
+        result = _run_ssh_keygen(
+            ["-q", "-Y", "sign", "-f", str(key_path), "-n", namespace, str(manifest)],
+            pass_fds=(fd,),
+        )
+        current = os.fstat(fd)
+        if (initial.st_mtime_ns, initial.st_ctime_ns, initial.st_size) != (
+            current.st_mtime_ns, current.st_ctime_ns, current.st_size
+        ):
+            raise ValueError("Signing key changed while signing.")
+        return result
 
 
 def _verify_ssh_signature_bytes(
@@ -728,7 +761,9 @@ def _verify_ssh_signature_bytes(
         shutil.rmtree(stage_dir, ignore_errors=True)
 
 
-def _write_atomic_verified_bytes(dest: Path, data: bytes) -> bool:
+def _write_atomic_verified_bytes(
+    dest: Path, data: bytes, *, on_replace: Callable[[], None] | None = None
+) -> bool:
     if dest.is_symlink():
         raise ValueError(f"Refusing to write through a symlink: {dest.name}")
     if dest.exists():
@@ -746,6 +781,8 @@ def _write_atomic_verified_bytes(dest: Path, data: bytes) -> bool:
         if dest.is_symlink():
             raise ValueError(f"Refusing to overwrite a symlink: {dest.name}")
         os.replace(tmp_path, dest)
+        if on_replace is not None:
+            on_replace()
     except Exception:
         if tmp_path.exists():
             try:
@@ -759,7 +796,43 @@ def _write_atomic_verified_bytes(dest: Path, data: bytes) -> bool:
     return True
 
 
+@contextmanager
+def _release_producer_lock(dist_dir: Path):
+    _check_path_ancestors(dist_dir)
+    if dist_dir.is_symlink() or not dist_dir.is_dir():
+        raise ValueError("Distribution directory must be a real directory.")
+    if os.name == "posix":
+        import fcntl
+        fd = os.open(dist_dir, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(fd)
+    else:
+        from aiworkspace import checkout_registry_lock
+        directory = dist_dir.resolve()
+        with checkout_registry_lock(directory.parent / f".{directory.name}.aiwa-release.state"):
+            yield
+
+
 def build_release_manifest(
+    dist_dir: Path,
+    *,
+    signing_key: Path | None = None,
+    signer_identity: str | None = None,
+    allowed_signers: Path | None = None,
+    namespace: str = DEFAULT_NAMESPACE,
+) -> dict[str, object]:
+    dist_dir = Path(dist_dir)
+    with _release_producer_lock(dist_dir):
+        return _build_release_manifest_locked(
+            dist_dir, signing_key=signing_key, signer_identity=signer_identity,
+            allowed_signers=allowed_signers, namespace=namespace,
+        )
+
+
+def _build_release_manifest_locked(
     dist_dir: Path,
     *,
     signing_key: Path | None = None,
@@ -780,12 +853,11 @@ def build_release_manifest(
     if dist_dir.is_symlink() or not dist_dir.is_dir():
         raise ValueError("Distribution directory must be a real directory.")
 
-    signing_key_bytes: bytes | None = None
     if signing_key is not None:
         signing_key = Path(signing_key)
         if deploy.paths_overlap(dist_dir, signing_key):
             raise ValueError("Keep --signing-key outside the distribution directory.")
-        signing_key_bytes = _validate_private_signing_key_bytes(
+        _validate_private_signing_key_bytes(
             _read_regular_file_bytes(
                 signing_key,
                 max_bytes=MAX_SIGNING_KEY_BYTES,
@@ -828,7 +900,7 @@ def build_release_manifest(
     manifest_bytes = "".join(manifest_lines).encode("utf-8")
     manifest_sha256 = hashlib.sha256(manifest_bytes).hexdigest()
 
-    if signing_key_bytes is None:
+    if signing_key is None:
         updated = _write_atomic_verified_bytes(manifest_dest, manifest_bytes)
         return {
             "ok": True,
@@ -887,24 +959,9 @@ def build_release_manifest(
 
     stage_dir = Path(tempfile.mkdtemp(prefix=".aiwa-relsign-"))
     try:
-        stage_key = stage_dir / "signing_key"
-        stage_key.write_bytes(signing_key_bytes)
-        os.chmod(stage_key, 0o600)
-
         stage_manifest = stage_dir / MANIFEST_FILENAME
         stage_manifest.write_bytes(manifest_bytes)
-        sign_proc = _run_ssh_keygen(
-            [
-                "-q",
-                "-Y",
-                "sign",
-                "-f",
-                str(stage_key),
-                "-n",
-                clean_namespace,
-                str(stage_manifest),
-            ]
-        )
+        sign_proc = _sign_manifest(stage_manifest, signing_key, clean_namespace)
         if sign_proc.returncode != 0:
             raise ValueError("OpenSSH signature generation failed; ensure the signing key is valid and unlocked.")
         stage_sig = stage_dir / f"{MANIFEST_FILENAME}.sig"
@@ -947,10 +1004,14 @@ def build_release_manifest(
         if sig_dest.exists() and not sig_dest.is_symlink()
         else None
     )
-    manifest_updated = _write_atomic_verified_bytes(manifest_dest, manifest_bytes)
-    sig_updated = False
+    replaced = []
     try:
-        sig_updated = _write_atomic_verified_bytes(sig_dest, sig_bytes)
+        manifest_updated = _write_atomic_verified_bytes(
+            manifest_dest, manifest_bytes, on_replace=lambda: replaced.append((manifest_dest, prev_manifest))
+        )
+        sig_updated = _write_atomic_verified_bytes(
+            sig_dest, sig_bytes, on_replace=lambda: replaced.append((sig_dest, prev_sig))
+        )
         if allowed_signers is not None:
             verify_release_dist(
                 dist_dir,
@@ -958,23 +1019,18 @@ def build_release_manifest(
                 signer_identity=clean_identity,
                 namespace=clean_namespace,
             )
-    except Exception:
-        if sig_updated:
+    except Exception as write_error:
+        failed = []
+        for dest, previous in reversed(replaced):
             try:
-                if prev_sig is None:
-                    sig_dest.unlink()
+                if previous is None:
+                    dest.unlink(missing_ok=True)
                 else:
-                    _write_atomic_verified_bytes(sig_dest, prev_sig)
-            except OSError:
-                pass
-        if manifest_updated:
-            try:
-                if prev_manifest is None:
-                    manifest_dest.unlink()
-                else:
-                    _write_atomic_verified_bytes(manifest_dest, prev_manifest)
-            except OSError:
-                pass
+                    _write_atomic_verified_bytes(dest, previous)
+            except (OSError, ValueError):
+                failed.append(dest.name)
+        if failed:
+            raise ValueError("Release write failed; could not restore " + ", ".join(failed)) from write_error
         raise
 
     return {
