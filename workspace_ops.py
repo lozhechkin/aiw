@@ -12,7 +12,7 @@ import re
 KNOWN_SYNC_PROVIDERS = ("google-drive", "icloud", "onedrive", "dropbox", "syncthing")
 UNTRUSTED_SCOPE_DIRS = ("00 Inbox", "10 Projects", "20 Library", "30 Templates", "90 Archive", "99 System")
 SLUG_RE = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", re.ASCII)
-EMPTY_BLOCKERS = {"", "none", "none.", "-", "—"}
+EMPTY_BLOCKERS = {"", "none", "none.", "none recorded", "none recorded.", "-", "—"}
 
 
 def _classify_sync_provider(entry: Path) -> str | None:

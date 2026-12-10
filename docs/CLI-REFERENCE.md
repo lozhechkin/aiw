@@ -38,6 +38,7 @@ See [RESUMPTION-REHEARSAL.md](RESUMPTION-REHEARSAL.md) and [SCHEDULED-REPORTS.md
 | `start` | Read-only | Read the selected or active project's brief, tasks, and latest handoff |
 | `note` | Writes workspace | Create a readback-verified dated note in `00 Inbox` without overwriting |
 | `handoff` | Writes workspace | Archive prior meaningful `HANDOFF.md` and record a verified work handoff |
+| `handoff-log` | Read-only | Inspect and filter a project's latest and archived handoffs (`--since`, `--until`, `--query`, `--blockers-only`, `--include-snapshots`, `--limit`, `--shareable`) |
 | `close` | Writes workspace | Run verified `aiwa-close`: update `TASKS.md`, archive and write `HANDOFF.md`, and run `check` |
 | `project-archive` | Writes workspace and local checkout registry | Move one project into a dated archive, verify its contents and clear its active and checkout pointers. Use `--dry-run` to preview. |
 | `project-restore` | Read-only with `--list` or `--dry-run`; otherwise writes workspace (and local checkout registry with `--checkout`) | List verified archived project snapshots in `90 Archive/<slug>/` or restore one into `10 Projects/<slug>/` without overwriting active work |

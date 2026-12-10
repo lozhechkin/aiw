@@ -59,6 +59,13 @@ python3 aiworkspace.py archive-handoff "$workspace" demo
 
 The command refuses to archive an empty template handoff, avoids duplicate copies when re-run on unchanged content, and reads the archived file back. Running `review-handoff` also preserves an existing meaningful `HANDOFF.md` in `90 Archive/<slug>/` before recording the pull request review handoff, skips creating an extra archive when the same review handoff is already current, and leaves the original `HANDOFF.md` intact if archiving fails.
 
+To inspect or filter a project's current and rotated handoff history (including optional `--include-snapshots` across archived project snapshots and `--shareable` redaction of machine-local references) without modifying the workspace:
+
+```bash
+python3 aiworkspace.py handoff-log "$workspace" demo --limit 5
+python3 aiworkspace.py handoff-log "$workspace" demo --since 2026-12-01 --blockers-only --shareable --json
+```
+
 ## Archiving and restoring projects
 
 When a project is complete or paused, archive its entire directory into `90 Archive/<slug>/project-YYYY-MM-DD` while keeping `check` green and preserving any machine-local Git checkout on disk:

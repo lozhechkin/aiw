@@ -545,10 +545,11 @@ def parse_tasks(path):
 
 
 def _write_handoff_archive(root, slug, content, fields, date_str=None, *, newline=None):
+    parsed_field_date = status_cards.parse_handoff_date(fields["Date"])
     if date_str is not None:
         chosen_date = validate_iso_date(date_str)
-    elif ISO_DATE.fullmatch(fields["Date"]):
-        chosen_date = validate_iso_date(fields["Date"])
+    elif parsed_field_date is not None:
+        chosen_date = parsed_field_date
     else:
         chosen_date = datetime.date.today().isoformat()
     archive_dir = root / "90 Archive" / slug
@@ -558,20 +559,33 @@ def _write_handoff_archive(root, slug, content, fields, date_str=None, *, newlin
         raise ValueError(f"Expected a real directory: {archive_dir}")
     archive_dir.mkdir(exist_ok=True)
     require_directory(archive_dir)
-    seq = 1
-    while True:
-        suffix = "" if seq == 1 else f"-{seq}"
-        candidate = archive_dir / f"HANDOFF-{chosen_date}{suffix}.md"
-        if candidate.is_symlink():
-            raise ValueError(f"Expected a regular file: {candidate}")
-        if not candidate.exists():
-            write_verified_text(candidate, content, newline=newline)
-            return candidate, True
-        require_file(candidate)
-        with candidate.open(encoding="utf-8", newline=newline) as handle:
+    prefix = f"HANDOFF-{chosen_date}"
+    existing_for_date = []
+    for entry in sorted(archive_dir.iterdir()):
+        if entry.name == f"{prefix}.md" or (
+            entry.name.startswith(f"{prefix}-") and entry.name.endswith(".md")
+        ):
+            if entry.is_symlink():
+                raise ValueError(f"Expected a regular file: {entry}")
+            parsed = _parse_handoff_archive_name(entry.name)
+            if parsed is None:
+                if _HANDOFF_NUMERIC_CANDIDATE_RE.fullmatch(entry.name):
+                    raise ValueError(f"Invalid archived handoff filename: {entry.name}")
+                continue
+            require_file(entry)
+            existing_for_date.append((parsed[1], entry))
+    existing_for_date.sort(key=lambda item: item[0])
+    for _, existing_file in existing_for_date:
+        with existing_file.open(encoding="utf-8", newline=newline) as handle:
             if handle.read() == content:
-                return candidate, False
-        seq += 1
+                return existing_file, False
+    next_seq = (existing_for_date[-1][0] + 1) if existing_for_date else 1
+    suffix = "" if next_seq == 1 else f"-{next_seq}"
+    candidate = archive_dir / f"HANDOFF-{chosen_date}{suffix}.md"
+    if candidate.is_symlink() or candidate.exists():
+        raise ValueError(f"Expected a regular file: {candidate}")
+    write_verified_text(candidate, content, newline=newline)
+    return candidate, True
 
 
 def archive_handoff(root, slug, date_str=None):
@@ -634,15 +648,28 @@ def _next_project_archive_destination(root, slug, chosen_date):
         raise ValueError(f"Expected a real directory: {archive_parent}")
     if archive_parent.exists() and not archive_parent.is_dir():
         raise ValueError(f"Expected a real directory: {archive_parent}")
-    seq = 1
-    while True:
-        suffix = "" if seq == 1 else f"-{seq}"
-        candidate = archive_parent / f"project-{chosen_date}{suffix}"
-        if candidate.is_symlink():
-            raise ValueError(f"Archive destination cannot be a symlink: {candidate}")
-        if not candidate.exists():
-            return archive_parent, candidate
-        seq += 1
+    max_seq = 0
+    if archive_parent.exists():
+        prefix = f"project-{chosen_date}"
+        for entry in sorted(archive_parent.iterdir()):
+            if entry.name == prefix or entry.name.startswith(f"{prefix}-"):
+                if entry.is_symlink():
+                    raise ValueError(f"Archive destination cannot be a symlink: {entry}")
+                if not entry.is_dir():
+                    raise ValueError(f"Expected a directory for archived project snapshot: {entry}")
+                parsed = _parse_project_archive_name(entry.name)
+                if parsed is None:
+                    raise ValueError(f"Invalid archived project snapshot directory name: {entry.name}")
+                if parsed[1] > max_seq:
+                    max_seq = parsed[1]
+    next_seq = max_seq + 1
+    suffix = "" if next_seq == 1 else f"-{next_seq}"
+    candidate = archive_parent / f"project-{chosen_date}{suffix}"
+    if candidate.is_symlink():
+        raise ValueError(f"Archive destination cannot be a symlink: {candidate}")
+    if candidate.exists():
+        raise ValueError(f"Archive destination already exists: {candidate}")
+    return archive_parent, candidate
 
 
 def _inspect_checkout_for_removal(root, slug):
@@ -767,6 +794,12 @@ def archive_project(root, slug, date_str=None, dry_run=False):
 _PROJECT_SNAPSHOT_NAME_RE = re.compile(
     r"project-(\d{4}-\d{2}-\d{2})(?:-([2-9]|[1-9]\d+))?", re.ASCII
 )
+_HANDOFF_SNAPSHOT_NAME_RE = re.compile(
+    r"HANDOFF-(\d{4}-\d{2}-\d{2})(?:-([2-9]|[1-9]\d+))?\.md", re.ASCII
+)
+_HANDOFF_NUMERIC_CANDIDATE_RE = re.compile(
+    r"HANDOFF-\d{4}-\d{2}-\d{2}(?:-\d+)?\.md", re.ASCII
+)
 
 
 def _parse_project_archive_name(name):
@@ -782,6 +815,67 @@ def _parse_project_archive_name(name):
         return None
     seq = 1 if seq_part is None else int(seq_part)
     return date_part, seq
+
+
+def _parse_handoff_archive_name(name):
+    if not isinstance(name, str):
+        return None
+    match = _HANDOFF_SNAPSHOT_NAME_RE.fullmatch(name)
+    if not match:
+        return None
+    date_part, seq_part = match.groups()
+    try:
+        validate_iso_date(date_part)
+    except ValueError:
+        return None
+    seq = 1 if seq_part is None else int(seq_part)
+    return date_part, seq
+
+
+def _verify_archive_subtree(base_dir):
+    require_directory(base_dir)
+
+    def fail_traversal(error):
+        raise error
+
+    for current_root, dirnames, filenames in os.walk(
+        base_dir, topdown=True, followlinks=False, onerror=fail_traversal
+    ):
+        dirnames.sort()
+        filenames.sort()
+        current_path = Path(current_root)
+        for name in dirnames:
+            entry = current_path / name
+            st = os.lstat(entry)
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+                raise ValueError(f"Archive entry cannot be a symlink or non-directory: {entry}")
+        for name in filenames:
+            entry = current_path / name
+            st = os.lstat(entry)
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+                raise ValueError(f"Archive entry cannot be a symlink or special file: {entry}")
+
+
+def _collect_handoff_archives(root, slug, *, verified=False):
+    archive_parent = root / "90 Archive" / slug
+    if not archive_parent.exists() and not archive_parent.is_symlink():
+        return []
+    if not verified:
+        _verify_archive_subtree(archive_parent)
+    candidates = []
+    for entry in sorted(archive_parent.iterdir()):
+        if entry.is_dir():
+            if _HANDOFF_NUMERIC_CANDIDATE_RE.fullmatch(entry.name):
+                raise ValueError(f"Expected a regular file for archived handoff: {entry}")
+            continue
+        parsed = _parse_handoff_archive_name(entry.name)
+        if parsed is None:
+            if _HANDOFF_NUMERIC_CANDIDATE_RE.fullmatch(entry.name):
+                raise ValueError(f"Invalid archived handoff filename: {entry.name}")
+            continue
+        candidates.append((parsed[0], parsed[1], entry))
+    candidates.sort(key=lambda item: (item[0], item[1], item[2].name))
+    return candidates
 
 
 def _validate_workspace_for_restore(root, target_slug, *, replace_active=False, allow_missing_active=False):
@@ -818,11 +912,12 @@ def _inspect_project_snapshot(snap_dir, slug):
     return dirs, files, repo, handoff
 
 
-def _collect_project_archive_snapshots(root, slug):
+def _collect_project_archive_snapshots(root, slug, *, verified=False):
     archive_parent = root / "90 Archive" / slug
     if not archive_parent.exists() and not archive_parent.is_symlink():
         return []
-    _verify_archive_subtree(archive_parent)
+    if not verified:
+        _verify_archive_subtree(archive_parent)
     candidates = []
     for entry in sorted(archive_parent.iterdir()):
         if not entry.is_dir():
@@ -1773,10 +1868,11 @@ def _write_deploy_handoff(root, slug, content, date_str_explicit):
     existing_fields = _parse_handoff_text(existing_content)
     expected_fields = _parse_handoff_text(content)
     prior_date = existing_fields["Date"]
+    prior_valid_date = status_cards.parse_handoff_date(prior_date)
     same_handoff = existing_content == content
-    if not date_str_explicit and ISO_DATE.fullmatch(prior_date):
+    if not date_str_explicit and prior_valid_date is not None:
         same_handoff = existing_content == content.replace(
-            f"- Date: {expected_fields['Date']}\n", f"- Date: {prior_date}\n", 1
+            f"- Date: {expected_fields['Date']}\n", f"- Date: {prior_valid_date}\n", 1
         )
     if same_handoff:
         return None, False
@@ -2490,26 +2586,23 @@ def record_handoff(
     existing_content = handoff_file.read_text(encoding="utf-8")
     existing_fields = _parse_handoff_text(existing_content)
     prior_date = existing_fields["Date"]
+    prior_valid_date = status_cards.parse_handoff_date(prior_date)
     same_handoff = existing_content == content
-    if date_str is None and ISO_DATE.fullmatch(prior_date):
+    if date_str is None and prior_valid_date is not None:
         same_handoff = existing_content == content.replace(
-            f"- Date: {chosen_date}\n", f"- Date: {prior_date}\n", 1
+            f"- Date: {chosen_date}\n", f"- Date: {prior_valid_date}\n", 1
         )
     if same_handoff:
         return {
             "project": target_slug,
-            "date": prior_date if (date_str is None and ISO_DATE.fullmatch(prior_date)) else chosen_date,
+            "date": prior_valid_date if (date_str is None and prior_valid_date is not None) else chosen_date,
             "handoff": str(handoff_file),
             "archivedHandoff": None,
             "updated": False,
         }
 
     archived_path = None
-    has_meaningful_handoff = (
-        bool(existing_fields["Last verified result"])
-        or any(existing_fields[k] for k in HANDOFF_KEYS if k != "Date")
-        or existing_content.strip() != template("HANDOFF.md").strip()
-    )
+    has_meaningful_handoff = _has_meaningful_handoff(existing_content, existing_fields)
     if has_meaningful_handoff:
         archived_path, _ = _write_handoff_archive(root, target_slug, existing_content, existing_fields)
     write_verified_text(handoff_file, content, overwrite=True)
@@ -2520,6 +2613,210 @@ def record_handoff(
         "archivedHandoff": str(archived_path) if archived_path is not None else None,
         "updated": True,
     }
+
+
+def _has_meaningful_handoff(text, fields):
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    return (
+        bool(fields["Last verified result"])
+        or any(fields[k] for k in HANDOFF_KEYS if k != "Date")
+        or normalized.strip() != template("HANDOFF.md").strip()
+    )
+
+
+def handoff_log(
+    root,
+    slug=None,
+    *,
+    since=None,
+    until=None,
+    query=None,
+    blockers_only=False,
+    include_snapshots=False,
+    limit=None,
+    shareable=False,
+):
+    if slug is not None:
+        project_slug(slug)
+    clean_since = validate_iso_date(since) if since is not None else None
+    clean_until = validate_iso_date(until) if until is not None else None
+    if clean_since is not None and clean_until is not None and clean_since > clean_until:
+        raise ValueError("--since cannot be after --until.")
+    clean_query = _validate_single_line_text(query, "--query") if query is not None else None
+    if limit is not None:
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise ValueError("--limit must be a positive integer.")
+
+    root = Path(root)
+    _check_no_symlink_ancestors(root, "Workspace root must not pass through a symlink.")
+    _validate_workspace_layout(root)
+
+    target_slug = _select_target_project(root, None) if slug is None else slug
+    active_dir = root / "10 Projects" / target_slug
+    has_active = active_dir.exists() or active_dir.is_symlink()
+    if has_active:
+        _check_no_symlink_ancestors(active_dir, "Project directory must not pass through a symlink.")
+        require_directory(active_dir)
+        for name in PROJECT_FILES:
+            require_file(active_dir / name)
+        project_repository(active_dir, expected_slug=target_slug)
+        deploy.read_deploy_record(active_dir, expected_slug=target_slug)
+
+    archive_dir = root / "90 Archive" / target_slug
+    archive_verified = False
+    if archive_dir.exists() or archive_dir.is_symlink():
+        _check_no_symlink_ancestors(archive_dir, "Archive directory must not pass through a symlink.")
+        _verify_archive_subtree(archive_dir)
+        archive_verified = True
+
+    handoff_archives = _collect_handoff_archives(root, target_slug, verified=archive_verified)
+    snapshot_archives = _collect_project_archive_snapshots(root, target_slug, verified=archive_verified)
+    if not has_active and not handoff_archives and not snapshot_archives:
+        raise ValueError(f"Project does not exist in active projects or archive: {target_slug}")
+
+    def _build_entry(source, file_path, raw_text, *, archive_date=None, sequence=None, snapshot_name=None):
+        raw_fields = _parse_handoff_text(raw_text)
+        recorded_date = status_cards.parse_handoff_date(raw_fields["Date"])
+        effective_date = recorded_date or archive_date
+        raw_blocker = raw_fields["Open questions or blockers"]
+        has_blocker = raw_blocker.strip().lower() not in workspace_ops.EMPTY_BLOCKERS
+        raw_map = {
+            "result": raw_fields["Last verified result"],
+            "evidence": raw_fields["Evidence"],
+            "decisions": raw_fields["Decisions"],
+            "blocker": raw_blocker,
+            "nextAction": raw_fields["Next action"],
+        }
+        entry = {
+            "source": source,
+            "archived": source != "active",
+            "file": file_path.relative_to(root).as_posix(),
+            "snapshot": snapshot_name,
+            "date": effective_date,
+            "recordedDate": recorded_date,
+            "archiveDate": archive_date,
+            "sequence": sequence,
+            "hasBlocker": has_blocker,
+            "result": status_cards.shareable_text(raw_map["result"]) if shareable else raw_map["result"],
+            "evidence": status_cards.shareable_text(raw_map["evidence"]) if shareable else raw_map["evidence"],
+            "decisions": status_cards.shareable_text(raw_map["decisions"]) if shareable else raw_map["decisions"],
+            "blocker": status_cards.shareable_text(raw_map["blocker"]) if shareable else raw_map["blocker"],
+            "nextAction": status_cards.shareable_text(raw_map["nextAction"]) if shareable else raw_map["nextAction"],
+        }
+        return entry, raw_map
+
+    all_records = []
+    active_recorded = False
+    if has_active:
+        active_handoff = active_dir / "HANDOFF.md"
+        active_text = active_handoff.read_text(encoding="utf-8")
+        active_fields = _parse_handoff_text(active_text)
+        if _has_meaningful_handoff(active_text, active_fields):
+            active_recorded = True
+            all_records.append(_build_entry("active", active_handoff, active_text))
+
+    archived_records = []
+    for arch_date, seq, entry_path in handoff_archives:
+        arch_text = entry_path.read_text(encoding="utf-8")
+        built = _build_entry("archived_handoff", entry_path, arch_text, archive_date=arch_date, sequence=seq)
+        archived_records.append((
+            (built[0]["date"] or "", arch_date, 0, seq, entry_path.name),
+            built,
+        ))
+
+    if include_snapshots:
+        for snap_date, snap_seq, snap_dir in snapshot_archives:
+            _inspect_project_snapshot(snap_dir, target_slug)
+            snap_handoff = snap_dir / "HANDOFF.md"
+            snap_text = snap_handoff.read_text(encoding="utf-8")
+            snap_fields = _parse_handoff_text(snap_text)
+            if _has_meaningful_handoff(snap_text, snap_fields):
+                built = _build_entry(
+                    "archived_project",
+                    snap_handoff,
+                    snap_text,
+                    archive_date=snap_date,
+                    sequence=snap_seq,
+                    snapshot_name=snap_dir.name,
+                )
+                archived_records.append((
+                    (built[0]["date"] or "", snap_date, 1, snap_seq, snap_dir.name),
+                    built,
+                ))
+
+    archived_records.sort(key=lambda item: item[0], reverse=True)
+    all_records.extend(record for _, record in archived_records)
+
+    blocker_count = sum(1 for entry, _ in all_records if entry["hasBlocker"])
+    query_needle = clean_query.lower() if clean_query is not None else None
+    matched = []
+    for entry, raw_map in all_records:
+        if clean_since is not None and (entry["date"] is None or entry["date"] < clean_since):
+            continue
+        if clean_until is not None and (entry["date"] is None or entry["date"] > clean_until):
+            continue
+        if blockers_only and not entry["hasBlocker"]:
+            continue
+        if query_needle is not None:
+            if not any(
+                (not shareable or entry[field] == raw_map[field]) and query_needle in entry[field].lower()
+                for field in ("result", "evidence", "decisions", "blocker", "nextAction")
+            ):
+                continue
+        matched.append(entry)
+
+    matched_count = len(matched)
+    truncated = limit is not None and matched_count > limit
+    returned_items = matched[:limit] if limit is not None else matched
+
+    return {
+        "project": target_slug,
+        "activeExists": has_active,
+        "activeRecorded": active_recorded,
+        "shareable": bool(shareable),
+        "includeSnapshots": bool(include_snapshots),
+        "snapshotCount": len(snapshot_archives),
+        "totalCount": len(all_records),
+        "matchedCount": matched_count,
+        "returnedCount": len(returned_items),
+        "truncated": truncated,
+        "blockerCount": blocker_count,
+        "filters": {
+            "since": clean_since,
+            "until": clean_until,
+            "query": (
+                status_cards.shareable_text(clean_query)
+                if (shareable and clean_query is not None)
+                else clean_query
+            ),
+            "blockersOnly": bool(blockers_only),
+            "limit": limit,
+        },
+        "items": returned_items,
+    }
+
+
+def format_handoff_log_text(data):
+    lines = [
+        f"Handoff log ({data['project']}): showing {data['returnedCount']} of {data['matchedCount']} matched "
+        f"({data['totalCount']} total, blockers={data['blockerCount']})"
+    ]
+    if not data["items"]:
+        lines.append("- None.")
+    else:
+        for item in data["items"]:
+            date_label = item["date"] or "undated"
+            result_line = (item["result"] or "pending").splitlines()[0]
+            next_line = (item["nextAction"] or "none").splitlines()[0]
+            blocker_suffix = (
+                f" | blocker={item['blocker'].splitlines()[0]}"
+                if item["hasBlocker"] and item["blocker"]
+                else ""
+            )
+            lines.append(
+                f"- [{date_label}] ({item['source']}: {item['file']}) {result_line} -> next: {next_line}{blocker_suffix}"
+            )
+    return "\n".join(lines)
 
 
 def task_list(
@@ -2916,19 +3213,16 @@ def close_session(
     existing_handoff = original_handoff.replace("\r\n", "\n").replace("\r", "\n")
     existing_fields = _parse_handoff_text(existing_handoff)
     prior_date = existing_fields["Date"]
+    prior_valid_date = status_cards.parse_handoff_date(prior_date)
     same_handoff = existing_handoff == handoff_content
-    if date_str is None and ISO_DATE.fullmatch(prior_date):
+    if date_str is None and prior_valid_date is not None:
         same_handoff = existing_handoff == handoff_content.replace(
-            f"- Date: {chosen_date}\n", f"- Date: {prior_date}\n", 1
+            f"- Date: {chosen_date}\n", f"- Date: {prior_valid_date}\n", 1
         )
 
     archived_path = None
     if not same_handoff:
-        has_meaningful_handoff = (
-            bool(existing_fields["Last verified result"])
-            or any(existing_fields[k] for k in HANDOFF_KEYS if k != "Date")
-            or existing_handoff.strip() != template("HANDOFF.md").strip()
-        )
+        has_meaningful_handoff = _has_meaningful_handoff(existing_handoff, existing_fields)
         if has_meaningful_handoff:
             archived_path, _ = _write_handoff_archive(root, target_slug, original_handoff, existing_fields, newline="")
 
@@ -2948,7 +3242,7 @@ def close_session(
     _validate_workspace(root)
     return {
         "project": target_slug,
-        "date": prior_date if (same_handoff and date_str is None and ISO_DATE.fullmatch(prior_date)) else chosen_date,
+        "date": prior_valid_date if (same_handoff and date_str is None and prior_valid_date is not None) else chosen_date,
         "updated": task_updated or handoff_updated,
         "taskUpdated": task_updated,
         "handoffUpdated": handoff_updated,
@@ -3057,10 +3351,6 @@ def upgrade_workspace(root, dry_run=False, claude_md=False, update_agents=False,
     }
 
 
-_PROJECT_ARCHIVE_DIR_RE = re.compile(r"project-\d{4}-\d{2}-\d{2}(?:-[1-9]\d*)?", re.ASCII)
-_HANDOFF_ARCHIVE_FILE_RE = re.compile(r"HANDOFF-\d{4}-\d{2}-\d{2}(?:-[1-9]\d*)?\.md", re.ASCII)
-
-
 def _handoff_matches_voice_id(fields, session_id):
     result = fields.get("Last verified result", "")
     for prefix in (
@@ -3074,52 +3364,26 @@ def _handoff_matches_voice_id(fields, session_id):
     return False
 
 
-def _verify_archive_subtree(base_dir):
-    require_directory(base_dir)
-
-    def fail_traversal(error):
-        raise error
-
-    for current_root, dirnames, filenames in os.walk(
-        base_dir, topdown=True, followlinks=False, onerror=fail_traversal
-    ):
-        dirnames.sort()
-        filenames.sort()
-        current_path = Path(current_root)
-        for name in dirnames:
-            entry = current_path / name
-            st = os.lstat(entry)
-            if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
-                raise ValueError(f"Archive entry cannot be a symlink or non-directory: {entry}")
-        for name in filenames:
-            entry = current_path / name
-            st = os.lstat(entry)
-            if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
-                raise ValueError(f"Archive entry cannot be a symlink or special file: {entry}")
-
-
 def _scan_slug_voice_archive(root, slug, session_id):
     archive_dir = root / "90 Archive" / slug
     if not archive_dir.exists() and not archive_dir.is_symlink():
         return [], [], False
     _verify_archive_subtree(archive_dir)
     archived_projects = []
+    for _, _, entry in _collect_project_archive_snapshots(root, slug, verified=True):
+        for name in PROJECT_FILES:
+            require_file(entry / name)
+        project_repository(entry, expected_slug=slug)
+        deploy.read_deploy_record(entry, expected_slug=slug)
+        archived_projects.append(entry)
+
     standalone_handoffs = []
-    has_handoff_archive = False
-    for entry in sorted(archive_dir.iterdir()):
-        if entry.is_dir():
-            if _PROJECT_ARCHIVE_DIR_RE.fullmatch(entry.name):
-                for name in PROJECT_FILES:
-                    require_file(entry / name)
-                project_repository(entry, expected_slug=slug)
-                deploy.read_deploy_record(entry, expected_slug=slug)
-                archived_projects.append(entry)
-        else:
-            if _HANDOFF_ARCHIVE_FILE_RE.fullmatch(entry.name):
-                has_handoff_archive = True
-                fields = _parse_handoff_text(entry.read_text(encoding="utf-8"))
-                if _handoff_matches_voice_id(fields, session_id):
-                    standalone_handoffs.append((entry, fields))
+    handoff_candidates = _collect_handoff_archives(root, slug, verified=True)
+    has_handoff_archive = bool(handoff_candidates)
+    for _, _, entry in handoff_candidates:
+        fields = _parse_handoff_text(entry.read_text(encoding="utf-8"))
+        if _handoff_matches_voice_id(fields, session_id):
+            standalone_handoffs.append((entry, fields))
     if len(standalone_handoffs) > 1:
         base_fields = standalone_handoffs[0][1]
         for _, other_fields in standalone_handoffs[1:]:
@@ -3505,11 +3769,7 @@ def voice_handoff(
         updated_tasks_text = _insert_task_table_row(existing_tasks_text, row_line)
 
     if recorded_fields is None:
-        has_meaningful_handoff = (
-            bool(existing_fields["Last verified result"])
-            or any(existing_fields[k] for k in HANDOFF_KEYS if k != "Date")
-            or existing_handoff_text.strip() != template("HANDOFF.md").strip()
-        )
+        has_meaningful_handoff = _has_meaningful_handoff(existing_handoff_text, existing_fields)
         if has_meaningful_handoff:
             archived_path, _ = _write_handoff_archive(
                 root, slug, raw_existing_handoff, existing_fields, newline=""
@@ -3593,10 +3853,11 @@ def review_handoff(root, slug, number, repository=None, question=None):
     existing_content = handoff_file.read_text(encoding="utf-8")
     existing_fields = _parse_handoff_text(existing_content)
     prior_date = existing_fields["Date"]
+    prior_valid_date = status_cards.parse_handoff_date(prior_date)
     same_review = existing_content == content
-    if ISO_DATE.fullmatch(prior_date):
+    if prior_valid_date is not None:
         same_review = existing_content == content.replace(
-            f"- Date: {today}\n", f"- Date: {prior_date}\n", 1
+            f"- Date: {today}\n", f"- Date: {prior_valid_date}\n", 1
         )
     archived_path = None
     if not same_review:
@@ -4127,6 +4388,21 @@ def main(argv=None):
     cli.add_argument("--decision", default="None recorded.", help="decisions recorded for future work")
     cli.add_argument("--blocker", default="None.", help="open questions or blockers")
     cli.add_argument("--date", help="ISO date YYYY-MM-DD")
+    cli.add_argument("--json", action="store_true")
+
+    cli = sub.add_parser(
+        "handoff-log",
+        help="inspect and filter a project's latest and archived handoffs without writing",
+    )
+    cli.add_argument("root", type=Path)
+    cli.add_argument("slug", nargs="?", help="optional project slug (defaults to ACTIVE_PROJECT or sole project)")
+    cli.add_argument("--since", help="inclusive start ISO date YYYY-MM-DD")
+    cli.add_argument("--until", help="inclusive end ISO date YYYY-MM-DD")
+    cli.add_argument("--query", help="case-insensitive substring filter across result, evidence, decisions, blocker, and next action")
+    cli.add_argument("--blockers-only", action="store_true", help="only include handoffs with an active question or blocker")
+    cli.add_argument("--include-snapshots", action="store_true", help="also include HANDOFF.md from archived project snapshots in 90 Archive/<slug>/")
+    cli.add_argument("--limit", type=int, help="maximum number of newest matching handoffs to return")
+    cli.add_argument("--shareable", action="store_true", help="omit machine-local filesystem references and credentialed URLs")
     cli.add_argument("--json", action="store_true")
 
     cli = sub.add_parser("close", help="run verified aiwa-close: update TASKS.md, archive and write HANDOFF.md, and validate workspace")
@@ -4770,6 +5046,22 @@ def main(argv=None):
                 print(f"Handoff recorded: {result['handoff']}")
             else:
                 print(f"Handoff already current: {result['handoff']}")
+        elif args.command == "handoff-log":
+            result = handoff_log(
+                root,
+                args.slug,
+                since=args.since,
+                until=args.until,
+                query=args.query,
+                blockers_only=args.blockers_only,
+                include_snapshots=args.include_snapshots,
+                limit=args.limit,
+                shareable=args.shareable,
+            )
+            if args.json:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            else:
+                print(format_handoff_log_text(result))
         elif args.command == "close":
             result = close_session(
                 root,
