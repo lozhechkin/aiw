@@ -39,6 +39,12 @@ Drive synchronization is managed by Google Drive for desktop. GitHub pull reques
 
 A local-only pilot remains available. Choose a local root and omit `--github` and `--checkout`. Rerunning `setup` preserves existing project files. To link a local project to GitHub later, rerun `setup` with `--github`. With `--checkout`, an existing checkout must have a commit, the expected Git root, and the original origin URL. You can also run `doctor --root <workspace>` to diagnose an existing layout. Add `--hints` for suggested repairs or `--json` for a structured report containing `ok`, `messages`, `warnings`, `failures`, and `hints`. Warnings alone leave the exit code at 0; a failed diagnostic returns 1. The command reports issues without applying repairs.
 
-[Architecture](docs/ARCHITECTURE.md) · [Release notes](CHANGELOG.md)
+## Package install and reference documentation
+
+AIWA can be run directly with `python3 aiworkspace.py ...` or installed locally as the `aiwa` console command (`python3 -m pip install --no-deps .` from a verified checkout, or `python3 -m pip install --no-index --find-links <dist-dir> aiwa` after running `release-verify`).
+
+- [CLI reference](docs/CLI-REFERENCE.md) · [Frozen v1 schemas](docs/SCHEMAS-V1.md) · [Signed release distribution](docs/RELEASE-DISTRIBUTION.md)
+- [Portable skills bundles](docs/SKILLS-BUNDLE.md) · [Multi-host sync discovery](docs/MULTI-HOST-SYNC.md) · [Status cards](docs/STATUS-CARDS.md) · [Voice handoffs](docs/VOICE-HANDOFF.md)
+- [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Release notes](CHANGELOG.md)
 
 Released under the [MIT License](LICENSE), covering the code, documentation, and templates in this release.
