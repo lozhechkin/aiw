@@ -20,6 +20,7 @@ import unicodedata
 import deploy
 import integrations
 import markdown_docs
+import release_dist
 import status_cards
 import skills_bundle
 import workspace_ops
@@ -3652,6 +3653,21 @@ def main(argv=None):
     cli.add_argument("--output", type=Path, help="optional output path for the Markdown mirror")
     cli.add_argument("--json", action="store_true")
 
+    cli = sub.add_parser("release-manifest", help="write a deterministic SHA256SUMS manifest and optional OpenSSH signature for release archives")
+    cli.add_argument("dist_dir", type=Path, help="directory containing release archives (.whl, .tar.gz, .tgz, .zip)")
+    cli.add_argument("--signing-key", type=Path, help="optional OpenSSH private key path outside dist_dir for detached signing")
+    cli.add_argument("--signer-identity", help="explicit principal identity required with --signing-key")
+    cli.add_argument("--allowed-signers", type=Path, help="optional OpenSSH allowed_signers file outside dist_dir to verify the signature immediately")
+    cli.add_argument("--namespace", default=release_dist.DEFAULT_NAMESPACE, help=f"OpenSSH signature namespace (default: {release_dist.DEFAULT_NAMESPACE})")
+    cli.add_argument("--json", action="store_true")
+
+    cli = sub.add_parser("release-verify", help="verify release archives against SHA256SUMS and an OpenSSH detached signature")
+    cli.add_argument("dist_dir", type=Path, help="directory containing release archives, SHA256SUMS, and SHA256SUMS.ssig")
+    cli.add_argument("--allowed-signers", type=Path, required=True, help="OpenSSH allowed_signers file outside dist_dir")
+    cli.add_argument("--signer-identity", required=True, help="explicit principal identity expected to sign SHA256SUMS")
+    cli.add_argument("--namespace", default=release_dist.DEFAULT_NAMESPACE, help=f"OpenSSH signature namespace (default: {release_dist.DEFAULT_NAMESPACE})")
+    cli.add_argument("--json", action="store_true")
+
     args = parser.parse_args(argv)
     try:
         if args.command == "docs-read":
@@ -3839,6 +3855,39 @@ def main(argv=None):
                 print(json.dumps(meta, indent=2, ensure_ascii=False))
             else:
                 print(markdown, end="")
+            return 0
+        if args.command == "release-manifest":
+            result = release_dist.build_release_manifest(
+                args.dist_dir.expanduser(),
+                signing_key=args.signing_key.expanduser() if args.signing_key else None,
+                signer_identity=args.signer_identity,
+                allowed_signers=args.allowed_signers.expanduser() if args.allowed_signers else None,
+                namespace=args.namespace,
+            )
+            if args.json:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            elif result["signed"]:
+                print(
+                    f"Signed release manifest ready: {result['manifestSha256']} "
+                    f"({result['artifactCount']} artifact(s), signer={result['signerIdentity']})"
+                )
+            else:
+                print(f"Release manifest written: {result['manifestSha256']} ({result['artifactCount']} artifact(s))")
+            return 0
+        if args.command == "release-verify":
+            result = release_dist.verify_release_dist(
+                args.dist_dir.expanduser(),
+                allowed_signers=args.allowed_signers.expanduser(),
+                signer_identity=args.signer_identity,
+                namespace=args.namespace,
+            )
+            if args.json:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            else:
+                print(
+                    f"Verified signed release ({result['artifactCount']} artifact(s), "
+                    f"signer={result['signerIdentity']}): {result['manifestSha256']}"
+                )
             return 0
         if args.command == "discover-drive":
             drives = discover_drive_paths(args.search_root.expanduser() if args.search_root else None)

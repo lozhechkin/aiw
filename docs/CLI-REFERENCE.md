@@ -116,6 +116,15 @@ See [SKILLS-BUNDLE.md](SKILLS-BUNDLE.md).
 | `skills-install` | Preview or writes target dir | Install or update a verified portable skills bundle locally with conflict preservation |
 | `skills-mirror` | Prints by default | Render a verified skills bundle as Markdown. Save to a file with `--output` |
 
+## Signed Release Distribution
+
+See [RELEASE-DISTRIBUTION.md](RELEASE-DISTRIBUTION.md).
+
+| Command | Mode | Purpose |
+| --- | --- | --- |
+| `release-manifest` | Writes `SHA256SUMS` and optional `SHA256SUMS.ssig` | Validate release archives, write deterministic `SHA256SUMS`, and optionally sign with OpenSSH (`ssh-keygen -Y`) |
+| `release-verify` | Read-only | Verify a release directory's detached OpenSSH signature, exact artifact inventory, SHA-256 digests, and wheel `RECORD` integrity |
+
 For `milestones`, `preview-verify`, and scoped `report`, supply an existing local classification file with `--scope FILE` kept outside `00 Inbox`, `10 Projects`, `20 Library`, `30 Templates`, `90 Archive`, and `99 System`. Its JSON object maps each authorized project slug to a verified class, for example `{"demo":"public"}`. The operator selects authorized projects explicitly. The commands accept public and personal entries, reject conflicting passport labels, and skip unselected projects. Keep this file outside untrusted project edits.
 
 Preview verification additionally requires an exact HTTPS `previewUrl` in the selected project’s operator-provided entry, for example `{"demo":{"sensitivity":"public","previewUrl":"https://preview.invalid/demo"}}`. A class-only entry authorizes local reporting only. The verifier compares the approved address with the stored preview stage before fetching any files.
