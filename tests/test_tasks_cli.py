@@ -199,6 +199,309 @@ class TaskCliTests(unittest.TestCase):
         self.assertIn("Multiple rows match", dup_upd.stderr)
         self.assertEqual(tasks_file.read_bytes(), dup_bytes)
 
+    def test_task_list_filters_lines_duplicates_and_corrupted_table_guard(self):
+        self.assertEqual(self.call("setup", self.root, "demo").returncode, 0)
+        tasks_file = self.root / "10 Projects" / "demo" / "TASKS.md"
+
+        # Fresh project ignores placeholder Example row
+        empty_res = self.call("task-list", self.root, "demo", "--json")
+        self.assertEqual(empty_res.returncode, 0, empty_res.stderr)
+        empty_data = json.loads(empty_res.stdout)
+        self.assertEqual(empty_data["totalCount"], 0)
+        self.assertEqual(empty_data["matchedCount"], 0)
+        self.assertEqual(empty_data["items"], [])
+        self.assertIn("- None.", self.call("task-list", self.root, "demo").stdout)
+
+        # Prepend a fenced table to verify 1-based line numbers match real lines
+        prefix = (
+            "```markdown\n"
+            "| Task | Owner | Evidence of completion | Status | Blocker or next action |\n"
+            "| --- | --- | --- | --- | --- |\n"
+            "| Fake fenced task | Nobody | None | Open | Ignore |\n"
+            "```\n\n"
+        )
+        tasks_file.write_text(prefix + tasks_file.read_text(encoding="utf-8"), encoding="utf-8")
+
+        self.assertEqual(
+            self.call(
+                "task-add", self.root, "demo",
+                "--task", "Build release manifest",
+                "--owner", "AIWA (Dev)",
+                "--evidence", "release_dist.py",
+                "--status", "In Progress",
+                "--next-action", "Run unit tests",
+            ).returncode,
+            0,
+        )
+        self.assertEqual(
+            self.call(
+                "task-add", self.root, "demo",
+                "--task", "Review schema docs",
+                "--owner", "Coordinator",
+                "--evidence", "docs/SCHEMAS-V1.md",
+                "--status", "In-Review",
+                "--next-action", "Approve PR #88",
+            ).returncode,
+            0,
+        )
+        self.assertEqual(
+            self.call(
+                "task-add", self.root, "demo",
+                "--task", "Bootstrap workspace",
+                "--owner", "AIWA (Dev)",
+                "--evidence", "check passed",
+                "--status", "Done",
+                "--next-action", "Completed",
+            ).returncode,
+            0,
+        )
+        self.assertEqual(
+            self.call(
+                "task-add", self.root, "demo",
+                "--task", "Triage external pilot",
+                "--owner", "Owner",
+                "--evidence", "Pending account",
+                "--status", "Blocked",
+                "--next-action", "Provision test repo",
+            ).returncode,
+            0,
+        )
+
+        # Verify 1-based line numbers match disk lines
+        all_res = json.loads(self.call("task-list", self.root, "demo", "--json").stdout)
+        self.assertEqual(all_res["totalCount"], 4)
+        self.assertEqual(
+            all_res["counts"],
+            {"open": 0, "in_progress": 1, "in_review": 1, "done": 1, "other": 1},
+        )
+        disk_lines = tasks_file.read_text(encoding="utf-8").splitlines()
+        for entry in all_res["items"]:
+            self.assertIn(entry["task"], disk_lines[entry["line"] - 1])
+
+        # Filter by repeatable --status (hyphen/case normalized)
+        active_review = json.loads(
+            self.call(
+                "task-list", self.root, "demo",
+                "--status", "in-progress",
+                "--status", "IN_REVIEW",
+                "--json",
+            ).stdout
+        )
+        self.assertEqual(active_review["matchedCount"], 2)
+        self.assertEqual(
+            [item["task"] for item in active_review["items"]],
+            ["Build release manifest", "Review schema docs"],
+        )
+
+        # Filter by --open-only + --owner + --query
+        filtered = json.loads(
+            self.call(
+                "task-list", self.root, "demo",
+                "--open-only",
+                "--owner", "aiwa",
+                "--query", "release_dist",
+                "--json",
+            ).stdout
+        )
+        self.assertEqual(filtered["matchedCount"], 1)
+        self.assertEqual(filtered["items"][0]["task"], "Build release manifest")
+
+        # Mutually exclusive --open-only and --status, and invalid --status bucket
+        both = self.call("task-list", self.root, "demo", "--open-only", "--status", "open")
+        self.assertEqual(both.returncode, 1)
+        self.assertIn("not both", both.stderr)
+
+        bad_status = self.call("task-list", self.root, "demo", "--status", "unknown_bucket")
+        self.assertEqual(bad_status.returncode, 1)
+        self.assertIn("Invalid --status filter", bad_status.stderr)
+
+        # Duplicate task detection in JSON and human text output
+        tasks_file.write_text(
+            tasks_file.read_text(encoding="utf-8")
+            + "| Build release manifest | Other | Extra | Open | Deduplicate |\n",
+            encoding="utf-8",
+        )
+        dup_json = json.loads(self.call("task-list", self.root, "demo", "--json").stdout)
+        self.assertEqual(dup_json["duplicateTasks"], ["Build release manifest"])
+        dup_text = self.call("task-list", self.root, "demo").stdout
+        self.assertIn("Warning: duplicate task row(s): Build release manifest", dup_text)
+
+        # Corrupted TASKS.md without a valid 5-column task table fails across task-list, task-add, and task-update
+        tasks_file.write_text("# Tasks\n\nNo valid table here.\n", encoding="utf-8")
+        for cmd in (
+            ("task-list", self.root, "demo"),
+            ("task-add", self.root, "demo", "--task", "Any", "--owner", "AIWA", "--evidence", "ev", "--next-action", "next"),
+            ("task-update", self.root, "demo", "--task", "Any", "--status", "Done"),
+        ):
+            failed = self.call(*cmd)
+            self.assertEqual(failed.returncode, 1)
+            self.assertIn("valid task table", failed.stderr)
+
+    def test_active_and_sole_project_resolution_for_task_commands(self):
+        self.assertEqual(self.call("setup", self.root, "alpha").returncode, 0)
+
+        # Sole project resolves automatically without slug
+        self.assertEqual(
+            self.call(
+                "task-add", self.root,
+                "--task", "Alpha sole task",
+                "--owner", "AIWA",
+                "--evidence", "sole-check",
+                "--next-action", "Verify update",
+            ).returncode,
+            0,
+        )
+        self.assertEqual(
+            self.call(
+                "task-update", self.root,
+                "--task", "Alpha sole task",
+                "--status", "In Progress",
+            ).returncode,
+            0,
+        )
+        sole_list = json.loads(self.call("task-list", self.root, "--json").stdout)
+        self.assertEqual(sole_list["project"], "alpha")
+        self.assertEqual(sole_list["items"][0]["status"], "In Progress")
+
+        # Add second project without ACTIVE_PROJECT -> omitted slug fails cleanly without mutating
+        self.assertEqual(self.call("new", self.root, "beta").returncode, 0)
+        alpha_bytes = (self.root / "10 Projects" / "alpha" / "TASKS.md").read_bytes()
+        beta_bytes = (self.root / "10 Projects" / "beta" / "TASKS.md").read_bytes()
+
+        ambiguous = self.call("task-list", self.root)
+        self.assertEqual(ambiguous.returncode, 1)
+        self.assertIn("Multiple projects exist", ambiguous.stderr)
+        ambiguous_add = self.call(
+            "task-add", self.root,
+            "--task", "Ambiguous",
+            "--owner", "AIWA",
+            "--evidence", "ev",
+            "--next-action", "next",
+        )
+        self.assertEqual(ambiguous_add.returncode, 1)
+        self.assertEqual((self.root / "10 Projects" / "alpha" / "TASKS.md").read_bytes(), alpha_bytes)
+        self.assertEqual((self.root / "10 Projects" / "beta" / "TASKS.md").read_bytes(), beta_bytes)
+
+        # Selecting beta routes omitted-slug task commands to beta while preserving alpha byte-for-byte
+        self.assertEqual(self.call("select", self.root, "beta").returncode, 0)
+        self.assertEqual(
+            self.call(
+                "task-add", self.root,
+                "--task", "Beta active task",
+                "--owner", "Owner",
+                "--evidence", "selected",
+                "--next-action", "Ship beta",
+            ).returncode,
+            0,
+        )
+        self.assertEqual(
+            self.call(
+                "task-update", self.root,
+                "--task", "Beta active task",
+                "--status", "Done",
+            ).returncode,
+            0,
+        )
+        beta_list = json.loads(self.call("task-list", self.root, "--json").stdout)
+        self.assertEqual(beta_list["project"], "beta")
+        self.assertEqual(beta_list["items"][0]["task"], "Beta active task")
+        self.assertEqual(beta_list["items"][0]["statusBucket"], "done")
+        self.assertEqual((self.root / "10 Projects" / "alpha" / "TASKS.md").read_bytes(), alpha_bytes)
+
+    def test_task_list_shareable_redacts_paths_credentials_and_prevents_query_oracle(self):
+        self.assertEqual(self.call("setup", self.root, "public-proj").returncode, 0)
+        self.assertEqual(self.call("new", self.root, "unrelated").returncode, 0)
+
+        self.assertEqual(
+            self.call(
+                "task-add", self.root, "public-proj",
+                "--task", "Verify local build at /opt/private-host/build",
+                "--owner", "Owner (~/.ssh/id_ed25519)",
+                "--evidence", "https://token:supersecret@example.com/ci/1",
+                "--status", "In Progress",
+                "--next-action", "Ship clean summary",
+            ).returncode,
+            0,
+        )
+
+        self.assertEqual(
+            self.call(
+                "task-add", self.root, "public-proj",
+                "--task", "Verify second local build at /srv/other-host/out",
+                "--owner", "AIWA",
+                "--evidence", "https://github.com/example/repo/pull/1",
+                "--status", "Open",
+                "--next-action", "Await review",
+            ).returncode,
+            0,
+        )
+
+        # Corrupt unrelated sibling project's DEPLOY.json to verify --shareable isolates to selected project
+        (self.root / "10 Projects" / "unrelated" / "DEPLOY.json").write_text("{bad json", encoding="utf-8")
+        self.assertEqual(self.call("task-list", self.root, "public-proj").returncode, 1)
+
+        res = self.call("task-list", self.root, "public-proj", "--shareable", "--json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        data = json.loads(res.stdout)
+        self.assertTrue(data["shareable"])
+        self.assertEqual(data["tasksFile"], "10 Projects/public-proj/TASKS.md")
+        self.assertEqual(data["duplicateTasks"], [])
+        self.assertNotIn(str(self.root), res.stdout)
+        self.assertNotIn("private-host", res.stdout)
+        self.assertNotIn("other-host", res.stdout)
+        self.assertNotIn("supersecret", res.stdout)
+        self.assertNotIn("id_ed25519", res.stdout)
+        self.assertEqual(data["items"][0]["task"], "[local reference omitted]")
+        self.assertEqual(data["items"][0]["owner"], "[local reference omitted]")
+        self.assertEqual(data["items"][0]["evidence"], "[credentialed URL omitted]")
+        self.assertEqual(data["items"][0]["nextAction"], "Ship clean summary")
+
+        # Query/owner filters in --shareable mode match unredacted fields only (no oracle or banner match)
+        clean_match = self.call(
+            "task-list", self.root, "public-proj",
+            "--shareable", "--query", "Ship clean", "--json",
+        )
+        self.assertEqual(json.loads(clean_match.stdout)["matchedCount"], 1)
+
+        banner_probe = self.call(
+            "task-list", self.root, "public-proj",
+            "--shareable", "--query", "local reference omitted", "--json",
+        )
+        self.assertEqual(json.loads(banner_probe.stdout)["matchedCount"], 0)
+        probe_path = self.call(
+            "task-list", self.root, "public-proj",
+            "--shareable", "--query", "/opt/private-host", "--json",
+        )
+        self.assertEqual(probe_path.returncode, 0, probe_path.stderr)
+        probe_data = json.loads(probe_path.stdout)
+        self.assertEqual(probe_data["matchedCount"], 0)
+        self.assertEqual(probe_data["filters"]["query"], "[local reference omitted]")
+
+        probe_secret = self.call(
+            "task-list", self.root, "public-proj",
+            "--shareable", "--query", "supersecret", "--json",
+        )
+        self.assertEqual(json.loads(probe_secret.stdout)["matchedCount"], 0)
+
+        # Multiple distinct redacted duplicate rows collapse to a single redacted warning entry
+        pub_tasks = self.root / "10 Projects" / "public-proj" / "TASKS.md"
+        pub_tasks.write_text(
+            pub_tasks.read_text(encoding="utf-8")
+            + "| Verify local build at /opt/private-host/build | Other | Ev | Open | Dedupe 1 |\n"
+            + "| Verify second local build at /srv/other-host/out | Other | Ev | Open | Dedupe 2 |\n",
+            encoding="utf-8",
+        )
+        dup_shareable = json.loads(self.call("task-list", self.root, "public-proj", "--shareable", "--json").stdout)
+        self.assertEqual(dup_shareable["duplicateTasks"], ["[local reference omitted]"])
+
+        # Symlinked workspace alias is rejected in --shareable mode
+        symlink_ws = self.temp / "ws-link"
+        symlink_ws.symlink_to(self.root)
+        sym_res = self.call("task-list", symlink_ws, "public-proj", "--shareable")
+        self.assertEqual(sym_res.returncode, 1)
+        self.assertIn("symlink", sym_res.stderr)
+
+
 
 if __name__ == "__main__":
     unittest.main()

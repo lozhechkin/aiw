@@ -260,21 +260,44 @@ def insert_task_table_row(text, row_line):
     return "".join(lines)
 
 
+TASK_STATUS_BUCKETS = ("open", "in_progress", "in_review", "done", "other")
+
+
+def classify_task_status(status):
+    lowered = " ".join(status.lower().replace("-", " ").replace("_", " ").split())
+    if lowered == "done":
+        return "done"
+    if lowered == "in review":
+        return "in_review"
+    if lowered == "in progress":
+        return "in_progress"
+    if lowered == "open":
+        return "open"
+    return "other"
+
+
+def normalize_task_status_filter(value):
+    cleaned = validate_single_line_text(value, "--status")
+    normalized = "_".join(cleaned.lower().replace("-", " ").replace("_", " ").split())
+    if normalized not in TASK_STATUS_BUCKETS:
+        raise ValueError(
+            "Invalid --status filter; choose from: open, in_progress, in_review, done, other."
+        )
+    return normalized
+
+
+def has_valid_task_table(text):
+    return any(
+        len(table) >= 2 and is_task_table_header(table[0]) and is_table_delimiter_row(table[1], 5)
+        for table in iter_markdown_tables(text)
+    )
+
+
 def parse_tasks_text(text):
     items = []
-    counts = {"open": 0, "in_progress": 0, "in_review": 0, "done": 0, "other": 0}
+    counts = {bucket: 0 for bucket in TASK_STATUS_BUCKETS}
     for _, item in iter_task_rows_with_lines(text):
-        lowered = item["status"].lower().replace("-", " ").replace("_", " ")
-        if lowered == "done":
-            bucket = "done"
-        elif lowered == "in review":
-            bucket = "in_review"
-        elif lowered == "in progress":
-            bucket = "in_progress"
-        elif lowered == "open":
-            bucket = "open"
-        else:
-            bucket = "other"
+        bucket = classify_task_status(item["status"])
         counts[bucket] += 1
         items.append(item)
     return items, counts
