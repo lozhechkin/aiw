@@ -31,3 +31,27 @@ Open a fresh chat in a different model or client. Provide the workspace instruct
 The external pilot passes when all three checks have evidence. Report each as pass, fail, or unverified, with the failing step and the exact error if available. A local repeat-install test gives evidence for the bootstrap; account authorization, Drive readback and continuation in a different client each need their own evidence.
 
 Owner actions are sign-in and consent, choosing the local Drive folder and test repository, and opening the second client. Use the same test artifacts through the run. The native Docs API is optional for this checklist. For a side-by-side comparison of commands in `v0.2.0` versus `main` and a temporary-directory `setup` rerun rehearsal, see [clean-install rehearsal](CLEAN-INSTALL-REHEARSAL.md).
+
+## 4. Signed release and `aiwa` package verification (1.0 gate)
+
+Before marking a 1.0 distribution ready on a clean machine:
+
+1. Verify the downloaded release directory (`SHA256SUMS`, detached OpenSSH `SHA256SUMS.ssig`, exact artifact inventory, and wheel `RECORD` integrity) against the pinned `allowed_signers` file outside the release directory:
+
+   ```bash
+   python3 aiworkspace.py release-verify "$dist_dir" \
+     --allowed-signers "$allowed_signers" \
+     --signer-identity "$signer_identity" \
+     --json
+   ```
+
+2. Install the verified wheel offline into a fresh virtual environment and confirm the `aiwa` console script runs `doctor --json --hints`, `check`, and `skills-verify` cleanly:
+
+   ```bash
+   python3 -m pip install --no-index --find-links "$dist_dir" aiwa
+   aiwa --version
+   aiwa doctor --root "$workspace" --json --hints
+   aiwa check "$workspace"
+   ```
+
+See [signed release distribution](RELEASE-DISTRIBUTION.md) and [frozen v1 schemas](SCHEMAS-V1.md) for the exact offline verification and migration guarantees.
