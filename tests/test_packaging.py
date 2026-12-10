@@ -59,6 +59,7 @@ class ModularityAndPackagingTests(unittest.TestCase):
         self.assertEqual(data["project"]["name"], "aiwa")
         self.assertEqual(data["project"]["scripts"]["aiwa"], "aiworkspace:main")
         self.assertEqual(data["tool"]["setuptools"]["dynamic"]["version"]["attr"], "aiworkspace.VERSION")
+        self.assertIn("release_dist", data["tool"]["setuptools"]["py-modules"])
         self.assertIn("status_cards", data["tool"]["setuptools"]["py-modules"])
         self.assertIn("skills_bundle", data["tool"]["setuptools"]["py-modules"])
         self.assertIn("skills_mirror", data["tool"]["setuptools"]["py-modules"])
