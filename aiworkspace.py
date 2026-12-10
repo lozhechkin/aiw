@@ -3997,6 +3997,14 @@ def main(argv=None):
     cli.add_argument("--output", type=Path, help="optional output path for the Markdown mirror")
     cli.add_argument("--json", action="store_true")
 
+    cli = sub.add_parser("skills-verify", help="verify a portable skills bundle or audit drift in an installed skills directory")
+    cli.add_argument("--bundle", type=Path, help="portable skills bundle directory to verify or compare against")
+    cli.add_argument("--installed", type=Path, help="local installed skills directory containing .aiwa-skills-state.json")
+    cli.add_argument("--digest", help="expected 64-character lowercase SHA-256 bundleDigest")
+    cli.add_argument("--revision", help="expected revision label")
+    cli.add_argument("--allow-modified", action="store_true", help="treat user-modified managed files as passing when auditing --installed")
+    cli.add_argument("--json", action="store_true")
+
     cli = sub.add_parser("release-manifest", help="write a deterministic SHA256SUMS manifest and optional OpenSSH signature for release archives")
     cli.add_argument("dist_dir", type=Path, help="directory containing release archives (.whl, .tar.gz, .tgz, .zip)")
     cli.add_argument("--signing-key", type=Path, help="optional OpenSSH private key path outside dist_dir for detached signing")
@@ -4199,6 +4207,52 @@ def main(argv=None):
                 print(json.dumps(meta, indent=2, ensure_ascii=False))
             else:
                 print(markdown, end="")
+            return 0
+        if args.command == "skills-verify":
+            if args.bundle is None and args.installed is None:
+                raise ValueError(
+                    "Pass --bundle to verify a portable skills bundle, --installed to audit a local installation, "
+                    "or both to cross-check an installation against a bundle."
+                )
+            if args.allow_modified and args.installed is None:
+                raise ValueError("--allow-modified requires --installed.")
+            if args.installed is not None:
+                result = skills_bundle.verify_installed_skills(
+                    args.installed.expanduser(),
+                    bundle_dir=args.bundle.expanduser() if args.bundle is not None else None,
+                    expected_digest=args.digest,
+                    expected_revision=args.revision,
+                    allow_modified=args.allow_modified,
+                )
+                if args.json:
+                    print(json.dumps(result, indent=2, ensure_ascii=False))
+                elif result["verified"]:
+                    print(
+                        f"Installed skills verified: {result['bundleDigest']} "
+                        f"(revision={result['revision']}, clean={len(result['clean'])}, "
+                        f"modified={len(result['modified'])})"
+                    )
+                else:
+                    print(
+                        f"Installed skills drift detected: {result['bundleDigest']} "
+                        f"(revision={result['revision']}, clean={len(result['clean'])}, "
+                        f"modified={len(result['modified'])}, missing={len(result['missing'])}, "
+                        f"unmanaged={len(result['unmanagedFiles'])})"
+                    )
+                return 0 if result["verified"] else 1
+            result = skills_bundle.verify_skills_bundle_report(
+                args.bundle.expanduser(),
+                expected_digest=args.digest,
+                expected_revision=args.revision,
+            )
+            if args.json:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            else:
+                print(
+                    f"Skills bundle verified: {result['bundleDigest']} "
+                    f"(revision={result['revision']}, skills={result['skillCount']}, "
+                    f"files={result['fileCount']})"
+                )
             return 0
         if args.command == "release-manifest":
             result = release_dist.build_release_manifest(

@@ -115,6 +115,7 @@ See [SKILLS-BUNDLE.md](SKILLS-BUNDLE.md).
 | --- | --- | --- |
 | `skills-bundle` | Writes bundle output | Build a deterministic portable skills bundle with a SHA-256 manifest |
 | `skills-install` | Preview or writes target dir | Install or update a verified portable skills bundle locally with conflict preservation |
+| `skills-verify` | Read-only | Verify a portable skills bundle (`--bundle`) or audit local installation drift (`--installed`, optionally compared against `--bundle`) |
 | `skills-mirror` | Prints by default | Render a verified skills bundle as Markdown. Save to a file with `--output` |
 
 ## Signed Release Distribution
