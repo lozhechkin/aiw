@@ -6,7 +6,7 @@ This single path takes a new user from a clean computer profile to a verified wo
 
 Each boundary below requires an explicit human action on a real machine; local temporary-directory rehearsals simulate only the local filesystem and Git steps:
 
-1. **Google Drive for desktop sign-in:** Sign in to Google Drive for desktop and select (or make available offline) a synced parent folder. Do **not** clone Git repositories inside that folder.
+1. **Google Drive for desktop (or another local sync folder) sign-in:** Sign in to Google Drive for desktop (or configure Syncthing, Dropbox, OneDrive, or iCloud Drive; see [multi-host sync discovery](MULTI-HOST-SYNC.md)) and select a synced parent folder. Do **not** clone Git repositories inside that folder.
 2. **Git / GitHub authentication:** Authenticate `git` (credential helper or `gh auth login && gh auth setup-git`) with an account permitted to access the target repository.
 3. **Optional Google Docs OAuth:** Only needed if using `docs-read` / `docs-append`; requires a short-lived user OAuth token kept outside the workspace (`docs/INTEGRATIONS.md`).
 4. **Optional project inbox setup:** Configure read-only WP58 handoff settings only when two clients coordinate via GitHub PRs (`docs/ASSISTANTS.md`).

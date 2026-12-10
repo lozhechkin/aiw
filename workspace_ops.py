@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 
 KNOWN_SYNC_PROVIDERS = ("google-drive", "icloud", "onedrive", "dropbox", "syncthing")
+UNTRUSTED_SCOPE_DIRS = ("00 Inbox", "10 Projects", "20 Library", "30 Templates", "90 Archive", "99 System")
 SLUG_RE = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", re.ASCII)
 EMPTY_BLOCKERS = {"", "none", "none.", "-", "—"}
 
@@ -178,10 +179,18 @@ def _check_path_ancestors(path):
         raise ValueError("Selected path must not pass through a symlink.")
 
 
-def read_project_scope(path):
+def read_project_scope(path, *, root: Path | None = None):
+    path = Path(path)
     _check_path_ancestors(path)
     if not path.is_file():
         raise ValueError("Select a regular project scope JSON file.")
+    if root is not None:
+        root_path = Path(root)
+        _check_path_ancestors(root_path)
+        for sub_name in UNTRUSTED_SCOPE_DIRS:
+            sub_dir = root_path / sub_name
+            if sub_dir.exists() and deploy.paths_overlap(sub_dir, path):
+                raise ValueError("Keep the project scope file outside project and inbox directories.")
     def unique_keys(pairs):
         result = {}
         for key, value in pairs:
@@ -303,8 +312,21 @@ def _find_cycles(graph: dict[str, list[str]]) -> list[list[str]]:
     return cycles
 
 
+def validate_milestone_name(raw_value: str) -> str:
+    if not isinstance(raw_value, str):
+        raise ValueError("Invalid milestone filter.")
+    clean = raw_value.strip()
+    if not clean or any(ch in clean for ch in ("\r", "\n", "\x00")):
+        raise ValueError("Invalid milestone filter.")
+    if clean != "unassigned" and not SLUG_RE.fullmatch(clean.lower().replace(".", "-")):
+        raise ValueError("Invalid milestone filter.")
+    return clean
+
+
 def build_milestone_rollup(root: Path, *, projects, scope, milestone_filter: str | None = None) -> dict:
     _check_path_ancestors(root)
+    if milestone_filter is not None:
+        milestone_filter = validate_milestone_name(milestone_filter)
     if not root.is_dir():
         raise ValueError(f"Workspace root must be a real directory: {root}")
     projects_dir = root / "10 Projects"
@@ -372,10 +394,16 @@ def build_milestone_rollup(root: Path, *, projects, scope, milestone_filter: str
             info["state"] = "ready"
 
     grouped: dict[str, list[dict]] = {}
+    included_slugs: set[str] = set()
     for slug, info in sorted(all_projects.items()):
         if milestone_filter is not None and info["milestone"] != milestone_filter:
             continue
+        included_slugs.add(slug)
         grouped.setdefault(info["milestone"], []).append(info)
+
+    if milestone_filter is not None:
+        missing_deps = [item for item in missing_deps if item["project"] in included_slugs]
+        cycles = [cyc for cyc in cycles if any(node in included_slugs for node in cyc)]
 
     milestones = []
     for name in sorted(grouped):
