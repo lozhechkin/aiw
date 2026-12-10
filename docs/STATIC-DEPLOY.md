@@ -5,7 +5,7 @@ AIWA provides an opt-in, file-verified deployment gate for static sites so a **p
 ## Security and verification invariants
 
 - **No secrets or symlinks in builds:** `deploy-preview` and `deploy-promote` require a regular `index.html` in `--source` and reject any symlink, VCS directory (`.git`, `.hg`, `.svn`), `.env` / `.env.*` file, or key file (`*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.kdbx`).
-- **Outside synced storage:** `--source`, `--preview-dir`, and `--prod-dir` must live outside the synced AIWA workspace and must not overlap each other.
+- **Outside synced storage:** `--source`, `--preview-dir`, and `--prod-dir` must live outside the synced AIWA workspace, must not traverse symlinked ancestor directories, and must not overlap each other. Recorded `targetDir` entries in `DEPLOY.json` are likewise validated as absolute, non-symlinked paths outside the workspace before any local readback.
 - **No false URL verification:** A URL plus a local hash alone cannot verify publication. `deploy-preview` and `deploy-promote` refuse URL-only invocations unless `--verify-url` is passed, which fetches every manifest file over HTTPS (without redirects) and verifies its SHA-256 byte-for-byte. When a local target directory is verified alongside a URL without `--verify-url`, `DEPLOY.json` records `"urlVerified": false` and `HANDOFF.md` explicitly lists the remote URL as unverified.
 - **Conservative directory replacement:** Local target directories (`--preview-dir` and `--prod-dir`) must be new or empty on first deploy. An existing non-empty directory is only replaced when it is already recorded as that stage's `targetDir` in `DEPLOY.json` and its current contents still match the last recorded `buildDigest`.
 - **Preview-before-production gate:** `deploy-promote` refuses to run unless `10 Projects/<slug>/DEPLOY.json` records a verified preview with the **exact same `buildDigest`** (and matching `--commit` if recorded), the current `--source` still matches that digest, and any recorded local `--preview-dir` still matches byte-for-byte.
@@ -45,6 +45,25 @@ python3 aiworkspace.py deploy-preview "$workspace" demo \
 A local production switch requires a verified local preview. The preview directory must remain separate from any recorded production directory. Completed retries preserve later project handoffs. Interrupted handoff delivery resumes only if the prior handoff still matches.
 
 This writes `10 Projects/demo/DEPLOY.json`, updates `10 Projects/demo/HANDOFF.md` with the verified `buildDigest` and proof mode, and prints the JSON receipt. Rerunning the command on an unchanged build is idempotent (`"updated": false`).
+
+### Inspect deployment state and promotion readiness (`deploy-status`)
+
+Use read-only `deploy-status` to inspect a single project's `DEPLOY.json` (defaulting to the active or sole project), optionally verify local target directories (`--check-local`), run a pre-promotion check against `--source`, or render path-free `--shareable` output:
+
+```bash
+# Inspect recorded DEPLOY.json without probing local target directories
+python3 aiworkspace.py deploy-status "$workspace" demo --json
+
+# Gate promotion in scripts: verify local targets, source digest, and commit SHA
+python3 aiworkspace.py deploy-status "$workspace" demo \
+  --source "$build_dir" \
+  --commit "$commit_sha" \
+  --check-local \
+  --require-promotion-ready
+
+# Render shareable status without machine-local paths or recorded URLs
+python3 aiworkspace.py deploy-status "$workspace" demo --shareable
+```
 
 ## 2. Promote the verified digest to production
 

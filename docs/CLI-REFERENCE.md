@@ -106,6 +106,7 @@ See [STATIC-DEPLOY.md](STATIC-DEPLOY.md).
 | --- | --- | --- |
 | `deploy-preview` | Writes local evidence and optional preview directory | Verify a build and record preview evidence. Use `--verify-url` to read back an already published preview |
 | `deploy-promote` | Writes local evidence and optional production directory | Require matching preview proof, then stage locally or read back an already published site with `--verify-url` |
+| `deploy-status` | Read-only | Inspect recorded `DEPLOY.json` state, optional `--check-local` target parity, `--shareable` path/URL redaction, and `--source` promotion preflight (`--require-promotion-ready`) |
 | `preview-verify` | Read-only | Verify the selected project’s previously verified preview against `--build-dir` and its recorded digest. Requires `--project` and `--scope` |
 
 ## Portable Skills Distribution
