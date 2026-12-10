@@ -52,8 +52,9 @@ See [QUICKSTART.md](QUICKSTART.md).
 
 | Command | Mode | Purpose |
 | --- | --- | --- |
-| `task-add` | Writes workspace | Idempotently add a task row to a project's `TASKS.md` |
-| `task-update` | Writes workspace | Update an existing task row in a project's `TASKS.md` |
+| `task-list` | Read-only | List and filter task rows in a project's `TASKS.md` (`--status`, `--open-only`, `--owner`, `--query`, `--shareable`) |
+| `task-add` | Writes workspace | Idempotently add a task row to the selected or active project's `TASKS.md` |
+| `task-update` | Writes workspace | Update an existing task row in the selected or active project's `TASKS.md` |
 
 ## Status Cards and Phone Index
 

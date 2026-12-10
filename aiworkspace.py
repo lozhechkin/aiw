@@ -2390,8 +2390,151 @@ def record_handoff(
     }
 
 
-def task_add(root, slug, task, owner, evidence, next_action, status="Open"):
-    project_slug(slug)
+def task_list(
+    root,
+    slug=None,
+    *,
+    statuses=None,
+    open_only=False,
+    owner=None,
+    query=None,
+    shareable=False,
+):
+    if slug is not None:
+        project_slug(slug)
+    if open_only and statuses:
+        raise ValueError("Pass either --open-only or --status, not both.")
+    normalized_statuses = None
+    if statuses:
+        normalized_statuses = []
+        for raw_status in statuses:
+            bucket = markdown_docs.normalize_task_status_filter(raw_status)
+            if bucket not in normalized_statuses:
+                normalized_statuses.append(bucket)
+    clean_owner = _validate_single_line_text(owner, "--owner") if owner is not None else None
+    clean_query = _validate_single_line_text(query, "--query") if query is not None else None
+
+    root = Path(root)
+    if shareable:
+        workspace_ops._check_path_ancestors(root)
+        _validate_workspace_layout(root)
+        target_slug = _select_target_project(root, slug)
+        project = root / "10 Projects" / target_slug
+        workspace_ops._check_path_ancestors(project)
+        for name in PROJECT_FILES:
+            require_file(project / name)
+        project_repository(project)
+        deploy.read_deploy_record(project)
+    else:
+        target_slug = resolve_target_project(root, slug)
+        project = root / "10 Projects" / target_slug
+
+    tasks_file = project / "TASKS.md"
+    require_file(tasks_file)
+    raw_text = tasks_file.read_text(encoding="utf-8")
+    if not markdown_docs.has_valid_task_table(raw_text):
+        raise ValueError("TASKS.md does not contain a valid task table.")
+
+    rows_with_lines = _iter_task_rows_with_lines(raw_text)
+    counts = {bucket: 0 for bucket in markdown_docs.TASK_STATUS_BUCKETS}
+    matched_counts = {bucket: 0 for bucket in markdown_docs.TASK_STATUS_BUCKETS}
+    seen_tasks = set()
+    duplicate_tasks = []
+    matched_items = []
+
+    owner_needle = clean_owner.lower() if clean_owner is not None else None
+    query_needle = clean_query.lower() if clean_query is not None else None
+
+    for line_idx, raw_item in rows_with_lines:
+        bucket = markdown_docs.classify_task_status(raw_item["status"])
+        counts[bucket] += 1
+        raw_title = raw_item["task"]
+        if raw_title in seen_tasks:
+            if raw_title not in duplicate_tasks:
+                duplicate_tasks.append(raw_title)
+        else:
+            seen_tasks.add(raw_title)
+
+        entry = {
+            "line": line_idx + 1,
+            "task": status_cards.shareable_text(raw_title) if shareable else raw_title,
+            "owner": status_cards.shareable_text(raw_item["owner"]) if shareable else raw_item["owner"],
+            "evidence": status_cards.shareable_text(raw_item["evidence"]) if shareable else raw_item["evidence"],
+            "status": status_cards.shareable_text(raw_item["status"]) if shareable else raw_item["status"],
+            "statusBucket": bucket,
+            "nextAction": status_cards.shareable_text(raw_item["nextAction"]) if shareable else raw_item["nextAction"],
+        }
+        if open_only and bucket == "done":
+            continue
+        if normalized_statuses is not None and bucket not in normalized_statuses:
+            continue
+        if owner_needle is not None:
+            searchable_owner = entry["owner"] if (not shareable or entry["owner"] == raw_item["owner"]) else ""
+            if owner_needle not in searchable_owner.lower():
+                continue
+        if query_needle is not None:
+            if not any(
+                (not shareable or entry[field] == raw_item[field]) and query_needle in entry[field].lower()
+                for field in ("task", "evidence", "nextAction")
+            ):
+                continue
+        matched_counts[bucket] += 1
+        matched_items.append(entry)
+
+    reported_duplicates = (
+        list(dict.fromkeys(status_cards.shareable_text(item) for item in duplicate_tasks))
+        if shareable
+        else duplicate_tasks
+    )
+
+    return {
+        "project": target_slug,
+        "tasksFile": f"10 Projects/{target_slug}/TASKS.md" if shareable else str(tasks_file),
+        "shareable": bool(shareable),
+        "totalCount": len(rows_with_lines),
+        "matchedCount": len(matched_items),
+        "counts": counts,
+        "matchedCounts": matched_counts,
+        "duplicateTasks": reported_duplicates,
+        "filters": {
+            "statuses": normalized_statuses,
+            "openOnly": bool(open_only),
+            "owner": status_cards.shareable_text(clean_owner) if (shareable and clean_owner is not None) else clean_owner,
+            "query": status_cards.shareable_text(clean_query) if (shareable and clean_query is not None) else clean_query,
+        },
+        "items": matched_items,
+    }
+
+
+def format_task_list_text(data):
+    counts = data["counts"]
+    summary_parts = [
+        f"open={counts['open']}",
+        f"in_progress={counts['in_progress']}",
+        f"in_review={counts['in_review']}",
+        f"done={counts['done']}",
+    ]
+    if counts.get("other", 0):
+        summary_parts.append(f"other={counts['other']}")
+    lines = [
+        f"Tasks ({data['project']}): showing {data['matchedCount']} of {data['totalCount']} "
+        f"({' '.join(summary_parts)})"
+    ]
+    if data["duplicateTasks"]:
+        lines.append(f"Warning: duplicate task row(s): {', '.join(data['duplicateTasks'])}")
+    if not data["items"]:
+        lines.append("- None.")
+    else:
+        for item in data["items"]:
+            lines.append(
+                f"- [{item['status']}] {item['task']} (owner: {item['owner']}) -> {item['nextAction']}"
+            )
+    return "\n".join(lines)
+
+
+def task_add(root, slug=None, task=None, owner=None, evidence=None, next_action=None, status="Open"):
+    if slug is not None:
+        project_slug(slug)
     clean_task = _validate_single_line_text(task, "--task")
     clean_owner = _validate_single_line_text(owner, "--owner")
     clean_evidence = _validate_single_line_text(evidence, "--evidence")
@@ -2400,11 +2543,8 @@ def task_add(root, slug, task, owner, evidence, next_action, status="Open"):
     if _is_placeholder_task_row(clean_task, clean_owner, clean_evidence, clean_status):
         raise ValueError("Refusing to add the shipped placeholder Example task row.")
 
-    _validate_workspace(root)
-    project = root / "10 Projects" / slug
-    if not project.exists():
-        raise ValueError(f"Project does not exist: {slug}")
-    require_directory(project)
+    target_slug = resolve_target_project(root, slug)
+    project = root / "10 Projects" / target_slug
     tasks_file = project / "TASKS.md"
     require_file(tasks_file)
 
@@ -2417,6 +2557,8 @@ def task_add(root, slug, task, owner, evidence, next_action, status="Open"):
     }
     with tasks_file.open(encoding="utf-8", newline="") as handle:
         existing_text = handle.read()
+    if not markdown_docs.has_valid_task_table(existing_text):
+        raise ValueError("TASKS.md does not contain a valid task table.")
     existing_rows = _iter_task_rows_with_lines(existing_text)
     matches = [item for _, item in existing_rows if item["task"] == clean_task]
     if len(matches) > 1:
@@ -2424,7 +2566,7 @@ def task_add(root, slug, task, owner, evidence, next_action, status="Open"):
     if len(matches) == 1:
         if matches[0] == expected:
             return {
-                "project": slug,
+                "project": target_slug,
                 "tasksFile": str(tasks_file),
                 "updated": False,
                 "item": expected,
@@ -2441,15 +2583,16 @@ def task_add(root, slug, task, owner, evidence, next_action, status="Open"):
     if expected not in reloaded:
         raise ValueError(f"Task readback verification failed in {tasks_file}")
     return {
-        "project": slug,
+        "project": target_slug,
         "tasksFile": str(tasks_file),
         "updated": True,
         "item": expected,
     }
 
 
-def task_update(root, slug, task, status=None, owner=None, evidence=None, next_action=None):
-    project_slug(slug)
+def task_update(root, slug=None, task=None, status=None, owner=None, evidence=None, next_action=None):
+    if slug is not None:
+        project_slug(slug)
     clean_task = _validate_single_line_text(task, "--task")
     if status is None and owner is None and evidence is None and next_action is None:
         raise ValueError("Provide at least one field to update (--status, --owner, --evidence, or --next-action).")
@@ -2458,16 +2601,15 @@ def task_update(root, slug, task, status=None, owner=None, evidence=None, next_a
     new_evidence = _validate_single_line_text(evidence, "--evidence") if evidence is not None else None
     new_next_action = _validate_single_line_text(next_action, "--next-action") if next_action is not None else None
 
-    _validate_workspace(root)
-    project = root / "10 Projects" / slug
-    if not project.exists():
-        raise ValueError(f"Project does not exist: {slug}")
-    require_directory(project)
+    target_slug = resolve_target_project(root, slug)
+    project = root / "10 Projects" / target_slug
     tasks_file = project / "TASKS.md"
     require_file(tasks_file)
 
     with tasks_file.open(encoding="utf-8", newline="") as handle:
         existing_text = handle.read()
+    if not markdown_docs.has_valid_task_table(existing_text):
+        raise ValueError("TASKS.md does not contain a valid task table.")
     existing_rows = _iter_task_rows_with_lines(existing_text)
     matches = [(line_idx, item) for line_idx, item in existing_rows if item["task"] == clean_task]
     if not matches:
@@ -2489,7 +2631,7 @@ def task_update(root, slug, task, status=None, owner=None, evidence=None, next_a
         raise ValueError("Refusing to convert a task into the shipped placeholder Example row.")
     if updated_item == current:
         return {
-            "project": slug,
+            "project": target_slug,
             "tasksFile": str(tasks_file),
             "updated": False,
             "item": updated_item,
@@ -2513,7 +2655,7 @@ def task_update(root, slug, task, status=None, owner=None, evidence=None, next_a
     if updated_item not in reloaded:
         raise ValueError(f"Task readback verification failed in {tasks_file}")
     return {
-        "project": slug,
+        "project": target_slug,
         "tasksFile": str(tasks_file),
         "updated": True,
         "item": updated_item,
@@ -3926,9 +4068,19 @@ def main(argv=None):
     cli.add_argument("--project", dest="projects", action="append", help="restrict lookup to selected project slug (repeatable)")
     cli.add_argument("--json", action="store_true")
 
+    cli = sub.add_parser("task-list", help="list and filter tasks in a project's TASKS.md without writing")
+    cli.add_argument("root", type=Path)
+    cli.add_argument("slug", nargs="?", help="optional project slug (defaults to ACTIVE_PROJECT or sole project)")
+    cli.add_argument("--status", dest="statuses", action="append", help="filter by status bucket: open, in_progress, in_review, done, or other (repeatable)")
+    cli.add_argument("--open-only", action="store_true", help="exclude done tasks (mutually exclusive with --status)")
+    cli.add_argument("--owner", help="case-insensitive substring filter on task owner")
+    cli.add_argument("--query", help="case-insensitive substring filter across task, evidence, and next action")
+    cli.add_argument("--shareable", action="store_true", help="omit local filesystem references and credentialed URLs")
+    cli.add_argument("--json", action="store_true")
+
     cli = sub.add_parser("task-add", help="idempotently add a task row to a project's TASKS.md")
     cli.add_argument("root", type=Path)
-    cli.add_argument("slug")
+    cli.add_argument("slug", nargs="?", help="optional project slug (defaults to ACTIVE_PROJECT or sole project)")
     cli.add_argument("--task", required=True, help="task description (single line)")
     cli.add_argument("--owner", required=True, help="task owner")
     cli.add_argument("--evidence", required=True, help="expected or recorded evidence of completion")
@@ -3938,7 +4090,7 @@ def main(argv=None):
 
     cli = sub.add_parser("task-update", help="update an existing task row in a project's TASKS.md")
     cli.add_argument("root", type=Path)
-    cli.add_argument("slug")
+    cli.add_argument("slug", nargs="?", help="optional project slug (defaults to ACTIVE_PROJECT or sole project)")
     cli.add_argument("--task", required=True, help="exact existing task description to update")
     cli.add_argument("--status", help="updated task status")
     cli.add_argument("--owner", help="updated task owner")
@@ -4601,6 +4753,20 @@ def main(argv=None):
             else:
                 print(format_voice_lookup_text(result), file=sys.stderr)
             return 0 if result["found"] else 1
+        elif args.command == "task-list":
+            result = task_list(
+                root,
+                args.slug,
+                statuses=args.statuses,
+                open_only=args.open_only,
+                owner=args.owner,
+                query=args.query,
+                shareable=args.shareable,
+            )
+            if args.json:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            else:
+                print(format_task_list_text(result))
         elif args.command == "task-add":
             result = task_add(
                 root,
