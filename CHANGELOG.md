@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.9.0rc1
+
+- Added 1.0 external acceptance release gate (`docs/EXTERNAL-ACCEPTANCE.md` Section 4), updated `README.md` package/docs map, and added end-to-end release readiness tests (`tests/test_v1_release_readiness.py`).
+
 - Added read-only `handoff-log` (`--since`, `--until`, `--query`, `--blockers-only`, `--include-snapshots`, `--limit`, `--shareable`) for inspecting a project's active and archived handoff history without leaking machine-local paths, and hardened `90 Archive/<slug>/` handoff and project-snapshot rotation/traversal with calendar-date validation and monotonic numeric sequence ordering (`-2` before `-10`, `HANDOFF-YYYY-MM-DD.md` before `-2`).
 - Added read-only `deploy-status` for per-project `DEPLOY.json` inspection, opt-in local target verification (`--check-local`), shareable path/URL redaction (`--shareable`), and source promotion preflight (`--source`, `--commit`, `--require-promotion-ready`), while hardening static-site deployment against symlinked path ancestors, duplicate JSON keys, invalid calendar dates, and workspace-internal or relative recorded `targetDir` entries.
 - Added safe archived project inspection and restoration (`project-restore`, `list_project_archives`, `restore_project`) with snapshot SHA-256 verification, numeric sequence ordering, `--list` and `--dry-run` previews, optional `--select` and `--checkout` re-registration, cross-device `EXDEV` staging, and transactional rollback on failure.
