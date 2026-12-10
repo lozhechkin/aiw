@@ -1155,7 +1155,7 @@ def check_github_remote(url):
         )
 
 
-def _inspect_deploy_stage(stage, *, inspect_local=True):
+def _inspect_deploy_stage(stage, *, root=None, inspect_local=True):
     if stage is None:
         return None
     target_dir = stage.get("targetDir")
@@ -1164,7 +1164,10 @@ def _inspect_deploy_stage(stage, *, inspect_local=True):
         local_status = "not_checked"
     elif target_dir is not None:
         try:
-            manifest = deploy.build_manifest(Path(target_dir))
+            validated_target = deploy.validate_recorded_target_dir(
+                root, target_dir, "deploy target directory"
+            )
+            manifest = deploy.build_manifest(validated_target)
             local_status = "verified" if manifest["buildDigest"] == stage["buildDigest"] else "drifted"
         except (OSError, ValueError):
             local_status = "invalid"
@@ -1191,8 +1194,13 @@ def _summarize_deploy_status(project, *, inspect_local=True):
             "recordedDigestsMatch": False,
             "pendingHandoff": None,
         }
-    preview = _inspect_deploy_stage(record.get("preview"), inspect_local=inspect_local)
-    production = _inspect_deploy_stage(record.get("production"), inspect_local=inspect_local)
+    workspace_root = project.parent.parent
+    preview = _inspect_deploy_stage(
+        record.get("preview"), root=workspace_root, inspect_local=inspect_local
+    )
+    production = _inspect_deploy_stage(
+        record.get("production"), root=workspace_root, inspect_local=inspect_local
+    )
     recorded_digests_match = (
         preview is not None
         and production is not None
@@ -1837,6 +1845,7 @@ def deploy_preview(
         deploy.validate_commit_sha(commit_sha)
     chosen_date = validate_iso_date(date_str) if date_str is not None else datetime.date.today().isoformat()
 
+    deploy.check_path_ancestors(root, "Workspace root must not pass through a symlink.")
     _validate_workspace(root)
     project = root / "10 Projects" / slug
     if not project.exists():
@@ -1845,9 +1854,17 @@ def deploy_preview(
     require_file(project / "HANDOFF.md")
     _check_archive_dir_ready(root, slug)
 
+    deploy.check_path_ancestors(
+        source_dir,
+        f"Static site source directory must not pass through a symlink: {source_dir}",
+    )
     deploy.ensure_outside_workspace(root, source_dir, "source directory")
     resolved_preview_dir = None
     if preview_dir is not None:
+        deploy.check_path_ancestors(
+            preview_dir,
+            f"Preview target directory must not pass through a symlink: {preview_dir}",
+        )
         deploy.ensure_outside_workspace(root, preview_dir, "preview directory")
         resolved_preview_dir = str(preview_dir.resolve())
 
@@ -1855,10 +1872,35 @@ def deploy_preview(
     digest = manifest["buildDigest"]
     existing_record = deploy.read_deploy_record(project)
 
-    if preview_dir is not None and existing_record and existing_record.get("production"):
-        production_dir = existing_record["production"].get("targetDir")
-        if production_dir and deploy.paths_overlap(preview_dir, Path(production_dir)):
-            raise ValueError("Preview target directory must not overlap the recorded production directory.")
+    if existing_record:
+        pending_handoff = existing_record.get("pendingHandoff")
+        if isinstance(pending_handoff, dict) and pending_handoff.get("stage") == "production":
+            raise ValueError(
+                "Preview staging blocked: interrupted production deploy handoff is pending recovery; "
+                "rerun deploy-promote first."
+            )
+        prior_preview_dir = (existing_record.get("preview") or {}).get("targetDir")
+        if prior_preview_dir:
+            prior_preview_path = deploy.validate_recorded_target_dir(
+                root, prior_preview_dir, "recorded preview directory"
+            )
+            if deploy.paths_overlap(source_dir, prior_preview_path):
+                raise ValueError("Static site source directory must not overlap the recorded preview directory.")
+            if (
+                preview_dir is not None
+                and prior_preview_path.resolve() != preview_dir.resolve()
+                and deploy.paths_overlap(preview_dir, prior_preview_path)
+            ):
+                raise ValueError("Preview target directory must not overlap the previously recorded preview directory.")
+        production_dir = (existing_record.get("production") or {}).get("targetDir")
+        if production_dir:
+            prod_target_path = deploy.validate_recorded_target_dir(
+                root, production_dir, "recorded production directory"
+            )
+            if deploy.paths_overlap(source_dir, prod_target_path):
+                raise ValueError("Static site source directory must not overlap the recorded production directory.")
+            if preview_dir is not None and deploy.paths_overlap(preview_dir, prod_target_path):
+                raise ValueError("Preview target directory must not overlap the recorded production directory.")
 
     url_verified = False
     if verify_url:
@@ -1991,6 +2033,7 @@ def deploy_promote(
         deploy.validate_commit_sha(commit_sha)
     chosen_date = validate_iso_date(date_str) if date_str is not None else datetime.date.today().isoformat()
 
+    deploy.check_path_ancestors(root, "Workspace root must not pass through a symlink.")
     _validate_workspace(root)
     project = root / "10 Projects" / slug
     if not project.exists():
@@ -1999,9 +2042,17 @@ def deploy_promote(
     require_file(project / "HANDOFF.md")
     _check_archive_dir_ready(root, slug)
 
+    deploy.check_path_ancestors(
+        source_dir,
+        f"Static site source directory must not pass through a symlink: {source_dir}",
+    )
     deploy.ensure_outside_workspace(root, source_dir, "source directory")
     resolved_prod_dir = None
     if prod_dir is not None:
+        deploy.check_path_ancestors(
+            prod_dir,
+            f"Production target directory must not pass through a symlink: {prod_dir}",
+        )
         deploy.ensure_outside_workspace(root, prod_dir, "production directory")
         resolved_prod_dir = str(prod_dir.resolve())
 
@@ -2009,6 +2060,12 @@ def deploy_promote(
     if existing_record is None or existing_record.get("preview") is None:
         raise ValueError(
             "Production promotion blocked: run and verify deploy-preview before switching production."
+        )
+    pending_handoff = existing_record.get("pendingHandoff")
+    if isinstance(pending_handoff, dict) and pending_handoff.get("stage") == "preview":
+        raise ValueError(
+            "Production promotion blocked: interrupted preview deploy handoff is pending recovery; "
+            "rerun deploy-preview first."
         )
     preview = existing_record["preview"]
     if prod_dir is not None and not preview["localVerified"]:
@@ -2029,9 +2086,18 @@ def deploy_promote(
             "Production promotion blocked: source build directory changed after preview verification."
         )
     if preview["targetDir"] is not None:
-        preview_target_path = Path(preview["targetDir"])
+        try:
+            preview_target_path = deploy.validate_recorded_target_dir(
+                root, preview["targetDir"], "recorded preview directory"
+            )
+        except ValueError as error:
+            raise ValueError(
+                f"Production promotion blocked: recorded preview directory failed verification ({error})."
+            ) from None
         if prod_dir is not None and deploy.paths_overlap(preview_target_path, prod_dir):
             raise ValueError("Production target directory must not overlap the preview target directory.")
+        if deploy.paths_overlap(source_dir, preview_target_path):
+            raise ValueError("Static site source directory must not overlap the recorded preview directory.")
         try:
             preview_check = deploy.build_manifest(preview_target_path)
         except ValueError as error:
@@ -2043,6 +2109,28 @@ def deploy_promote(
                 "Production promotion blocked: recorded preview directory no longer matches verified preview digest."
             )
 
+    prior_prod = existing_record.get("production")
+    prior_prod_dir = prior_prod.get("targetDir") if prior_prod is not None else None
+    if prior_prod_dir is not None:
+        try:
+            prior_prod_path = deploy.validate_recorded_target_dir(
+                root, prior_prod_dir, "recorded production directory"
+            )
+        except ValueError as error:
+            raise ValueError(
+                f"Production promotion blocked: recorded production directory failed verification ({error})."
+            ) from None
+        if deploy.paths_overlap(source_dir, prior_prod_path):
+            raise ValueError("Static site source directory must not overlap the recorded production directory.")
+        if (
+            prod_dir is not None
+            and prior_prod_path.resolve() != prod_dir.resolve()
+            and deploy.paths_overlap(prod_dir, prior_prod_path)
+        ):
+            raise ValueError(
+                "Production target directory must not overlap the previously recorded production directory."
+            )
+
     url_verified = False
     if verify_url:
         deploy.verify_published_url(prod_url, manifest)
@@ -2052,7 +2140,6 @@ def deploy_promote(
     local_verified = False
     target_changed = False
     if prod_dir is not None:
-        prior_prod = existing_record.get("production")
         managed_digest = (
             prior_prod["buildDigest"]
             if prior_prod is not None and prior_prod.get("targetDir") == resolved_prod_dir
@@ -2147,6 +2234,51 @@ def deploy_promote(
         "recordFile": str(record_file),
         "archivedHandoff": str(archived_path) if archived_path is not None else None,
     }
+
+
+def deploy_status(
+    root,
+    slug=None,
+    *,
+    source_dir=None,
+    commit_sha=None,
+    check_local=False,
+    shareable=False,
+    require_promotion_ready=False,
+):
+    if check_local and shareable:
+        raise ValueError("--check-local cannot be combined with --shareable.")
+    if commit_sha is not None and source_dir is None:
+        raise ValueError("--commit requires --source.")
+    if require_promotion_ready and source_dir is None:
+        raise ValueError("--require-promotion-ready requires --source.")
+    if commit_sha is not None:
+        deploy.validate_commit_sha(commit_sha)
+    if slug is not None:
+        project_slug(slug)
+    root = Path(root)
+    deploy.check_path_ancestors(root, "Workspace root must not pass through a symlink.")
+    _validate_workspace_layout(root)
+    target_slug = _select_target_project(root, slug)
+    project = root / "10 Projects" / target_slug
+    deploy.check_path_ancestors(project, "Project directory must not pass through a symlink.")
+    require_directory(project)
+    for filename in PROJECT_FILES:
+        require_file(project / filename)
+    project_repository(project, expected_slug=target_slug)
+    record_file = project / "DEPLOY.json"
+    record = deploy.read_deploy_record(project, expected_slug=target_slug)
+    return deploy.evaluate_deploy_status(
+        target_slug,
+        record,
+        root=root,
+        source_dir=Path(source_dir) if source_dir is not None else None,
+        commit_sha=commit_sha,
+        check_local=check_local,
+        shareable=shareable,
+        require_promotion_ready=require_promotion_ready,
+        record_file=record_file,
+    )
 
 
 def resolve_target_project(root, slug=None):
@@ -4132,6 +4264,16 @@ def main(argv=None):
     cli.add_argument("--date", help="ISO date YYYY-MM-DD")
     cli.add_argument("--json", action="store_true")
 
+    cli = sub.add_parser("deploy-status", help="inspect recorded static-site deployment state and optional promotion readiness")
+    cli.add_argument("root", type=Path)
+    cli.add_argument("slug", nargs="?", default=None, help="project slug (defaults to active or sole project)")
+    cli.add_argument("--source", type=Path, help="optional built static site directory outside the workspace for promotion preflight")
+    cli.add_argument("--commit", help="optional 40-char Git commit SHA to cross-check with --source")
+    cli.add_argument("--check-local", action="store_true", help="validate and hash recorded local preview/production target directories")
+    cli.add_argument("--shareable", action="store_true", help="omit machine-local paths and recorded URLs from output")
+    cli.add_argument("--require-promotion-ready", action="store_true", help="exit with status 1 unless --source passes promotion preflight")
+    cli.add_argument("--json", action="store_true")
+
     cli = sub.add_parser("skills-bundle", help="build a deterministic portable skills bundle with SHA-256 manifest")
     cli.add_argument("--skill-dir", dest="skill_dirs", action="append", type=Path, required=True, help="skill directory containing SKILL.md (repeatable)")
     cli.add_argument("--output", type=Path, required=True, help="destination directory for the portable bundle")
@@ -4845,6 +4987,21 @@ def main(argv=None):
                 print(json.dumps(result, indent=2, ensure_ascii=False))
             else:
                 print(f"Static production promoted: {result['buildDigest']} ({result['project']})")
+        elif args.command == "deploy-status":
+            result = deploy_status(
+                root,
+                args.slug,
+                source_dir=args.source.expanduser() if args.source else None,
+                commit_sha=args.commit,
+                check_local=args.check_local,
+                shareable=args.shareable,
+                require_promotion_ready=args.require_promotion_ready,
+            )
+            if args.json:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            else:
+                print(deploy.format_deploy_status_text(result))
+            return 0 if result["ok"] else 1
         else:
             check(root)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:

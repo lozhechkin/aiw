@@ -1,5 +1,6 @@
 """Opt-in static-site preview verification and gated production promotion."""
 
+import datetime
 import hashlib
 import json
 import os
@@ -64,9 +65,40 @@ def paths_overlap(first, second):
     return a == b or a.is_relative_to(b) or b.is_relative_to(a)
 
 
+def check_path_ancestors(path, message="Selected path must not pass through a symlink."):
+    candidate = Path(path)
+    raw = candidate if candidate.is_absolute() else (Path.cwd() / candidate)
+    if any(parent.is_symlink() for parent in (candidate, *candidate.absolute().parents)):
+        raise ValueError(message)
+    if raw.parts:
+        accum = Path(raw.parts[0])
+        if accum.is_symlink():
+            raise ValueError(message)
+        for part in raw.parts[1:]:
+            accum = accum / part
+            if accum.is_symlink():
+                raise ValueError(message)
+
+
 def ensure_outside_workspace(root, path, label):
     if paths_overlap(root, path):
         raise ValueError(f"Keep static site {label} outside the synced workspace: {path}")
+
+
+def validate_recorded_target_dir(root, raw_target_dir, label="deploy target directory"):
+    if (
+        not isinstance(raw_target_dir, str)
+        or not raw_target_dir.strip()
+        or any(unicodedata.category(ch) in {"Cc", "Zl", "Zp", "Cs"} for ch in raw_target_dir)
+    ):
+        raise ValueError(f"Invalid {label}.")
+    target_path = Path(raw_target_dir)
+    if not target_path.is_absolute():
+        raise ValueError(f"Recorded {label} must be an absolute path: {raw_target_dir}")
+    check_path_ancestors(target_path, f"Recorded {label} must not pass through a symlink: {raw_target_dir}")
+    if root is not None:
+        ensure_outside_workspace(Path(root), target_path, label)
+    return target_path
 
 
 def _check_forbidden_component(name, rel_path):
@@ -142,7 +174,7 @@ def verify_published_url(base_url, manifest):
         request = Request(target_url, method="GET")
         try:
             with opener.open(request, timeout=25) as response:
-                status = getattr(response, "status", response.getcode())
+                status = response.status if hasattr(response, "status") else response.getcode()
                 if status != 200:
                     raise ValueError(
                         f"Published URL verification failed for {rel}: HTTP {status}."
@@ -367,6 +399,10 @@ def _validate_stage_record(stage, name):
     date_val = stage.get("date")
     if not isinstance(date_val, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date_val, re.ASCII):
         raise ValueError(f"Invalid date in {name} deploy record.")
+    try:
+        datetime.date.fromisoformat(date_val)
+    except ValueError:
+        raise ValueError(f"Invalid date in {name} deploy record.") from None
     file_count = stage.get("fileCount")
     total_bytes = stage.get("totalBytes")
     if type(file_count) is not int or file_count < 1 or type(total_bytes) is not int or total_bytes < 0:
@@ -375,7 +411,11 @@ def _validate_stage_record(stage, name):
     if commit_sha is not None:
         validate_commit_sha(commit_sha)
     target_dir = stage.get("targetDir")
-    if target_dir is not None and (not isinstance(target_dir, str) or not target_dir.strip()):
+    if target_dir is not None and (
+        not isinstance(target_dir, str)
+        or not target_dir.strip()
+        or any(unicodedata.category(ch) in {"Cc", "Zl", "Zp", "Cs"} for ch in target_dir)
+    ):
         raise ValueError(f"Invalid targetDir in {name} deploy record.")
     url = stage.get("url")
     if url is not None:
@@ -423,6 +463,15 @@ def validate_deploy_record(data, expected_slug):
     return record
 
 
+def _unique_json_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON key in deploy record.")
+        result[key] = value
+    return result
+
+
 def read_deploy_record(project_dir, expected_slug=None):
     record_file = project_dir / "DEPLOY.json"
     if record_file.is_symlink():
@@ -432,7 +481,7 @@ def read_deploy_record(project_dir, expected_slug=None):
     if not record_file.is_file():
         raise ValueError(f"Expected a regular file: {record_file}")
     try:
-        raw = json.loads(record_file.read_text(encoding="utf-8"))
+        raw = json.loads(record_file.read_text(encoding="utf-8"), object_pairs_hook=_unique_json_keys)
     except ValueError:
         raise ValueError(f"Invalid JSON in deploy record: {record_file}") from None
     return validate_deploy_record(
@@ -442,3 +491,239 @@ def read_deploy_record(project_dir, expected_slug=None):
 
 def format_deploy_record(record):
     return json.dumps(record, indent=2) + "\n"
+
+
+def _build_stage_status(stage, stage_name, *, root=None, check_local=False, shareable=False):
+    if stage is None:
+        return None
+    raw_target = stage.get("targetDir")
+    has_target = raw_target is not None
+    raw_url = stage.get("url")
+    has_url = raw_url is not None
+    local_status = "none"
+    if has_target:
+        if not check_local:
+            local_status = "not_checked"
+        else:
+            try:
+                validated_target = validate_recorded_target_dir(
+                    root, raw_target, f"{stage_name} target directory"
+                )
+                manifest = build_manifest(validated_target)
+                local_status = (
+                    "verified" if manifest["buildDigest"] == stage["buildDigest"] else "drifted"
+                )
+            except (OSError, ValueError):
+                local_status = "invalid"
+    info = {
+        "date": stage["date"],
+        "buildDigest": stage["buildDigest"],
+        "fileCount": stage["fileCount"],
+        "totalBytes": stage["totalBytes"],
+        "commitSha": stage.get("commitSha"),
+        "localVerified": stage["localVerified"],
+        "urlVerified": stage["urlVerified"],
+        "localStatus": local_status,
+        "hasTargetDir": has_target,
+        "targetDir": None if shareable else raw_target,
+        "hasUrl": has_url,
+        "url": None if shareable else raw_url,
+    }
+    if stage_name == "production":
+        info["previewDigest"] = stage["previewDigest"]
+    return info
+
+
+def evaluate_deploy_status(
+    slug,
+    record,
+    *,
+    root=None,
+    source_dir=None,
+    commit_sha=None,
+    check_local=False,
+    shareable=False,
+    require_promotion_ready=False,
+    record_file=None,
+):
+    """Build a deterministic read-only deployment status and optional source promotion preflight."""
+    if check_local and shareable:
+        raise ValueError("--check-local cannot be combined with --shareable.")
+    if commit_sha is not None and source_dir is None:
+        raise ValueError("--commit requires --source.")
+    if require_promotion_ready and source_dir is None:
+        raise ValueError("--require-promotion-ready requires --source.")
+    if commit_sha is not None:
+        validate_commit_sha(commit_sha)
+
+    if record is None:
+        configured = False
+        preview_info = None
+        prod_info = None
+        pending_handoff = None
+        recorded_match = False
+        in_sync = False
+        state = "unconfigured"
+    else:
+        configured = True
+        preview_info = _build_stage_status(
+            record.get("preview"), "preview", root=root, check_local=check_local, shareable=shareable
+        )
+        prod_info = _build_stage_status(
+            record.get("production"), "production", root=root, check_local=check_local, shareable=shareable
+        )
+        pending = record.get("pendingHandoff")
+        pending_handoff = pending.get("stage") if isinstance(pending, dict) else None
+        recorded_match = bool(
+            preview_info is not None
+            and prod_info is not None
+            and preview_info["buildDigest"] == prod_info["buildDigest"]
+        )
+        in_sync = bool(
+            recorded_match
+            and preview_info["localStatus"] == prod_info["localStatus"] == "verified"
+        )
+        local_statuses = [
+            item["localStatus"] for item in (preview_info, prod_info) if item is not None
+        ]
+        if pending_handoff is not None:
+            state = "recovery-pending"
+        elif "invalid" in local_statuses:
+            state = "invalid"
+        elif "drifted" in local_statuses:
+            state = "drifted"
+        elif in_sync:
+            state = "in-sync"
+        elif prod_info is not None and recorded_match:
+            state = "recorded-match"
+        else:
+            state = "promotion-pending"
+
+    ok = state not in ("recovery-pending", "invalid", "drifted")
+
+    source_info = None
+    if source_dir is not None:
+        source_path = Path(source_dir)
+        check_path_ancestors(
+            source_path,
+            f"Static site source directory must not pass through a symlink: {source_path}",
+        )
+        if root is not None:
+            ensure_outside_workspace(Path(root), source_path, "source directory")
+        manifest = build_manifest(source_path)
+        blockers = []
+        if preview_info is None:
+            blockers.append("No verified preview is recorded in DEPLOY.json; run deploy-preview first.")
+        else:
+            if pending_handoff is not None:
+                blockers.append(f"Interrupted {pending_handoff} deploy handoff is pending recovery.")
+            if manifest["buildDigest"] != preview_info["buildDigest"]:
+                blockers.append("Source build digest differs from the recorded preview digest.")
+            if (
+                commit_sha is not None
+                and preview_info["commitSha"] is not None
+                and commit_sha != preview_info["commitSha"]
+            ):
+                blockers.append("Supplied commit SHA differs from the recorded preview commit SHA.")
+            if preview_info["hasTargetDir"]:
+                if not check_local:
+                    blockers.append(
+                        "Recorded local preview directory was not inspected "
+                        "(pass --check-local to verify promotion readiness)."
+                    )
+                elif preview_info["localStatus"] != "verified":
+                    blockers.append(
+                        f"Recorded local preview directory failed verification ({preview_info['localStatus']})."
+                    )
+                else:
+                    preview_raw = record["preview"]["targetDir"]
+                    if paths_overlap(source_path, Path(preview_raw)):
+                        blockers.append("Source build directory overlaps the recorded preview target directory.")
+            if prod_info is not None and prod_info["hasTargetDir"]:
+                if not check_local:
+                    blockers.append(
+                        "Recorded local production directory was not inspected "
+                        "(pass --check-local to verify promotion readiness)."
+                    )
+                elif prod_info["localStatus"] in ("drifted", "invalid"):
+                    blockers.append(
+                        f"Recorded local production directory failed verification ({prod_info['localStatus']})."
+                    )
+                else:
+                    prod_raw = record["production"]["targetDir"]
+                    if paths_overlap(source_path, Path(prod_raw)):
+                        blockers.append("Source build directory overlaps the recorded production target directory.")
+        promotion_ready = len(blockers) == 0
+        if require_promotion_ready and not promotion_ready:
+            ok = False
+        source_info = {
+            "sourceDir": None if shareable else str(source_path.resolve()),
+            "buildDigest": manifest["buildDigest"],
+            "fileCount": manifest["fileCount"],
+            "totalBytes": manifest["totalBytes"],
+            "commitSha": commit_sha,
+            "matchesPreview": bool(
+                preview_info is not None and manifest["buildDigest"] == preview_info["buildDigest"]
+            ),
+            "matchesProduction": bool(
+                prod_info is not None and manifest["buildDigest"] == prod_info["buildDigest"]
+            ),
+            "promotionReady": promotion_ready,
+            "localPromoteEligible": bool(
+                preview_info is not None and preview_info["localVerified"] and promotion_ready
+            ),
+            "promotionBlockers": blockers,
+        }
+
+    relative_record = f"10 Projects/{slug}/DEPLOY.json"
+    return {
+        "ok": ok,
+        "project": slug,
+        "configured": configured,
+        "state": state,
+        "shareable": shareable,
+        "localChecked": check_local,
+        "recordFile": relative_record if (shareable or record_file is None) else str(record_file),
+        "recordedDigestsMatch": recorded_match,
+        "inSync": in_sync,
+        "pendingHandoff": pending_handoff,
+        "preview": preview_info,
+        "production": prod_info,
+        "source": source_info,
+    }
+
+
+def format_deploy_status_text(status):
+    lines = [f"Deploy status ({status['project']}): {status['state']}"]
+    if not status["configured"]:
+        lines.append(f"- Record: none ({status['recordFile']} not present)")
+    else:
+        lines.append(f"- Record: {status['recordFile']}")
+        if status["pendingHandoff"] is not None:
+            lines.append(f"- Pending handoff recovery: {status['pendingHandoff']}")
+        for label, key in (("Preview", "preview"), ("Production", "production")):
+            stage = status[key]
+            if stage is None:
+                lines.append(f"- {label}: not recorded")
+                continue
+            commit_note = f", commit={stage['commitSha'][:12]}" if stage["commitSha"] else ""
+            lines.append(
+                f"- {label}: {stage['buildDigest']} "
+                f"(date={stage['date']}, files={stage['fileCount']}, bytes={stage['totalBytes']}, "
+                f"local={stage['localStatus']}, urlVerified={stage['urlVerified']}{commit_note})"
+            )
+            if not status["shareable"] and stage["targetDir"] is not None:
+                lines.append(f"  targetDir: {stage['targetDir']}")
+            if not status["shareable"] and stage["url"] is not None:
+                lines.append(f"  url: {stage['url']}")
+    source = status["source"]
+    if source is not None:
+        lines.append(
+            f"- Source build: {source['buildDigest']} "
+            f"(files={source['fileCount']}, bytes={source['totalBytes']}, "
+            f"matchesPreview={source['matchesPreview']}, matchesProduction={source['matchesProduction']}, "
+            f"promotionReady={source['promotionReady']})"
+        )
+        for blocker in source["promotionBlockers"]:
+            lines.append(f"- Promotion blocker: {blocker}")
+    return "\n".join(lines)
