@@ -59,6 +59,23 @@ python3 aiworkspace.py archive-handoff "$workspace" demo
 
 The command refuses to archive an empty template handoff, avoids duplicate copies when re-run on unchanged content, and reads the archived file back. Running `review-handoff` also preserves an existing meaningful `HANDOFF.md` in `90 Archive/<slug>/` before recording the pull request review handoff, skips creating an extra archive when the same review handoff is already current, and leaves the original `HANDOFF.md` intact if archiving fails.
 
+## Archiving and restoring projects
+
+When a project is complete or paused, archive its entire directory into `90 Archive/<slug>/project-YYYY-MM-DD` while keeping `check` green and preserving any machine-local Git checkout on disk:
+
+```bash
+python3 aiworkspace.py project-archive "$workspace" demo --dry-run
+python3 aiworkspace.py project-archive "$workspace" demo
+```
+
+To inspect archived project snapshots or restore one back into `10 Projects/<slug>/` without overwriting active work (optionally re-selecting `ACTIVE_PROJECT` and re-registering its local Git checkout):
+
+```bash
+python3 aiworkspace.py project-restore "$workspace" demo --list
+python3 aiworkspace.py project-restore "$workspace" demo --dry-run --select --checkout "$checkout"
+python3 aiworkspace.py project-restore "$workspace" demo --select --checkout "$checkout"
+```
+
 ## Pick up a handoff from another assistant
 
 An owner can use a project's existing GitHub pull requests to pass work between clients. Record the approved repository and base branch, sender and receiver GitHub logins, receiver name, permitted operations and a link to this procedure in the selected project's PROJECT.md. Existing installations preserve local instructions. Once configured, the receiver checks at project start and between tasks.

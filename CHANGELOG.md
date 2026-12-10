@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added safe archived project inspection and restoration (`project-restore`, `list_project_archives`, `restore_project`) with snapshot SHA-256 verification, numeric sequence ordering, `--list` and `--dry-run` previews, optional `--select` and `--checkout` re-registration, cross-device `EXDEV` staging, and transactional rollback on failure.
 - Added signed release distribution helpers (`release-manifest`, `release-verify`, `release_dist.py`, and `docs/RELEASE-DISTRIBUTION.md`) with canonical `SHA256SUMS` generation, OpenSSH `ssh-keygen -Y` detached signing and verification (`aiwa-release-v1` namespace), wildcard-principal rejection, unlisted-artifact detection, and offline `.whl` `RECORD` / `.tar.gz` archive safety checks.
 - Added multi-host sync discovery (`discover-sync`, `doctor --sync-search-root --sync-provider`, `docs/MULTI-HOST-SYNC.md`), operator-scoped milestone and dependency cycle rollups (`milestones` and scoped `report --project --scope --milestone`), and read-only HTTPS preview re-verification (`preview-verify`).
 - Added safe project archiving (`project-archive`), read-only cross-archive voice session lookup (`voice-lookup`), idempotent readback-verified WP58 receipt commands (`inbox-ack`, `inbox-result`), and structured `doctor --json --hints` repair guidance.
