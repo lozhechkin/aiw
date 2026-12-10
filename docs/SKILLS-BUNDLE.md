@@ -31,8 +31,28 @@ Guarantees:
 - **Checksum verification first:** every file in the bundle and the overall `bundleDigest` are verified before touching the target directory; any mismatch aborts with zero changes.
 - **Idempotent repeats:** repeating an install writes nothing (`updated: false`, `writtenFiles: []`).
 - **User-edit preservation:** installed hashes are tracked in `.aiwa-skills-state.json`. If a user modifies an installed file locally, subsequent updates preserve that file untouched and report it under `preserved`.
+- **Atomic writes and rollback:** updates lock the target directory, verify source file digests before replacing each managed file atomically, and restore prior file bytes if any step fails before `.aiwa-skills-state.json` is committed.
 
-## 3. Generate a single-file Markdown mirror (`skills-mirror`, DEV-17)
+## 3. Verify bundles and audit installed drift (`skills-verify`)
+
+```bash
+# Verify a portable skills bundle offline (with optional --revision / --digest pins)
+python3 aiworkspace.py skills-verify --bundle /path/to/out/skills-bundle --json
+
+# Audit a local installation for modified, missing, or unmanaged files
+python3 aiworkspace.py skills-verify --installed /path/to/local-skills --json
+
+# Cross-check a local installation against a bundle while permitting intentional local edits
+python3 aiworkspace.py skills-verify \
+  --installed /path/to/local-skills \
+  --bundle /path/to/out/skills-bundle \
+  --allow-modified \
+  --json
+```
+
+`skills-verify` is strictly read-only, omits machine-local directory paths from its JSON output, rejects symlinks, duplicate JSON keys, case-colliding relative paths, and unlisted entries, and exits `1` whenever any integrity mismatch or unapproved drift is found.
+
+## 4. Generate a single-file Markdown mirror (`skills-mirror`, DEV-17)
 
 ```bash
 python3 aiworkspace.py skills-mirror /path/to/out/skills-bundle --output /path/to/mirror/SKILLS-MIRROR.md
@@ -40,7 +60,7 @@ python3 aiworkspace.py skills-mirror /path/to/out/skills-bundle --output /path/t
 
 The mirror verifies bundle checksums first, lists the exact `revision`, `bundleDigest`, and every skill and resource SHA-256, and renders every UTF-8 file inside safely escaped code fences so document-reading assistants can retrieve and verify any phrase offline. Same inputs always produce byte-for-byte identical output. No live Drive upload is performed by this command.
 
-## 4. Update a versioned multi-document mirror offline (`skills_mirror.py`)
+## 5. Update a versioned multi-document mirror offline (`skills_mirror.py`)
 
 When a reader follows a stable index document backed by immutable content-addressed parts (`part-<sha256>`), `skills_mirror.py` updates and verifies the mirror using document revision guards (`required_revision`) without overwriting concurrent index edits or leaving partial versions visible:
 

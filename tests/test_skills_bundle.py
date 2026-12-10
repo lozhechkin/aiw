@@ -5,8 +5,15 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
-CLI = Path(__file__).resolve().parents[1] / "aiworkspace.py"
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import skills_bundle
+
+CLI = ROOT / "aiworkspace.py"
 
 
 class PortableSkillsTests(unittest.TestCase):
@@ -230,6 +237,205 @@ class PortableSkillsTests(unittest.TestCase):
         sym_out = self.call("skills-mirror", bundle, "--output", sym_mirror)
         self.assertEqual(sym_out.returncode, 1)
         self.assertIn("symlink", sym_out.stderr.lower())
+
+    def test_skills_verify_bundle_and_installed_drift_and_bundle_comparison(self):
+        src_root = self.temp / "verify-src"
+        skill_dir = self._make_synthetic_skill(src_root, "v1")
+        bundle_v1 = self.temp / "bundle-v1"
+        rev1 = "1" * 40
+        res_build = self.call("skills-bundle", "--skill-dir", skill_dir, "--output", bundle_v1, "--revision", rev1, "--json")
+        self.assertEqual(res_build.returncode, 0, res_build.stderr)
+        man_v1 = json.loads(res_build.stdout)
+
+        # CLI argument guards
+        no_args = self.call("skills-verify")
+        self.assertEqual(no_args.returncode, 1)
+        self.assertIn("--bundle", no_args.stderr)
+
+        allow_without_installed = self.call("skills-verify", "--bundle", bundle_v1, "--allow-modified")
+        self.assertEqual(allow_without_installed.returncode, 1)
+        self.assertIn("--allow-modified requires --installed", allow_without_installed.stderr)
+
+        # Verify bundle (JSON and text, with matching and mismatching pins)
+        ver_bundle = self.call(
+            "skills-verify", "--bundle", bundle_v1, "--digest", man_v1["bundleDigest"], "--revision", rev1, "--json"
+        )
+        self.assertEqual(ver_bundle.returncode, 0, ver_bundle.stderr)
+        ver_bundle_data = json.loads(ver_bundle.stdout)
+        self.assertEqual(ver_bundle_data["mode"], "bundle")
+        self.assertTrue(ver_bundle_data["verified"])
+        self.assertEqual(ver_bundle_data["bundleDigest"], man_v1["bundleDigest"])
+        self.assertNotIn(str(self.temp), ver_bundle.stdout)
+
+        ver_bundle_txt = self.call("skills-verify", "--bundle", bundle_v1)
+        self.assertEqual(ver_bundle_txt.returncode, 0, ver_bundle_txt.stderr)
+        self.assertIn("Skills bundle verified:", ver_bundle_txt.stdout)
+
+        bad_pin = self.call("skills-verify", "--bundle", bundle_v1, "--revision", "wrong-rev")
+        self.assertEqual(bad_pin.returncode, 1)
+        self.assertIn("revision mismatch", bad_pin.stderr)
+
+        # Install v1 + create an unrelated sibling user skill directory (must not trigger unmanagedFiles)
+        target = self.temp / "local-skills"
+        self.assertEqual(self.call("skills-install", bundle_v1, target).returncode, 0)
+        unrelated_user_skill = target / "custom-local-skill"
+        unrelated_user_skill.mkdir()
+        (unrelated_user_skill / "SKILL.md").write_text("# My Custom Skill\n", encoding="utf-8")
+
+        ver_clean = self.call("skills-verify", "--installed", target, "--bundle", bundle_v1, "--json")
+        self.assertEqual(ver_clean.returncode, 0, ver_clean.stderr)
+        clean_report = json.loads(ver_clean.stdout)
+        self.assertTrue(clean_report["verified"])
+        self.assertEqual(clean_report["clean"], sorted(man_v1["files"]))
+        self.assertEqual(clean_report["modified"], [])
+        self.assertEqual(clean_report["missing"], [])
+        self.assertEqual(clean_report["unmanagedFiles"], [])
+        self.assertTrue(clean_report["bundleComparison"]["digestMatches"])
+        self.assertNotIn(str(self.temp), ver_clean.stdout)
+
+        # Modify SKILL.md locally, then upgrade to v2
+        installed_skill = target / "synthetic-handoff-skill" / "SKILL.md"
+        installed_aux = target / "synthetic-handoff-skill" / "references" / "checklist.txt"
+        installed_skill.write_text("# Locally customized\n", encoding="utf-8")
+
+        self._make_synthetic_skill(src_root, "v2")
+        bundle_v2 = self.temp / "bundle-v2"
+        rev2 = "2" * 40
+        man_v2 = json.loads(
+            self.call("skills-bundle", "--skill-dir", skill_dir, "--output", bundle_v2, "--revision", rev2, "--json").stdout
+        )
+
+        # Before upgrading target, comparing installed v1 against bundle v2 fails even with --allow-modified
+        stale_cmp = self.call("skills-verify", "--installed", target, "--bundle", bundle_v2, "--allow-modified", "--json")
+        self.assertEqual(stale_cmp.returncode, 1)
+        stale_data = json.loads(stale_cmp.stdout)
+        self.assertFalse(stale_data["verified"])
+        self.assertFalse(stale_data["bundleComparison"]["digestMatches"])
+
+        # Apply v2 upgrade (preserves locally modified SKILL.md, updates checklist.txt)
+        self.assertEqual(self.call("skills-install", bundle_v2, target).returncode, 0)
+
+        # Strict verify detects modified SKILL.md (exit 1); --allow-modified passes (exit 0)
+        strict_after = self.call("skills-verify", "--installed", target, "--bundle", bundle_v2, "--json")
+        self.assertEqual(strict_after.returncode, 1)
+        strict_data = json.loads(strict_after.stdout)
+        self.assertFalse(strict_data["verified"])
+        self.assertEqual([m["path"] for m in strict_data["modified"]], ["synthetic-handoff-skill/SKILL.md"])
+
+        allowed_after = self.call(
+            "skills-verify", "--installed", target, "--bundle", bundle_v2, "--allow-modified", "--json"
+        )
+        self.assertEqual(allowed_after.returncode, 0, allowed_after.stderr)
+        self.assertTrue(json.loads(allowed_after.stdout)["verified"])
+
+        # Tampering state to claim v2 digest while an UNMODIFIED file still has v1 hash must fail even with --allow-modified
+        state_path = target / ".aiwa-skills-state.json"
+        saved_state = state_path.read_bytes()
+        saved_aux = installed_aux.read_bytes()
+        v1_aux_bytes = (bundle_v1 / "files" / "synthetic-handoff-skill" / "references" / "checklist.txt").read_bytes()
+        v1_aux_sha = man_v1["files"]["synthetic-handoff-skill/references/checklist.txt"]["sha256"]
+        tampered_state = json.loads(saved_state.decode("utf-8"))
+        tampered_state["installedFiles"]["synthetic-handoff-skill/references/checklist.txt"] = v1_aux_sha
+        installed_aux.write_bytes(v1_aux_bytes)
+        state_path.write_text(json.dumps(tampered_state, indent=2) + "\n", encoding="utf-8")
+
+        inconsistent = self.call(
+            "skills-verify", "--installed", target, "--bundle", bundle_v2, "--allow-modified", "--json"
+        )
+        self.assertEqual(inconsistent.returncode, 1)
+        self.assertFalse(json.loads(inconsistent.stdout)["verified"])
+
+        # Restore valid v2 state and check unmanaged & missing file detection
+        installed_aux.write_bytes(saved_aux)
+        state_path.write_bytes(saved_state)
+
+        rogue = target / "synthetic-handoff-skill" / "references" / "rogue.txt"
+        rogue.write_text("unmanaged\n", encoding="utf-8")
+        unmanaged_res = self.call("skills-verify", "--installed", target, "--allow-modified", "--json")
+        self.assertEqual(unmanaged_res.returncode, 1)
+        self.assertEqual(
+            json.loads(unmanaged_res.stdout)["unmanagedFiles"],
+            ["synthetic-handoff-skill/references/rogue.txt"],
+        )
+        rogue.unlink()
+
+        installed_aux.unlink()
+        missing_res = self.call("skills-verify", "--installed", target, "--allow-modified", "--json")
+        self.assertEqual(missing_res.returncode, 1)
+        self.assertEqual(
+            json.loads(missing_res.stdout)["missing"],
+            ["synthetic-handoff-skill/references/checklist.txt"],
+        )
+
+    def test_hardening_duplicate_keys_unlisted_entries_case_collisions_and_install_rollback(self):
+        src_root = self.temp / "harden-src"
+        skill_dir = self._make_synthetic_skill(src_root, "v1")
+        bundle_v1 = self.temp / "harden-bundle-v1"
+        skills_bundle.build_skills_bundle([skill_dir], bundle_v1, revision="r1")
+
+        # Unlisted top-level file in bundle is rejected
+        extra_top = bundle_v1 / "EXTRA.txt"
+        extra_top.write_text("extra\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Unlisted top-level entry"):
+            skills_bundle.verify_skills_bundle(bundle_v1)
+        extra_top.unlink()
+
+        # Unlisted empty directory inside bundle files/ is rejected
+        empty_dir = bundle_v1 / "files" / "synthetic-handoff-skill" / "empty-dir"
+        empty_dir.mkdir()
+        with self.assertRaisesRegex(ValueError, "Unlisted directory"):
+            skills_bundle.verify_skills_bundle(bundle_v1)
+        empty_dir.rmdir()
+
+        # Duplicate JSON key in manifest.json is rejected
+        manifest_path = bundle_v1 / "manifest.json"
+        orig_manifest = manifest_path.read_bytes()
+        manifest_path.write_text(
+            '{"schemaVersion": 1, "schemaVersion": 1, "revision": "r1", "bundleDigest": "' + ("a" * 64) + '", "skills": [], "files": {}}\n',
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ValueError, "Duplicate JSON key"):
+            skills_bundle.verify_skills_bundle(bundle_v1)
+
+        # Case-colliding file paths in manifest.json are rejected
+        parsed = json.loads(orig_manifest.decode("utf-8"))
+        sha = parsed["files"]["synthetic-handoff-skill/SKILL.md"]["sha256"]
+        size = parsed["files"]["synthetic-handoff-skill/SKILL.md"]["bytes"]
+        parsed["files"]["synthetic-handoff-skill/skill.md"] = {"sha256": sha, "bytes": size}
+        parsed["skills"][0]["files"].append("synthetic-handoff-skill/skill.md")
+        manifest_path.write_text(json.dumps(parsed, indent=2) + "\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Case-colliding file path"):
+            skills_bundle.verify_skills_bundle(bundle_v1)
+        manifest_path.write_bytes(orig_manifest)
+
+        # Atomic rollback when state commit fails during install upgrade
+        target = self.temp / "rollback-target"
+        skills_bundle.install_skills_bundle(bundle_v1, target)
+        orig_skill_bytes = (target / "synthetic-handoff-skill" / "SKILL.md").read_bytes()
+        orig_aux_bytes = (target / "synthetic-handoff-skill" / "references" / "checklist.txt").read_bytes()
+        orig_state_bytes = (target / ".aiwa-skills-state.json").read_bytes()
+
+        self._make_synthetic_skill(src_root, "v2")
+        bundle_v2 = self.temp / "harden-bundle-v2"
+        skills_bundle.build_skills_bundle([skill_dir], bundle_v2, revision="r2")
+
+        real_write_atomic = skills_bundle._write_atomic_bytes
+
+        def fail_on_state_write(dest, data):
+            if Path(dest).name == skills_bundle.STATE_FILENAME:
+                raise OSError("simulated state write failure")
+            return real_write_atomic(dest, data)
+
+        with unittest.mock.patch.object(skills_bundle, "_write_atomic_bytes", side_effect=fail_on_state_write):
+            with self.assertRaisesRegex(OSError, "simulated state write failure"):
+                skills_bundle.install_skills_bundle(bundle_v2, target)
+
+        # Target directory must remain intact at v1 and pass verification
+        self.assertEqual((target / "synthetic-handoff-skill" / "SKILL.md").read_bytes(), orig_skill_bytes)
+        self.assertEqual((target / "synthetic-handoff-skill" / "references" / "checklist.txt").read_bytes(), orig_aux_bytes)
+        self.assertEqual((target / ".aiwa-skills-state.json").read_bytes(), orig_state_bytes)
+        report = skills_bundle.verify_installed_skills(target, bundle_dir=bundle_v1)
+        self.assertTrue(report["verified"])
 
 
 if __name__ == "__main__":
