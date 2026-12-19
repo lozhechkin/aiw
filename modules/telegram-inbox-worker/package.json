@@ -1,0 +1,14 @@
+{
+  "name": "telegram-inbox",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AIWA Telegram Inbox Worker (Cloudflare Workers Free -> Google Drive 00 Inbox)",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "4.156.0"
+  }
+}

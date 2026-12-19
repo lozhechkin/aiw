@@ -1,0 +1,17 @@
+{
+  "name": "github-mcp-proxy",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["global_fetch_strictly_public", "fetch_redirect_error"],
+  "account_id": "00000000000000000000000000000000",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "mcp-gh.example.com", "custom_domain": true }],
+  "observability": { "enabled": false },
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "00000000000000000000000000000000" }],
+  "vars": {
+    "PUBLIC_ORIGIN": "https://mcp-gh.example.com",
+    "ALLOWED_GITHUB_OWNER": "example-owner",
+    "ALLOWED_REPOSITORIES": "example-owner/example-repository"
+  }
+}
