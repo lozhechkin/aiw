@@ -1,0 +1,163 @@
+# Declarative LLM pool example for AIWA Dynamic & Local LLM Router.
+# Copy to a private local path (e.g. ~/.config/aiwa/llm-pool.yaml) and customize
+# with your active subscriptions and local Ollama nodes. Never commit secrets.
+version: 1
+
+defaults:
+  quota_fuse_pct: 92.0
+  default_sensitivity: workspace-private
+  allow_payg: false
+  allow_prepaid_grant: false
+  unknown_quota_headroom: 0.5
+
+profiles:
+  aiwa-auto:
+    task_class: balanced
+    complexity: medium
+    modality: text
+    latency_sla: interactive
+    only_free_local: false
+  aiwa-fast:
+    task_class: fast
+    complexity: low
+    modality: text
+    latency_sla: realtime
+    only_free_local: false
+  aiwa-smart:
+    task_class: deep
+    complexity: high
+    modality: text
+    latency_sla: interactive
+    only_free_local: false
+  aiwa-local:
+    task_class: balanced
+    complexity: low
+    modality: text
+    latency_sla: interactive
+    only_free_local: true
+
+backends:
+  - id: local-fast
+    provider: local_ollama
+    model: qwen3:14b
+    lane: http_local
+    billing_mode: free-local
+    policy_status: sanctioned
+    trusted_pool: true
+    max_sensitivity: confidential
+    enabled: true
+    local_node_id: node-a
+    live_quota_key: local_ollama
+    telemetry_provider: ollama-local
+    monthly_fixed_usd: 0.0
+    latency_ms_p50: 1500
+    max_context_tokens: 32768
+    weight: 1.0
+    capabilities:
+      fast: 0.90
+      balanced: 0.78
+      deep: 0.62
+      code: 0.68
+      vision: 0.0
+      json: 0.84
+      long_context: 0.65
+
+  - id: local-large
+    provider: local_ollama
+    model: qwen3:30b-a3b
+    lane: http_local
+    billing_mode: free-local
+    policy_status: sanctioned
+    trusted_pool: true
+    max_sensitivity: confidential
+    enabled: true
+    local_node_id: node-b
+    live_quota_key: local_ollama
+    telemetry_provider: ollama-local
+    monthly_fixed_usd: 0.0
+    latency_ms_p50: 2600
+    max_context_tokens: 32768
+    weight: 1.0
+    capabilities:
+      fast: 0.80
+      balanced: 0.85
+      deep: 0.74
+      code: 0.78
+      vision: 0.0
+      json: 0.86
+      long_context: 0.70
+
+  - id: sub-api-primary
+    provider: prepaid_coding
+    model: frontier-coding-api
+    lane: http_prepaid_api
+    billing_mode: subscription-api
+    policy_status: sanctioned
+    trusted_pool: true
+    max_sensitivity: workspace-private
+    enabled: true
+    local_node_id: ""
+    live_quota_key: prepaid_coding
+    telemetry_provider: prepaid_coding
+    monthly_fixed_usd: 60.0
+    latency_ms_p50: 2400
+    max_context_tokens: 131072
+    weight: 1.0
+    capabilities:
+      fast: 0.76
+      balanced: 0.89
+      deep: 0.90
+      code: 0.92
+      vision: 0.0
+      json: 0.88
+      long_context: 0.90
+
+  - id: sub-cli-frontier
+    provider: cli_frontier
+    model: frontier-cli-model
+    lane: cli_subscription
+    billing_mode: subscription-cli
+    policy_status: cli-only-no-proxy
+    trusted_pool: true
+    max_sensitivity: workspace-private
+    enabled: true
+    local_node_id: ""
+    live_quota_key: cli_frontier
+    telemetry_provider: cli_frontier
+    monthly_fixed_usd: 100.0
+    latency_ms_p50: 4200
+    max_context_tokens: 196608
+    weight: 1.05
+    capabilities:
+      fast: 0.68
+      balanced: 0.93
+      deep: 0.96
+      code: 0.98
+      vision: 0.82
+      json: 0.94
+      long_context: 0.94
+
+  - id: payg-vision-overflow
+    provider: cloud_payg
+    model: vision-api-model
+    lane: http_payg
+    billing_mode: payg
+    policy_status: requires-opt-in
+    trusted_pool: true
+    max_sensitivity: personal
+    enabled: false
+    local_node_id: ""
+    live_quota_key: ""
+    telemetry_provider: cloud_payg
+    monthly_fixed_usd: 0.0
+    latency_ms_p50: 2200
+    max_context_tokens: 128000
+    weight: 1.0
+    capabilities:
+      fast: 0.82
+      balanced: 0.88
+      deep: 0.90
+      code: 0.88
+      vision: 0.94
+      json: 0.90
+      long_context: 0.90

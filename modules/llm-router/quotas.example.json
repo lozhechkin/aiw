@@ -1,0 +1,24 @@
+{
+  "providers": {
+    "local_ollama": {
+      "status": "ok",
+      "nodes": [
+        {"id": "node-a", "state": "online"},
+        {"id": "node-b", "state": "paused"}
+      ]
+    },
+    "prepaid_coding": {
+      "status": "ok",
+      "windows": [
+        {"label": "5h window", "used_percent": 18.0, "reset_in": "3h 15m"},
+        {"label": "7d window", "used_percent": 22.0, "reset_in": "4d 6h"}
+      ]
+    },
+    "cli_frontier": {
+      "status": "ok",
+      "windows": [
+        {"label": "7d window", "used_percent": 30.0, "reset_in": "3d 12h"}
+      ]
+    }
+  }
+}
