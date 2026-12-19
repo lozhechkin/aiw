@@ -1,0 +1,70 @@
+# Synthetic example pricing and quota limits registry for AIWA FinOps module.
+# Every verified figure must cite an https:// source, checked date, and verbatim quote.
+version: 1
+currency_note: "Sample synthetic figures in USD for offline validation demos. Replace with verified vendor citations."
+entries:
+  - id: sample-frontier-input
+    provider: sample-cloud
+    kind: api-price
+    item: "Frontier Model X (input)"
+    value: "3.00"
+    unit: "USD per 1M tokens"
+    source: https://pricing.example.invalid/models
+    checked: 2026-12-01
+    column: 1
+    quote: "Frontier Model X | $3.00 / MTok | $15.00 / MTok"
+    note: "column 1 is input price, column 2 is output price"
+
+  - id: sample-frontier-output
+    provider: sample-cloud
+    kind: api-price
+    item: "Frontier Model X (output)"
+    value: "15.00"
+    unit: "USD per 1M tokens"
+    source: https://pricing.example.invalid/models
+    checked: 2026-12-01
+    column: 2
+    quote: "Frontier Model X | $3.00 / MTok | $15.00 / MTok"
+    note: "column 1 is input price, column 2 is output price"
+
+  - id: sample-pro-subscription
+    provider: sample-cloud
+    kind: subscription-price
+    item: "Pro Plan (monthly)"
+    value: "20"
+    unit: "USD per month"
+    source: https://pricing.example.invalid/plans
+    checked: 2026-12-01
+    quote: "Pro Plan — $20 / month billed monthly."
+
+  - id: sample-pro-multiplier
+    provider: sample-cloud
+    kind: subscription-limit
+    item: "Pro Plan usage multiplier"
+    value: "5"
+    unit: "x Free tier usage per 5h window"
+    source: https://pricing.example.invalid/plans
+    checked: 2026-12-01
+    quote: "Includes 5x Free usage every 5 hours."
+
+  - id: sample-old-promo
+    provider: sample-cloud
+    kind: subscription-price
+    item: "Introductory Promo (expired)"
+    value: "10"
+    unit: "USD per month"
+    source: https://pricing.example.invalid/archive
+    checked: 2026-10-01
+    valid_from: 2026-09-01
+    valid_until: 2026-10-31
+    status: expired
+    quote: "Introductory Promo: $10 / month through October."
+
+  - id: sample-pending-vendor
+    provider: sample-other
+    kind: api-price
+    item: "Unpublished Model Y"
+    source: https://pricing.example.invalid/pending
+    checked: 2026-12-01
+    status: pending
+    note: "Vendor pricing table not yet published"
