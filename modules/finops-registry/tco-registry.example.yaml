@@ -1,0 +1,39 @@
+# Synthetic example AI Total Cost of Ownership (TCO) registry.
+# Copy to a private local file (e.g. ~/.config/aiwa/tco-registry.yaml) to track your real spend.
+version: 1
+currency: USD
+subscriptions:
+  - id: cloud-sub-primary
+    name: Primary Frontier AI Subscription
+    category: llm-subscription
+    cadence: monthly
+    cost_usd: 20.00
+    status: active
+
+  - id: cloud-sub-coding
+    name: Coding CLI Subscription
+    category: llm-subscription
+    cadence: annual
+    cost_usd: 240.00
+    status: active
+
+  - id: local-ollama-node
+    name: Home Ollama Node (amortized electricity estimate)
+    category: local-hardware
+    cadence: monthly
+    cost_usd: 6.00
+    status: active
+
+  - id: domain-hosting
+    name: Custom Domain + Static Pages (Cloudflare Pages Free)
+    category: infrastructure
+    cadence: annual
+    cost_usd: 30.20
+    status: active
+
+  - id: cancelled-trial
+    name: Old Trial Subscription
+    category: llm-subscription
+    cadence: monthly
+    cost_usd: 50.00
+    status: cancelled
