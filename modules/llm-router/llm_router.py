@@ -49,9 +49,9 @@ SENSITIVITY_LEVELS: dict[str, int] = {
     "public": 0,
     "synthetic": 0,
     "personal": 1,
-    "workspace-private": 1,
-    "confidential": 1,
-    "secret": 2,
+    "workspace-private": 2,
+    "confidential": 3,
+    "secret": 4,
 }
 
 VALID_TASK_CLASSES = ("fast", "balanced", "deep", "code", "vision", "json", "long_context")
@@ -101,7 +101,7 @@ BILLING_COST_SCORE: dict[str, float] = {
 DEFAULT_PROFILE_PRESETS: dict[str, dict[str, Any]] = {
     "aiwa-auto": {"task_class": "balanced", "complexity": "medium", "modality": "text", "latency_sla": "interactive", "only_free_local": False},
     "aiwa-fast": {"task_class": "fast", "complexity": "low", "modality": "text", "latency_sla": "realtime", "only_free_local": False},
-    "aiwa-smart": {"task_class": "deep", "complexity": "high", "modality": "text", "latency_sla": "realtime", "only_free_local": False},
+    "aiwa-smart": {"task_class": "deep", "complexity": "high", "modality": "text", "latency_sla": "interactive", "only_free_local": False},
     "aiwa-deep": {"task_class": "deep", "complexity": "high", "modality": "text", "latency_sla": "background", "only_free_local": False},
     "aiwa-code": {"task_class": "code", "complexity": "high", "modality": "text", "latency_sla": "background", "only_free_local": False},
     "aiwa-vision": {"task_class": "vision", "complexity": "medium", "modality": "vision", "latency_sla": "interactive", "only_free_local": False},
@@ -362,8 +362,11 @@ def validate_pool_config(cfg: dict[str, Any]) -> list[str]:
     if unk_h < 0.0 or unk_h > 1.0:
         errors.append(f"defaults.unknown_quota_headroom out of range [0, 1]: {defaults.get('unknown_quota_headroom')}")
     def_sens = str(defaults.get("default_sensitivity", "workspace-private") or "").strip().lower()
-    if def_sens not in SENSITIVITY_LEVELS or SENSITIVITY_LEVELS[def_sens] >= 2:
+    if def_sens not in SENSITIVITY_LEVELS or SENSITIVITY_LEVELS[def_sens] >= SENSITIVITY_LEVELS["secret"]:
         errors.append(f"defaults.default_sensitivity invalid: '{def_sens}'")
+    for bkey in ("allow_payg", "allow_prepaid_grant"):
+        if bkey in defaults and not _is_strict_bool_value(defaults.get(bkey)):
+            errors.append(f"defaults.{bkey} must be boolean")
 
     profiles_raw = cfg.get("profiles")
     if profiles_raw is not None:
@@ -432,7 +435,7 @@ def validate_pool_config(cfg: dict[str, Any]) -> list[str]:
         if not _is_strict_bool_value(b.get("enabled")):
             errors.append(f"{bid}: enabled must be boolean")
         max_sens = str(b.get("max_sensitivity") or "").strip().lower()
-        if max_sens not in SENSITIVITY_LEVELS or SENSITIVITY_LEVELS[max_sens] >= 2:
+        if max_sens not in SENSITIVITY_LEVELS or SENSITIVITY_LEVELS[max_sens] >= SENSITIVITY_LEVELS["secret"]:
             errors.append(f"{bid}: invalid max_sensitivity '{max_sens}'")
         if _to_int(b.get("max_context_tokens"), 0) <= 0:
             errors.append(f"{bid}: max_context_tokens must be > 0")
@@ -696,8 +699,9 @@ def select_route(
 
     # Fail-closed sensitivity gate: secret or unknown class is never routed
     sens = req["sensitivity"]
-    sens_level = SENSITIVITY_LEVELS.get(sens, 2)
-    if sens_level >= 2:
+    secret_level = SENSITIVITY_LEVELS["secret"]
+    sens_level = SENSITIVITY_LEVELS.get(sens, secret_level)
+    if sens_level >= secret_level:
         for b in backends:
             if isinstance(b, dict) and b.get("id"):
                 rejected.append({"id": str(b["id"]), "reason": "secret_blocked"})
@@ -744,7 +748,11 @@ def select_route(
         if req["only_free_local"] and billing != "free-local":
             rejected.append({"id": bid, "reason": "profile_local_only"})
             continue
-        if policy == "cli-only-no-proxy" and req["caller_mode"] != "cli_worker":
+        if (
+            policy == "cli-only-no-proxy"
+            or lane == "cli_subscription"
+            or billing == "subscription-cli"
+        ) and req["caller_mode"] != "cli_worker":
             rejected.append({"id": bid, "reason": "no_oauth_proxy"})
             continue
         if lane not in allowed_lanes:
@@ -807,7 +815,7 @@ def select_route(
             used_pct = round(float(spend_raw) / cap_usd * 100.0, 2)
 
         if used_pct is not None and used_pct >= fuse_pct:
-            rejected.append({"id": bid, "reason": f"quota_fuse>={int(fuse_pct)}%"})
+            rejected.append({"id": bid, "reason": f"quota_fuse>={fuse_pct:g}%"})
             continue
 
         # Multi-objective scoring
@@ -902,8 +910,8 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     p_plan.add_argument("--context-tokens", type=int, default=0)
     p_plan.add_argument("--caller-mode", default="http_proxy", choices=VALID_CALLER_MODES)
     p_plan.add_argument("--lanes", default="http_local,http_prepaid_api")
-    p_plan.add_argument("--allow-payg", action="store_true")
-    p_plan.add_argument("--allow-prepaid-grant", action="store_true")
+    p_plan.add_argument("--allow-payg", action="store_true", default=None)
+    p_plan.add_argument("--allow-prepaid-grant", action="store_true", default=None)
     p_plan.add_argument("--quotas-json", type=Path, default=None)
     p_plan.add_argument("--telemetry-db", type=Path, default=None)
     p_plan.add_argument("--json", action="store_true", dest="as_json")

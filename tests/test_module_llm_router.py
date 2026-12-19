@@ -100,9 +100,80 @@ class TestModuleLlmRouter(unittest.TestCase):
         res_priv = router.select_route(cfg, {"profile": "aiwa-auto", "sensitivity": "confidential"}, quotas_snap=self.quotas)
         rej = {r["id"]: r["reason"] for r in res_priv["rejected"]}
         self.assertEqual(rej.get("untrusted-cloud"), "untrusted_provider")
+        # Tiered sensitivity isolation: confidential must NOT route to workspace-private cloud backends
+        self.assertEqual(rej.get("sub-api-primary"), "untrusted_provider")
+        self.assertEqual([c["id"] for c in res_priv["candidates"]], ["local-fast"])
 
         res_pub = router.select_route(cfg, {"profile": "aiwa-auto", "sensitivity": "public"}, quotas_snap=self.quotas)
         self.assertIn("untrusted-cloud", {c["id"] for c in res_pub["candidates"]})
+
+    def test_tiered_sensitivity_isolation(self) -> None:
+        cfg = json.loads(json.dumps(self.pool))
+        for b in cfg["backends"]:
+            if b["id"] == "payg-vision-overflow":
+                b["enabled"] = True
+
+        # confidential -> only max_sensitivity=confidential (local Ollama), never workspace-private or personal
+        res_conf = router.select_route(
+            cfg,
+            {
+                "profile": "aiwa-smart",
+                "sensitivity": "confidential",
+                "caller_mode": "cli_worker",
+                "allowed_lanes": ["http_local", "http_prepaid_api", "cli_subscription", "http_payg"],
+                "allow_payg": True,
+            },
+            quotas_snap=self.quotas,
+        )
+        rej_conf = {r["id"]: r["reason"] for r in res_conf["rejected"]}
+        self.assertEqual(rej_conf.get("sub-api-primary"), "untrusted_provider")
+        self.assertEqual(rej_conf.get("sub-cli-frontier"), "untrusted_provider")
+        self.assertEqual(rej_conf.get("payg-vision-overflow"), "untrusted_provider")
+        self.assertEqual([c["id"] for c in res_conf["candidates"]], ["local-fast"])
+
+        # workspace-private -> rejects personal-capped backend, allows workspace-private & confidential
+        res_wp = router.select_route(
+            cfg,
+            {
+                "profile": "aiwa-vision",
+                "sensitivity": "workspace-private",
+                "allowed_lanes": ["http_local", "http_prepaid_api", "http_payg"],
+                "allow_payg": True,
+            },
+            quotas_snap=self.quotas,
+        )
+        self.assertFalse(res_wp["ok"])
+        self.assertEqual({r["id"]: r["reason"] for r in res_wp["rejected"]}.get("payg-vision-overflow"), "untrusted_provider")
+
+        # personal -> allows personal-capped backend when opted in
+        res_pers = router.select_route(
+            cfg,
+            {
+                "profile": "aiwa-vision",
+                "sensitivity": "personal",
+                "allowed_lanes": ["http_local", "http_prepaid_api", "http_payg"],
+                "allow_payg": True,
+            },
+            quotas_snap=self.quotas,
+        )
+        self.assertTrue(res_pers["ok"])
+        self.assertEqual(res_pers["candidates"][0]["id"], "payg-vision-overflow")
+
+    def test_no_oauth_proxy_defense_in_depth_on_unvalidated_pool(self) -> None:
+        cfg = json.loads(json.dumps(self.pool))
+        for b in cfg["backends"]:
+            if b["id"] == "sub-cli-frontier":
+                b["policy_status"] = "sanctioned"
+        res = router.select_route(
+            cfg,
+            {
+                "profile": "aiwa-smart",
+                "caller_mode": "http_proxy",
+                "allowed_lanes": ["http_local", "http_prepaid_api", "cli_subscription"],
+            },
+            quotas_snap=self.quotas,
+        )
+        self.assertEqual({r["id"]: r["reason"] for r in res["rejected"]}.get("sub-cli-frontier"), "no_oauth_proxy")
 
     def test_cli_only_no_proxy_gate_and_local_pause_failover(self) -> None:
         res_http = router.select_route(
@@ -178,7 +249,7 @@ class TestModuleLlmRouter(unittest.TestCase):
 
         res_blocked = router.select_route(
             cfg,
-            {"profile": "aiwa-vision", "allowed_lanes": ["http_local", "http_prepaid_api", "http_payg"]},
+            {"profile": "aiwa-vision", "sensitivity": "personal", "allowed_lanes": ["http_local", "http_prepaid_api", "http_payg"]},
             quotas_snap=self.quotas,
         )
         self.assertFalse(res_blocked["ok"])
@@ -186,11 +257,22 @@ class TestModuleLlmRouter(unittest.TestCase):
 
         res_opt = router.select_route(
             cfg,
-            {"profile": "aiwa-vision", "allowed_lanes": ["http_local", "http_prepaid_api", "http_payg"], "allow_payg": True},
+            {"profile": "aiwa-vision", "sensitivity": "personal", "allowed_lanes": ["http_local", "http_prepaid_api", "http_payg"], "allow_payg": True},
             quotas_snap=self.quotas,
         )
         self.assertTrue(res_opt["ok"])
         self.assertEqual(res_opt["candidates"][0]["id"], "payg-vision-overflow")
+
+        res_rel = router.select_route(
+            self.pool,
+            {"profile": "aiwa-smart"},
+            quotas_snap=self.quotas,
+            error_stats_15m={"sub-api-primary": {"failures": 12, "total": 12}},
+        )
+        self.assertTrue(res_rel["ok"])
+        self.assertEqual(res_rel["candidates"][0]["id"], "local-fast")
+        by_id_rel = {c["id"]: c for c in res_rel["candidates"]}
+        self.assertAlmostEqual(by_id_rel["sub-api-primary"]["breakdown"]["reliability"], 0.2)
 
         res_ctx = router.select_route(
             self.pool,
@@ -207,6 +289,91 @@ class TestModuleLlmRouter(unittest.TestCase):
             now_mono=1000.0,
         )
         self.assertEqual({r["id"]: r["reason"] for r in res_cd["rejected"]}.get("sub-api-primary"), "in_cooldown")
+
+    def test_prepaid_grant_unauth_budget_cap_local_only_and_cli_defaults(self) -> None:
+        cfg = json.loads(json.dumps(self.pool))
+        cfg["backends"].append(
+            {
+                "id": "grant-deep",
+                "provider": "grant_cloud",
+                "model": "grant-model",
+                "lane": "http_prepaid_grant",
+                "billing_mode": "prepaid-grant",
+                "policy_status": "requires-opt-in",
+                "trusted_pool": True,
+                "max_sensitivity": "workspace-private",
+                "enabled": True,
+                "latency_ms_p50": 1800,
+                "max_context_tokens": 128000,
+                "weight": 1.0,
+                "monthly_budget_cap_usd": 100.0,
+                "capabilities": {"balanced": 0.95, "deep": 0.98},
+            }
+        )
+
+        # prepaid-grant opt-in required
+        res_grant_blocked = router.select_route(
+            cfg,
+            {"profile": "aiwa-smart", "allowed_lanes": ["http_local", "http_prepaid_grant"]},
+            quotas_snap=self.quotas,
+        )
+        self.assertEqual({r["id"]: r["reason"] for r in res_grant_blocked["rejected"]}.get("grant-deep"), "grant_opt_in_required")
+
+        # monthly_budget_cap_usd fuse triggers at >= 92%
+        res_cap = router.select_route(
+            cfg,
+            {"profile": "aiwa-smart", "allowed_lanes": ["http_local", "http_prepaid_grant"], "allow_prepaid_grant": True},
+            quotas_snap=self.quotas,
+            telemetry_roi={"grant_cloud": {"month_spend_usd": 95.0}},
+        )
+        self.assertEqual({r["id"]: r["reason"] for r in res_cap["rejected"]}.get("grant-deep"), "quota_fuse>=92%")
+
+        # unauthenticated provider excluded
+        unauth_quotas = json.loads(json.dumps(self.quotas))
+        unauth_quotas["providers"]["prepaid_coding"] = {"status": "unauthenticated"}
+        res_unauth = router.select_route(self.pool, {"profile": "aiwa-smart"}, quotas_snap=unauth_quotas)
+        self.assertEqual({r["id"]: r["reason"] for r in res_unauth["rejected"]}.get("sub-api-primary"), "provider_unauthenticated")
+
+        # aiwa-local only allows free-local
+        res_loc = router.select_route(self.pool, {"profile": "aiwa-local"}, quotas_snap=self.quotas)
+        self.assertEqual({r["id"]: r["reason"] for r in res_loc["rejected"]}.get("sub-api-primary"), "profile_local_only")
+        self.assertEqual([c["id"] for c in res_loc["candidates"]], ["local-fast"])
+
+        # CLI omitted --allow-payg must NOT clobber defaults.allow_payg=true from pool config
+        with tempfile.TemporaryDirectory() as td:
+            pool_json = Path(td) / "pool.json"
+            cfg_cli = json.loads(json.dumps(self.pool))
+            cfg_cli["defaults"]["allow_payg"] = True
+            for b in cfg_cli["backends"]:
+                if b["id"] == "payg-vision-overflow":
+                    b["enabled"] = True
+            pool_json.write_text(json.dumps(cfg_cli), encoding="utf-8")
+
+            sym_pool = Path(td) / "pool-link.json"
+            sym_pool.symlink_to(pool_json)
+
+            buf_out, buf_err = io.StringIO(), io.StringIO()
+            with redirect_stdout(buf_out), redirect_stderr(buf_err):
+                rc_sym = router.main(["validate", "--pool", str(sym_pool)])
+                rc_cli = router.main(
+                    [
+                        "plan",
+                        "--pool",
+                        str(pool_json),
+                        "--profile",
+                        "aiwa-vision",
+                        "--sensitivity",
+                        "personal",
+                        "--lanes",
+                        "http_local,http_payg",
+                        "--json",
+                    ]
+                )
+            self.assertEqual(rc_sym, 2)
+            self.assertEqual(rc_cli, 0)
+            payload = json.loads(buf_out.getvalue())
+            self.assertTrue(payload["request"]["allow_payg"])
+            self.assertEqual(payload["candidates"][0]["id"], "payg-vision-overflow")
 
     def test_cli_exit_codes(self) -> None:
         buf_out, buf_err = io.StringIO(), io.StringIO()
