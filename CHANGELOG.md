@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 1.0.0rc1
+
+- Added the 60-second local-first quick start, eight core principles, and DIY modular catalog (`README.md`, `modules/README.md`) alongside automated public hygiene checks (`tests/test_public_hygiene.py`) and SHA-256-verified `gitleaks 8.30.1` CI scanning (`.gitleaks.toml`, `.github/workflows/ci.yml`).
+- Added all 6 standalone opt-in DIY modules under `modules/` with synthetic examples and offline test suites:
+  - `modules/llm-router/` — zero-dependency dynamic multi-provider + `$0` local Ollama router with fail-closed sensitivity gates, no-OAuth-proxy CLI lane isolation, 92% quota fuse, node pause failover, and 30-day SQLite ROI scoring.
+  - `modules/finops-registry/` — source-cited pricing/limit YAML validator and monthly/annual AI TCO rollup.
+  - `modules/second-brain-wiki/` — Markdown knowledge base (`raw/`, `atoms/`, `wiki/`) with automatic backlinks, deterministic index, secret linter, and fail-closed agent context slicing.
+  - `modules/telegram-inbox-worker/` — Cloudflare Worker (Workers Free) capturing private text, optional Whisper voice notes, and forwarded tasks into `00 Inbox` with KV idempotency and secret scrubbing.
+  - `modules/github-mcp-proxy/` — OAuth 2.1 + PKCE Cloudflare Worker providing scoped feature-branch & PR access while blocking direct pushes to `main`, merges, and deletions.
+  - `modules/sync-and-factory/` — multi-host sync recipes (Google Drive, Syncthing, iCloud, Obsidian + Working Copy) and the portable `aiwa-build` Software Factory `SKILL.md` package.
+
 ## 0.9.0rc1
 
 - Added 1.0 external acceptance release gate (`docs/EXTERNAL-ACCEPTANCE.md` Section 4), updated `README.md` package/docs map, and added end-to-end release readiness tests (`tests/test_v1_release_readiness.py`).
