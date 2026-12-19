@@ -1,0 +1,14 @@
+title = "AIWA public repository gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow synthetic documentation placeholders and test fixtures"
+paths = [
+  '''^tests/''',
+]
+regexes = [
+  '''REPLACE_WITH_[A-Z0-9_]+''',
+  '''example\.invalid''',
+]
