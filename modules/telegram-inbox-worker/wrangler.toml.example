@@ -1,0 +1,33 @@
+# Example Cloudflare Worker config for AIWA Telegram Inbox (synthetic values only).
+# Copy to wrangler.toml (gitignored) and never commit real IDs or secrets.
+# Store tokens strictly with `wrangler secret put`.
+
+name = "aiwa-telegram-inbox-example"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+
+workers_dev = false
+preview_urls = false
+
+routes = [
+  { pattern = "bot.example.invalid", custom_domain = true }
+]
+
+[[kv_namespaces]]
+binding = "STATE"
+id = "00000000000000000000000000000000"
+
+[ai]
+binding = "AI"
+
+[triggers]
+crons = ["17 6 * * *"]
+
+[observability]
+enabled = false
+
+[vars]
+OWNER_CHAT_ID = "100000001"
+INBOX_FOLDER_ID = "REPLACE_WITH_DRIVE_FOLDER_ID"
+TZ = "Etc/UTC"
+VOICE_ENABLED = "false"
