@@ -16,7 +16,16 @@
 
 **AIWA** (*Artificial Intelligence Workspace Assistant*, named after **quince** — *айва / Cydonia*) is a free, MIT-licensed, zero-dependency workspace CLI and modular DIY toolkit for people who work with AI every day and refuse to lock their memory inside one vendor's chat window.
 
-Store your project briefs, decisions, tasks, skills, and verified handoffs in plain **Markdown** and **Git** on your own disk or cloud drive. Plug in Claude, ChatGPT, Gemini, Codex, Antigravity, or a `$0` local Ollama model as interchangeable engines — and switch models mid-task without losing context.
+Store your project briefs, decisions, tasks, skills, and verified handoffs in plain **Markdown** and **Git** on your own disk or cloud drive. Plug in **any LLM or coding agent** — Claude / Claude Code, ChatGPT / Codex CLI, Gemini / Antigravity, DeepSeek, Mistral, Grok, Qwen, Kimi, GLM / Z.ai, Perplexity, Cursor, Windsurf, Cline, Roo Code, OpenCode, Aider, OpenRouter, AWS Bedrock, Vertex AI, Azure OpenAI, or `$0` local Ollama / llama.cpp / LM Studio / vLLM / MLX — and wire up **any future provider** via `AGENTS.md` or 5 lines of YAML in `modules/llm-router/llm-pool.yaml` with zero core code changes.
+
+## Works with any LLM provider (present or future)
+
+AIWA is strictly provider-agnostic: nothing in the core CLI is hardcoded to a single vendor.
+- **Frontier & Cloud:** Claude / Claude Code, ChatGPT / Codex CLI, Gemini / Antigravity, Grok, Perplexity
+- **Open-Weight, Global APIs & Gateways:** DeepSeek, Mistral, Qwen, Kimi, GLM / Z.ai, OpenRouter, AWS Bedrock, Google Vertex AI, Azure OpenAI
+- **Agentic IDEs & CLIs:** Cursor, Windsurf, Cline, Roo Code, OpenCode, Aider
+- **`$0` Local & Self-Hosted:** Ollama, llama.cpp, LM Studio, vLLM, MLX
+- **Bring any new provider:** any assistant that reads Markdown/Git works out of the box via `AGENTS.md`; any OpenAI-compatible API, local server, or CLI lane plugs into `modules/llm-router/llm-pool.yaml` in ~5 lines without touching core code.
 
 ## 60-second local quick start (no cloud accounts required)
 
