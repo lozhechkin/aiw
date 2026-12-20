@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-## 1.0.0rc1
+## 1.0.0 (2026-12-20)
 
+- Promoted `1.0.0rc1` to GA `1.0.0` with strict sensitivity tier ordering and defense-in-depth gates in `modules/llm-router/` (PR #99) and verified public launch at `aiwa.build`.
 - Added the 60-second local-first quick start, eight core principles, and DIY modular catalog (`README.md`, `modules/README.md`) alongside automated public hygiene checks (`tests/test_public_hygiene.py`) and SHA-256-verified `gitleaks 8.30.1` CI scanning (`.gitleaks.toml`, `.github/workflows/ci.yml`).
 - Added all 6 standalone opt-in DIY modules under `modules/` with synthetic examples and offline test suites:
   - `modules/llm-router/` — zero-dependency dynamic multi-provider + `$0` local Ollama router with fail-closed sensitivity gates, no-OAuth-proxy CLI lane isolation, 92% quota fuse, node pause failover, and 30-day SQLite ROI scoring.
