@@ -1,3 +1,17 @@
+<p align="center">
+  <a href="https://aiwa.build">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://aiwa.build/assets/aiwa-quince-lockup-dark.svg">
+      <source media="(prefers-color-scheme: light)" srcset="https://aiwa.build/assets/aiwa-quince-lockup.svg">
+      <img alt="AIWA — Open AI Workspace (/\\\/\//\)" src="https://aiwa.build/assets/aiwa-quince-lockup.svg" width="460">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <code>/\\\/\//\</code> · <a href="https://aiwa.build"><strong>aiwa.build</strong></a> · <a href="https://aiwa.build/#demos">Video Demos</a> · <a href="https://aiwa.build/#lego">Lego Builder</a> · <a href="https://github.com/lozhechkin/aiw/discussions">Discussions</a> · <a href="https://github.com/lozhechkin/aiw/issues/new/choose">Feature Requests</a>
+</p>
+
 # AIWA — Own Your AI Memory. Swap Any Model.
 
 **AIWA** (*Artificial Intelligence Workspace Assistant*, named after **quince** — *айва / Cydonia*) is a free, MIT-licensed, zero-dependency workspace CLI and modular DIY toolkit for people who work with AI every day and refuse to lock their memory inside one vendor's chat window.
@@ -95,5 +109,11 @@ AIWA can be run directly with `python3 aiworkspace.py ...` or installed locally 
 - [Modules catalog](modules/README.md) · [CLI reference](docs/CLI-REFERENCE.md) · [Frozen v1 schemas](docs/SCHEMAS-V1.md) · [Signed release distribution](docs/RELEASE-DISTRIBUTION.md)
 - [Portable skills bundles](docs/SKILLS-BUNDLE.md) · [Multi-host sync discovery](docs/MULTI-HOST-SYNC.md) · [Status cards](docs/STATUS-CARDS.md) · [Voice handoffs](docs/VOICE-HANDOFF.md)
 - [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Release notes](CHANGELOG.md)
+
+## Community & feedback
+
+- **Ideas, Q&A & Show Your Stack:** [GitHub Discussions](https://github.com/lozhechkin/aiw/discussions)
+- **Feature requests & bug reports:** [Structured Issue templates](https://github.com/lozhechkin/aiw/issues/new/choose)
+- **Website, trailer & interactive Lego builder:** [https://aiwa.build](https://aiwa.build) ([Community & feedback](https://aiwa.build/#community))
 
 Released under the [MIT License](LICENSE), covering the code, documentation, and templates in this release.

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Ideas, Show Your Stack & Q&A (GitHub Discussions)
+    url: https://github.com/lozhechkin/aiw/discussions
+    about: Share ideas, ask setup questions, vote on features, or show your AIWA Lego setup.
+  - name: Website, Video Demos & Interactive Lego Builder
+    url: https://aiwa.build
+    about: Watch the 60s trailer & CLI demos, read the PR/FAQ, and compose your AIWA stack.

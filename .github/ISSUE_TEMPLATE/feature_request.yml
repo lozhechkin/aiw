@@ -1,0 +1,44 @@
+name: Feature Request / New Lego Module
+description: Suggest a CLI command, new optional module, sync recipe, or UX improvement for AIWA
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping shape **AIWA**! For open-ended brainstorming or sharing your stack, you can also start a thread in [GitHub Discussions](https://github.com/lozhechkin/aiw/discussions).
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area / Module
+      options:
+        - Core CLI (aiworkspace.py / aiwa)
+        - Module 01 — llm-router
+        - Module 02 — finops-registry
+        - Module 03 — second-brain-wiki
+        - Module 04 — telegram-inbox-worker
+        - Module 05 — github-mcp-proxy
+        - Module 06 — sync-and-factory
+        - New optional DIY module
+        - Docs / Website (aiwa.build)
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What workflow friction or pain does this solve?
+      description: Describe your setup (models, devices, sync) and what blocks you today.
+      placeholder: Example — I switch between Claude Code on macOS and Obsidian on iOS and want...
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution or CLI / module behavior
+      description: Optional sketch of flags, config, or workflow steps.
+  - type: checkboxes
+    id: principles
+    attributes:
+      label: Alignment check
+      options:
+        - label: Keeps memory in plain local-first Markdown/Git with zero mandatory vendor lock-in
