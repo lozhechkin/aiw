@@ -25,7 +25,7 @@ import status_cards
 import skills_bundle
 import workspace_ops
 
-VERSION = "1.0.0rc1"
+VERSION = "1.0.0"
 PROJECT_SCHEMA_VERSION = 1
 CHECKOUTS_SCHEMA_VERSION = 1
 
