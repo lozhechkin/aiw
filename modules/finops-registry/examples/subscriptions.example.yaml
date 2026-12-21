@@ -1,0 +1,77 @@
+# Synthetic example AI subscriptions registry for AIWA AI Subscription Manager.
+# Copy to a private local file (e.g. ~/.config/aiwa/subscriptions.yaml) for your real plans.
+version: 1
+currency: USD
+subscriptions:
+  - id: codex-pro
+    name: Coding CLI Pro Plan
+    provider: codex
+    plan: Pro
+    category: llm-subscription
+    billing_cycle: monthly
+    cost: 20.00
+    currency: USD
+    status: active
+    renewal_date: 2026-12-26
+    notes: "Primary coding CLI plan — high local log usage"
+
+  - id: claude-ide
+    name: Frontier Assistant Pro
+    provider: claude
+    plan: Pro
+    category: llm-subscription
+    billing_cycle: monthly
+    cost: 20.00
+    currency: USD
+    status: active
+    renewal_date: 2026-12-31
+    lower_tier_cost: 0.00
+    notes: "Light usage this month — good candidate to evaluate downgrade"
+
+  - id: web-chat-only
+    name: Web-Only Research Assistant
+    provider: web-assistant
+    plan: Plus
+    category: llm-subscription
+    billing_cycle: monthly
+    cost: 20.00
+    currency: USD
+    status: active
+    renewal_date: 2027-01-12
+    has_local_logs: false
+    notes: "No local CLI logs available — stays honestly marked VERIFY"
+
+  - id: eu-cloud-tool
+    name: European Cloud Dev Tool
+    provider: eu-tool
+    plan: Starter
+    category: infrastructure
+    billing_cycle: monthly
+    cost: 12.00
+    currency: EUR
+    status: active
+    renewal_date: 2027-01-18
+    has_local_logs: false
+    notes: "Kept in EUR — AIWA never fabricates FX rates"
+
+  - id: local-ollama
+    name: Home Ollama Workstation ($0 marginal)
+    provider: ollama
+    plan: Local
+    category: local-hardware
+    billing_cycle: free
+    cost: 0.00
+    currency: USD
+    status: active
+    local_baseline_model: sample-fast-cloud
+    notes: "Avoided API cost benchmarked against explicit local_baseline_model"
+
+  - id: old-cancelled-sub
+    name: Cancelled Trial Plan
+    provider: legacy-trial
+    plan: Trial
+    category: llm-subscription
+    billing_cycle: monthly
+    cost: 30.00
+    currency: USD
+    status: cancelled

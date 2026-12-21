@@ -215,25 +215,28 @@
     {
       "id": "ai-subscription-manager",
       "name": "AI Subscription Manager",
-      "summary": "Priority #1 extension to FinOps Registry: local usage log scanning, SQLite time-series telemetry, renewal alerts, API-equivalent comparison, and tier recommendations.",
+      "summary": "Extends FinOps Registry with read-only local CLI log scanning, 0600 SQLite WAL telemetry, renewal alerts, pluggable quota snapshots, and honest Measured/Estimated/Unavailable ROI signals.",
       "user_problem": "Power users paying for 3-6 AI subscriptions have no clear view of actual utilization, renewal dates, or whether a plan is underused versus API or local models.",
-      "demonstrable_outcome": "Scan local CLI logs (Codex, Claude/ccusage, OpenCode, Kimi, Ollama) into a local 0600 SQLite DB and generate a clear measured-vs-estimated ROI report with renew/downgrade/cancel signals.",
-      "horizon": "coming_next",
-      "status": "planned_next",
-      "maturity": "design",
+      "demonstrable_outcome": "Run `sub_manager.py demo` (or scan your real Codex, Claude/ccusage, OpenCode, Kimi, and Ollama logs) into a 0600 SQLite DB for a 30-day measured-vs-estimated ROI report with renew/downgrade/cancel signals.",
+      "horizon": "available_today",
+      "status": "available",
+      "maturity": "beta",
       "running_in_founder_workspace": true,
-      "founder_notes": "Audited as ready for extraction from the founder's private local telemetry and TCO collectors (running every 15 minutes). Public v1 separates measured logs, API-equivalent estimates, and unavailable live quotas.",
+      "founder_notes": "Public v1 ships in `modules/finops-registry/sub_manager.py` with stdlib SQLite WAL, 6 collectors, renewal alerts, and strict Measured/Estimated/Unavailable provenance separation. Founder's workspace runs a 15-minute scheduled telemetry collector.",
       "founder_section_anchor": "founder-finops",
       "dependencies": ["aiwa-core", "finops-registry"],
-      "runtime_requirements": "Python 3.10+ stdlib (SQLite WAL included in stdlib)",
+      "runtime_requirements": "Python 3.9+ stdlib (SQLite WAL included in stdlib)",
       "infrastructure_requirements": "None (100% local read-only log scanning; optional quota JSON input)",
       "supported_platforms": ["macOS", "Linux", "Windows"],
-      "code_path": null,
-      "code_url": "https://github.com/lozhechkin/aiw/blob/main/docs/ROADMAP-MODULES.md#1-ai-subscription-manager-priority-1",
-      "docs_url": "https://github.com/lozhechkin/aiw/blob/main/docs/ROADMAP-MODULES.md#1-ai-subscription-manager-priority-1",
-      "discussions_url": "https://github.com/lozhechkin/aiw/discussions/categories/ideas",
-      "issues_url": "https://github.com/lozhechkin/aiw/issues/new?template=feature_request.yml&title=%5BRoadmap%5D+AI+Subscription+Manager",
-      "install_commands": [],
+      "code_path": "modules/finops-registry",
+      "code_url": "https://github.com/lozhechkin/aiw/blob/main/modules/finops-registry/sub_manager.py",
+      "docs_url": "https://github.com/lozhechkin/aiw/blob/main/modules/finops-registry/README.md",
+      "discussions_url": "https://github.com/lozhechkin/aiw/discussions/105",
+      "issues_url": "https://github.com/lozhechkin/aiw/issues/new?template=feature_request.yml&title=%5BModule%5D+AI+Subscription+Manager",
+      "install_commands": [
+        "python3 modules/finops-registry/sub_manager.py demo",
+        "python3 modules/finops-registry/sub_manager.py validate --subscriptions modules/finops-registry/examples/subscriptions.example.yaml --rates modules/finops-registry/examples/rates.example.yaml"
+      ],
       "last_verified": "2026-12-21"
     },
     {
@@ -255,7 +258,7 @@
       "code_path": null,
       "code_url": "https://github.com/lozhechkin/aiw/blob/main/docs/ROADMAP-MODULES.md#2-personal-ai-chief-of-staff",
       "docs_url": "https://github.com/lozhechkin/aiw/blob/main/docs/ROADMAP-MODULES.md#2-personal-ai-chief-of-staff",
-      "discussions_url": "https://github.com/lozhechkin/aiw/discussions/categories/ideas",
+      "discussions_url": "https://github.com/lozhechkin/aiw/discussions/105",
       "issues_url": "https://github.com/lozhechkin/aiw/issues/new?template=feature_request.yml&title=%5BRoadmap%5D+Personal+AI+Chief+of+Staff",
       "install_commands": [],
       "last_verified": "2026-12-21"
@@ -279,7 +282,7 @@
       "code_path": null,
       "code_url": "https://github.com/lozhechkin/aiw/blob/main/docs/ROADMAP-MODULES.md#3-voice-to-action",
       "docs_url": "https://github.com/lozhechkin/aiw/blob/main/docs/ROADMAP-MODULES.md#3-voice-to-action",
-      "discussions_url": "https://github.com/lozhechkin/aiw/discussions/categories/ideas",
+      "discussions_url": "https://github.com/lozhechkin/aiw/discussions/105",
       "issues_url": "https://github.com/lozhechkin/aiw/issues/new?template=feature_request.yml&title=%5BRoadmap%5D+Voice+to+Action",
       "install_commands": [],
       "last_verified": "2026-12-21"
@@ -303,7 +306,7 @@
       "code_path": null,
       "code_url": "https://github.com/lozhechkin/aiw/blob/main/docs/ROADMAP-MODULES.md#4-vault--secrets-guard-audit-bonus-candidate",
       "docs_url": "https://github.com/lozhechkin/aiw/blob/main/docs/ROADMAP-MODULES.md#4-vault--secrets-guard-audit-bonus-candidate",
-      "discussions_url": "https://github.com/lozhechkin/aiw/discussions/categories/ideas",
+      "discussions_url": "https://github.com/lozhechkin/aiw/discussions/105",
       "issues_url": "https://github.com/lozhechkin/aiw/issues/new?template=feature_request.yml&title=%5BRoadmap%5D+Vault+%26+Secrets+Guard",
       "install_commands": [],
       "last_verified": "2026-12-21"
@@ -327,7 +330,7 @@
       "code_path": null,
       "code_url": "https://github.com/lozhechkin/aiw/blob/main/docs/ROADMAP-MODULES.md#5-multi-agent-orchestrator",
       "docs_url": "https://github.com/lozhechkin/aiw/blob/main/docs/ROADMAP-MODULES.md#5-multi-agent-orchestrator",
-      "discussions_url": "https://github.com/lozhechkin/aiw/discussions/categories/ideas",
+      "discussions_url": "https://github.com/lozhechkin/aiw/discussions/105",
       "issues_url": "https://github.com/lozhechkin/aiw/issues/new?template=feature_request.yml&title=%5BRoadmap%5D+Multi-Agent+Orchestrator",
       "install_commands": [],
       "last_verified": "2026-12-21"
@@ -351,7 +354,7 @@
       "code_path": null,
       "code_url": "https://github.com/lozhechkin/aiw/blob/main/docs/ROADMAP-MODULES.md#6-autonomous-product-owner",
       "docs_url": "https://github.com/lozhechkin/aiw/blob/main/docs/ROADMAP-MODULES.md#6-autonomous-product-owner",
-      "discussions_url": "https://github.com/lozhechkin/aiw/discussions/categories/ideas",
+      "discussions_url": "https://github.com/lozhechkin/aiw/discussions/105",
       "issues_url": "https://github.com/lozhechkin/aiw/issues/new?template=feature_request.yml&title=%5BRoadmap%5D+Autonomous+Product+Owner",
       "install_commands": [],
       "last_verified": "2026-12-21"
@@ -375,7 +378,7 @@
       "code_path": null,
       "code_url": "https://github.com/lozhechkin/aiw/blob/main/docs/ROADMAP-MODULES.md#7-mission-control-local-panel",
       "docs_url": "https://github.com/lozhechkin/aiw/blob/main/docs/ROADMAP-MODULES.md#7-mission-control-local-panel",
-      "discussions_url": "https://github.com/lozhechkin/aiw/discussions/categories/ideas",
+      "discussions_url": "https://github.com/lozhechkin/aiw/discussions/105",
       "issues_url": "https://github.com/lozhechkin/aiw/issues/new?template=feature_request.yml&title=%5BRoadmap%5D+Mission+Control",
       "install_commands": [],
       "last_verified": "2026-12-21"
@@ -399,7 +402,7 @@
       "code_path": null,
       "code_url": "https://github.com/lozhechkin/aiw/blob/main/docs/ROADMAP-MODULES.md#8-dynamic-workflow-engine-concept--research",
       "docs_url": "https://github.com/lozhechkin/aiw/blob/main/docs/ROADMAP-MODULES.md#8-dynamic-workflow-engine-concept--research",
-      "discussions_url": "https://github.com/lozhechkin/aiw/discussions/categories/ideas",
+      "discussions_url": "https://github.com/lozhechkin/aiw/discussions/105",
       "issues_url": "https://github.com/lozhechkin/aiw/issues/new?template=feature_request.yml&title=%5BResearch%5D+Dynamic+Workflow+Engine",
       "install_commands": [],
       "last_verified": "2026-12-21"
@@ -429,12 +432,12 @@
     {
       "id": "ai-subscription-optimizer",
       "name": "AI Subscription Optimizer",
-      "status": "partial",
+      "status": "available",
       "setup_time": "5 min",
       "difficulty": "Beginner",
-      "modules": ["aiwa-core", "finops-registry", "llm-router"],
-      "upcoming_modules": ["ai-subscription-manager"],
-      "summary": "Validate source-cited pricing and TCO today; automatic local log scanning and ROI signals arrive in AI Subscription Manager."
+      "modules": ["aiwa-core", "finops-registry", "ai-subscription-manager", "llm-router"],
+      "upcoming_modules": [],
+      "summary": "Scan local CLI logs into a 0600 SQLite WAL DB, review renewal alerts and honest measured-vs-estimated ROI signals, and route routine tasks to $0 local models."
     },
     {
       "id": "personal-knowledge-workspace",
@@ -481,11 +484,11 @@
     {
       "id": "subscription-value",
       "title": "Get more value from my AI subscriptions",
-      "status": "partial",
+      "status": "available",
       "difficulty": "Beginner",
       "setup_time": "5 min",
-      "modules": ["aiwa-core", "finops-registry", "llm-router"],
-      "upcoming_modules": ["ai-subscription-manager"],
+      "modules": ["aiwa-core", "finops-registry", "ai-subscription-manager", "llm-router"],
+      "upcoming_modules": [],
       "preset_id": "ai-subscription-optimizer"
     },
     {

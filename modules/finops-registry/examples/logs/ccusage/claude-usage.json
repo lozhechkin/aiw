@@ -1,0 +1,30 @@
+{
+  "daily": [
+    {
+      "date": "2026-12-16",
+      "modelBreakdowns": [
+        {
+          "modelName": "claude-sonnet-4",
+          "inputTokens": 420000,
+          "outputTokens": 110000,
+          "cacheReadTokens": 180000,
+          "cacheCreationTokens": 40000,
+          "requests": 9
+        }
+      ]
+    },
+    {
+      "date": "2026-12-19",
+      "modelBreakdowns": [
+        {
+          "modelName": "claude-sonnet-4",
+          "inputTokens": 310000,
+          "outputTokens": 90000,
+          "cacheReadTokens": 120000,
+          "cacheCreationTokens": 20000,
+          "requests": 6
+        }
+      ]
+    }
+  ]
+}
