@@ -1,0 +1,36 @@
+{
+  "messages": [
+    {
+      "thread_id": "thr-01",
+      "direction": "inbound",
+      "replied": false,
+      "sender": "alex@partner.example.invalid",
+      "counterparty": "alex@partner.example.invalid",
+      "project": "design-launch",
+      "subject": "Design Sync — API contract questions",
+      "timestamp": "2026-12-18T14:00:00Z",
+      "snippet": "Could you please confirm if the JSON schema for v1 is frozen before our 10:00 sync?"
+    },
+    {
+      "thread_id": "thr-02",
+      "direction": "outbound",
+      "replied": false,
+      "sender": "owner@example.invalid",
+      "counterparty": "maria@vendor.example.invalid",
+      "project": "design-launch",
+      "subject": "Follow-up on security checklist",
+      "timestamp": "2026-12-18T09:00:00Z",
+      "snippet": "I'll send the updated architecture checklist by Tuesday — please let me know if legal needs anything else."
+    },
+    {
+      "thread_id": "thr-03",
+      "direction": "inbound",
+      "replied": false,
+      "sender": "noreply@newsletter.example.invalid",
+      "counterparty": "noreply@newsletter.example.invalid",
+      "subject": "Weekly Tech Digest",
+      "timestamp": "2026-12-17T08:00:00Z",
+      "snippet": "Unsubscribe at any time."
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "events": [
+    {
+      "title": "Design Launch Sync",
+      "start": "2026-12-21T10:00:00Z",
+      "project": "design-launch",
+      "attendees": ["alex@partner.example.invalid", "maria@vendor.example.invalid"]
+    }
+  ]
+}

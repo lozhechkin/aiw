@@ -242,25 +242,27 @@
     {
       "id": "personal-chief-of-staff",
       "name": "Personal AI Chief of Staff",
-      "summary": "Portable Personal GTD buckets, Commitments Radar (unanswered messages & promises), and Meeting Briefs with draft-first adapters and synthetic offline demo mode.",
+      "summary": "Portable Personal GTD over AIWA `TASKS.md` (0600 SQLite WAL), bilingual Commitments Radar (draft-first), and Pre-Meeting 1-Pagers with fail-closed wiki context and synthetic offline demo.",
       "user_problem": "Commitments, expected replies, and meeting preparation get buried across email, calendars, and project docs.",
-      "demonstrable_outcome": "Run a 1-screen morning brief and pre-meeting brief from normalized local JSON (or pluggable mail/calendar adapters) with draft-only reply suggestions.",
-      "horizon": "coming_next",
-      "status": "planned_next",
-      "maturity": "design",
+      "demonstrable_outcome": "Run `chief_of_staff.py demo` (or feed normalized mail/calendar JSON + your AIWA workspace) for a 1-screen morning brief and pre-meeting 1-pager with draft-only reply suggestions.",
+      "horizon": "available_today",
+      "status": "available",
+      "maturity": "beta",
       "running_in_founder_workspace": true,
-      "founder_notes": "Private counterparts for daily GTD briefs, unanswered-message radar, weekly digests, and pre-meeting briefs run daily and weekly in the founder's workspace. Public release replaces internal task tables with standard `TASKS.md` and pluggable JSON adapters.",
+      "founder_notes": "Public v1 (Beta) ships in `modules/personal-chief-of-staff/chief_of_staff.py` using standard `TASKS.md` and pluggable mail/calendar JSON adapters. Founder's workspace runs daily/weekly scheduled briefs.",
       "founder_section_anchor": "founder-chief-of-staff",
       "dependencies": ["aiwa-core"],
-      "runtime_requirements": "Python 3.10+ stdlib (SQLite WAL)",
+      "runtime_requirements": "Python 3.9+ stdlib (SQLite WAL included in stdlib)",
       "infrastructure_requirements": "Local files + optional mail/calendar JSON export adapters",
       "supported_platforms": ["macOS", "Linux", "Windows"],
-      "code_path": null,
-      "code_url": "https://github.com/lozhechkin/aiw/blob/main/docs/ROADMAP-MODULES.md#2-personal-ai-chief-of-staff",
-      "docs_url": "https://github.com/lozhechkin/aiw/blob/main/docs/ROADMAP-MODULES.md#2-personal-ai-chief-of-staff",
+      "code_path": "modules/personal-chief-of-staff",
+      "code_url": "https://github.com/lozhechkin/aiw/tree/main/modules/personal-chief-of-staff",
+      "docs_url": "https://github.com/lozhechkin/aiw/blob/main/modules/personal-chief-of-staff/README.md",
       "discussions_url": "https://github.com/lozhechkin/aiw/discussions/105",
-      "issues_url": "https://github.com/lozhechkin/aiw/issues/new?template=feature_request.yml&title=%5BRoadmap%5D+Personal+AI+Chief+of+Staff",
-      "install_commands": [],
+      "issues_url": "https://github.com/lozhechkin/aiw/issues/new?template=feature_request.yml&title=%5BModule%5D+Personal+AI+Chief+of+Staff",
+      "install_commands": [
+        "python3 modules/personal-chief-of-staff/chief_of_staff.py demo"
+      ],
       "last_verified": "2026-12-21"
     },
     {
@@ -457,9 +459,9 @@
       "status": "partial",
       "setup_time": "10 min",
       "difficulty": "Intermediate",
-      "modules": ["aiwa-core", "telegram-inbox-worker", "sync-and-factory"],
-      "upcoming_modules": ["personal-chief-of-staff", "voice-to-action"],
-      "summary": "Capture phone notes, mobile status cards, safe sync recipes, and voice handoffs today; daily GTD briefs, Commitments Radar, and Meeting Briefs are coming next."
+      "modules": ["aiwa-core", "personal-chief-of-staff", "telegram-inbox-worker", "sync-and-factory"],
+      "upcoming_modules": ["voice-to-action"],
+      "summary": "Daily GTD morning briefs, Commitments Radar, pre-meeting 1-pagers, mobile status cards, and Telegram inbox capture today; Voice to Action arrives next."
     },
     {
       "id": "ai-software-factory",
@@ -546,12 +548,12 @@
     {
       "id": "meetings-commitments",
       "title": "Stay on top of meetings, commitments and follow-ups",
-      "status": "coming_next",
+      "status": "available",
       "difficulty": "Intermediate",
-      "setup_time": "Coming next",
-      "modules": ["aiwa-core"],
-      "upcoming_modules": ["personal-chief-of-staff"],
-      "preset_id": "portable-ai-memory"
+      "setup_time": "5 min",
+      "modules": ["aiwa-core", "personal-chief-of-staff"],
+      "upcoming_modules": [],
+      "preset_id": "personal-productivity-assistant"
     }
   ],
   "community_module_contract": {

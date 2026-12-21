@@ -4,7 +4,7 @@ AIWA follows an **Arduino-style modular architecture**: start in 2 minutes with 
 
 The machine-readable source of truth for all modules, starter presets, user scenarios, and horizons is [`catalog/modules.json`](../catalog/modules.json) (checked in CI by [`tests/test_modules_catalog.py`](../tests/test_modules_catalog.py)).
 
-## Available Today (9 Components: Core + 8 DIY Modules)
+## Available Today (10 Components: Core + 9 DIY Modules)
 
 | Module | Directory | What it solves | Runtime stack | Founder's workspace |
 | --- | --- | --- | --- | --- |
@@ -14,6 +14,7 @@ The machine-readable source of truth for all modules, starter presets, user scen
 | **AI Subscription Manager (Beta)** | [`modules/finops-registry/sub_manager.py`](finops-registry/README.md) | Local CLI log scanning (6 collectors), `0600` SQLite WAL telemetry, renewal alerts & Measured/Estimated/Unavailable ROI signals | Pure Python 3.9+ stdlib + SQLite | Running daily (15m timer) |
 | **Second Brain Wiki** | [`modules/second-brain-wiki/`](second-brain-wiki/README.md) | Three-layer Markdown knowledge base (`raw/`, `atoms/`, `wiki/`), backlinks, linter, and privacy-filtered agent slices | Pure Python 3.9+ stdlib | Running |
 | **Vault & Secrets Guard (Beta)** | [`modules/vault-and-secrets-guard/`](vault-and-secrets-guard/README.md) | Read-only host `.env`/Git secrets auditor, fail-closed sanitized search staging & zero-custom-crypto `age` vault | Pure Python 3.9+ stdlib (+ optional `age`) | Running |
+| **Personal AI Chief of Staff (Beta)** | [`modules/personal-chief-of-staff/`](personal-chief-of-staff/README.md) | GTD over `TASKS.md`, bilingual Commitments Radar (draft-first) & Pre-Meeting 1-Pagers with offline demo | Pure Python 3.9+ stdlib + SQLite | Running daily/weekly |
 | **Telegram Inbox Worker** | [`modules/telegram-inbox-worker/`](telegram-inbox-worker/README.md) | Capture private Telegram text, optional Whisper voice notes, and tasks into `00 Inbox` with secret scrubbing | Cloudflare Workers Free | Running (extended) |
 | **GitHub MCP Proxy** | [`modules/github-mcp-proxy/`](github-mcp-proxy/README.md) | Scoped OAuth 2.1 + PKCE branch/PR proxy blocking direct pushes to `main`, merges, and deletions | Cloudflare Workers Free | Running |
 | **Sync Recipes & Software Factory** | [`modules/sync-and-factory/`](sync-and-factory/README.md) | Multi-device sync recipes (Drive, Syncthing, iCloud, Obsidian + Working Copy) + portable `aiwa-build` skill | Markdown + `SKILL.md` | Running |
@@ -22,7 +23,7 @@ The machine-readable source of truth for all modules, starter presets, user scen
 
 See [`docs/ROADMAP-MODULES.md`](../docs/ROADMAP-MODULES.md), [Discussions #105](https://github.com/lozhechkin/aiw/discussions/105), and [`https://aiwa.build/#roadmap`](https://aiwa.build/#roadmap) for detailed extraction plans, community voting, and honest maturity statuses:
 
-- **Coming next:** `Personal AI Chief of Staff`, `Voice to Action` *(both backed by working counterparts running in the founder's workspace)*.
+- **Coming next:** `Voice to Action` *(backed by a working counterpart running in the founder's workspace)*.
 - **On the horizon:** `Multi-Agent Orchestrator`, `Autonomous Product Owner`, `Mission Control (Local Panel)` *(running in founder's workspace)*, and `Dynamic Workflow Engine` *(Concept / Research)*.
 
 ## Module Design Contract (Including Future Community Modules)
