@@ -1,0 +1,7 @@
+Task: For project demo, add circuit-breaker unit tests for src/router.py before cutting the beta tag.
+Decision: For project demo, we decided to keep the configuration schema strictly stdlib-only in PROJECT.md.
+Task: For project demo, refactor retry timeouts inside src/legacy_v1.py to use exponential backoff.
+Task: For project demo, write onboarding checklist for new contributors in README.md.
+Fork: For project demo, should we store local embeddings in SQLite WAL or plain JSONL files?
+Remember to buy domain example-demo.dev and update billing card before public launch.
+Open question: Does the mobile client need offline audio buffering for 20-minute walks?
