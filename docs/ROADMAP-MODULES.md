@@ -70,8 +70,9 @@ A developer paying for 3 AI subscriptions runs `scan` on local CLI session logs 
 
 ---
 
-### 2. Personal AI Chief of Staff
+### 2. Personal AI Chief of Staff *(SHIPPED v1 Beta)*
 
+**Status:** **Available today (Beta)** in [`modules/personal-chief-of-staff/chief_of_staff.py`](../modules/personal-chief-of-staff/chief_of_staff.py) (reproducible offline demo: `python3 modules/personal-chief-of-staff/chief_of_staff.py demo`).
 **Founder runtime status:** Running in the founder's workspace (daily morning GTD brief, daily Commitments Radar refresh, weekly executive digest, pre-meeting brief).
 
 - **First useful v1 scope:**
