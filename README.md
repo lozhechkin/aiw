@@ -9,75 +9,60 @@
 </p>
 
 <p align="center">
-  <code>/\\\/\//\</code> · <a href="https://aiwa.build"><strong>aiwa.build</strong></a> · <a href="https://aiwa.build/#demos">Video Demos</a> · <a href="https://aiwa.build/#lego">Lego Builder</a> · <a href="https://github.com/lozhechkin/aiw/discussions">Discussions</a> · <a href="https://github.com/lozhechkin/aiw/issues/new/choose">Feature Requests</a>
+  <code>/\\\/\//\</code> · <a href="https://aiwa.build"><strong>aiwa.build</strong></a> · <a href="https://aiwa.build/#scenarios">What You Can Build</a> · <a href="https://aiwa.build/#lego">Stack Builder</a> · <a href="https://aiwa.build/#roadmap">Roadmap</a> · <a href="https://aiwa.build/founder/">Founder's OS</a> · <a href="https://github.com/lozhechkin/aiw/discussions">Discussions</a>
 </p>
 
-# AIWA — Own Your AI Memory. Swap Any Model.
+# AIWA — Build Your Own AI Workspace. Start With One Problem Today.
 
-**AIWA** (*Artificial Intelligence Workspace Assistant*, named after **quince** — *айва / Cydonia*) is a free, MIT-licensed, zero-dependency workspace CLI and modular DIY toolkit for people who work with AI every day and refuse to lock their memory inside one vendor's chat window.
+**Own your AI memory. Swap any model.**
 
-Store your project briefs, decisions, tasks, skills, and verified handoffs in plain **Markdown** and **Git** on your own disk or cloud drive. Plug in **any LLM or coding agent** — Claude / Claude Code, ChatGPT / Codex CLI, Gemini / Antigravity, DeepSeek, Mistral, Grok, Qwen, Kimi, GLM / Z.ai, Perplexity, Cursor, Windsurf, Cline, Roo Code, OpenCode, Aider, OpenRouter, AWS Bedrock, Vertex AI, Azure OpenAI, or `$0` local Ollama / llama.cpp / LM Studio / vLLM / MLX — and wire up **any future provider** via `AGENTS.md` or 5 lines of YAML in `modules/llm-router/llm-pool.yaml` with zero core code changes.
+**AIWA** (*Artificial Intelligence Workspace Assistant*, named after **quince** — *айва / Cydonia*) is a free, MIT-licensed, Arduino-style open-source toolkit for building your own personal AI workspace on top of plain **Markdown** and **Git** — with zero external dependencies in the core CLI and zero vendor lock-in.
+
+- **Start in 2 minutes** with the problem you have today: structured cross-model handoffs (`aiwa close` → `HANDOFF.md` → `aiwa start`) across Claude, Codex, ChatGPT, Gemini, Cursor, and `$0` local Ollama.
+- **Grow only as you need:** snap on independent opt-in modules for local LLM routing, AI subscription & TCO tracking, a Second Brain Wiki, mobile/voice capture, scoped GitHub MCP access, and software-factory discipline.
+- **Honest separation of layers:** AIWA Core stays a single zero-dependency Python 3.9+ stdlib CLI. Everything else is optional and documented in the machine-readable [`catalog/modules.json`](catalog/modules.json).
 
 ## Works with any LLM provider (present or future)
 
-AIWA is strictly provider-agnostic: nothing in the core CLI is hardcoded to a single vendor.
+AIWA is strictly provider-agnostic — nothing in Core is hardcoded to a single vendor:
 - **Frontier & Cloud:** Claude / Claude Code, ChatGPT / Codex CLI, Gemini / Antigravity, Grok, Perplexity
 - **Open-Weight, Global APIs & Gateways:** DeepSeek, Mistral, Qwen, Kimi, GLM / Z.ai, OpenRouter, AWS Bedrock, Google Vertex AI, Azure OpenAI
 - **Agentic IDEs & CLIs:** Cursor, Windsurf, Cline, Roo Code, OpenCode, Aider
 - **`$0` Local & Self-Hosted:** Ollama, llama.cpp, LM Studio, vLLM, MLX
-- **Bring any new provider:** any assistant that reads Markdown/Git works out of the box via `AGENTS.md`; any OpenAI-compatible API, local server, or CLI lane plugs into `modules/llm-router/llm-pool.yaml` in ~5 lines without touching core code.
+- **Bring any new provider:** any assistant that reads Markdown/Git works on day one via `AGENTS.md` + `HANDOFF.md`; any OpenAI-compatible API, local server, or CLI lane plugs into `modules/llm-router/llm-pool.yaml` in ~5 lines.
 
 ## 60-second local quick start (no cloud accounts required)
 
 Requires only **Python 3.9+** and **Git** (pure standard library — zero external Python dependencies).
 
 ```bash
-# 1. Run directly from a clone (or install the `aiwa` console script with: python3 -m pip install --no-deps .)
+# 1. Run directly from a clone (or install `aiwa` via: python3 -m pip install --no-deps .)
 python3 aiworkspace.py setup ~/AIWorkspace-demo demo
 
-# 2. Record a verified handoff from your first AI session (or terminal)
+# 2. End a work block in Model A (records structured TASKS.md + HANDOFF.md)
 python3 aiworkspace.py close ~/AIWorkspace-demo demo \
-  --task "Draft launch checklist" \
-  --task-owner "me" \
-  --task-status "Done" \
-  --result "Checklist drafted and reviewed" \
+  --result "API spec drafted and reviewed" \
   --evidence "10 Projects/demo/TASKS.md" \
-  --next-action "Open a second model and verify the checklist"
+  --next-action "Implement tests in Codex, Gemini, or local Ollama"
 
-# 3. Pick up from the exact same state in any other chat, model, or device
+# 3. Pick up from the exact verified state in any other model or device
 python3 aiworkspace.py start ~/AIWorkspace-demo demo
 python3 aiworkspace.py check ~/AIWorkspace-demo
 ```
 
-## Why AIWA
+> **Honest note on handoffs:** AIWA does not magically copy hidden vendor chat logs across providers. Instead, `aiwa close` records a concise, diffable, evidence-backed checkpoint (`PROJECT.md`, `TASKS.md`, `HANDOFF.md`) so the next model starts with verified facts, decisions, and the exact next action.
 
-1. **Anti-Lock-in by design:** Your memory lives in plain Markdown and your own Git repositories. If a provider bans your account, cuts quotas, or falls behind, you open the same folder in another client and keep moving.
-2. **Models as swappable engines:** Start a task in one assistant, finish with `aiwa-close` (or `aiwa close`), and resume from the exact verified state in another assistant with `aiwa-start`.
-3. **FinOps & local-first routing:** Classify projects by data sensitivity (`public`, `personal`, `confidential`, `secret`) and route routine or sensitive work to `$0` local models while saving frontier models for hard reasoning and review.
-4. **Multi-device continuity:** Sync documents via Google Drive, Syncthing, iCloud, Dropbox, or Git/Obsidian while keeping Git checkouts isolated outside synced folders (`discover-sync`, phone-friendly `status-card`, voice handoffs).
-5. **Opt-in autonomy:** Start with a local CLI and zero servers. Add event-driven or scheduled modules (Telegram inbox worker, scoped GitHub MCP proxy, scheduled status reports) only when you need them.
-6. **Software factory discipline:** Turn ad-hoc AI prompting into repeatable branch → PR → test → review → preview-before-production workflows (`deploy-preview`, `deploy-promote`).
-7. **Auditability and guardrails:** Read-only validation by default (`check`, `doctor --hints`), `--dry-run` previews, SHA-256 build/bundle verification, revision guards for Docs, and secret scanning.
-8. **True MIT Open Source (DIY / Lego):** Zero telemetry, zero vendor lock-in, zero mandatory cloud backend. Take just the core CLI or snap on only the modules you want.
+## Modular Toolkit & Public Roadmap
 
-## Modular DIY architecture ("Lego" modules)
-
-AIWA Core (`aiwa` CLI) ships everything needed for portable workspaces, tasks, handoffs, portable `SKILL.md` bundles, static-site deploy gates, and signed releases. Optional capabilities live as standalone modules in [`modules/`](modules/README.md) so you can adopt them piece by piece:
-
-- **Core CLI (`aiwa`):** 49 read-only and guarded commands in pure Python 3.9+ stdlib ([CLI reference](docs/CLI-REFERENCE.md)).
-- **Optional modules ([`modules/README.md`](modules/README.md)):**
-  - `llm-router` — dynamic multi-provider + `$0` local Ollama routing with quota fuses and sensitivity gates
-  - `finops-registry` — auditable pricing/limit registry validator and TCO templates
-  - `second-brain-wiki` — personal Markdown knowledge base (`raw/`, `atoms/`, `wiki/`) and safe agent context slicing
-  - `telegram-inbox-worker` — Cloudflare Worker for text & voice capture into `00 Inbox`
-  - `github-mcp-proxy` — OAuth 2.1 + PKCE scoped branch/PR MCP proxy for GitHub
-  - `sync-and-factory` — multi-host sync recipes (Drive, Syncthing, iCloud, Obsidian + Working Copy) and portable software-factory skills
+| Horizon | Components | Details |
+| --- | --- | --- |
+| **Available today** | **AIWA Core** + 6 DIY modules (`llm-router`, `finops-registry`, `second-brain-wiki`, `telegram-inbox-worker`, `github-mcp-proxy`, `sync-and-factory`) | [Modules catalog](modules/README.md) · [`catalog/modules.json`](catalog/modules.json) |
+| **Coming next** | **AI Subscription Manager** (#1 priority), **Personal AI Chief of Staff**, **Voice to Action**, **Vault & Secrets Guard** *(running in founder's workspace)* | [Extraction backlog](docs/ROADMAP-MODULES.md) |
+| **On the horizon** | **Multi-Agent Orchestrator**, **Autonomous Product Owner**, **Mission Control (Local Panel)** *(running in founder's workspace)*, **Dynamic Workflow Engine** *(concept / research)* | [Extraction backlog](docs/ROADMAP-MODULES.md) · [Founder's OS walkthrough](https://aiwa.build/founder/) |
 
 ## Quick start with Drive and GitHub
 
-Clone this repository and run the commands from its root. You need Python 3.9+, Git, a locally accessible folder managed by Google Drive for desktop, and access to a GitHub repository. Use a repository with an initial commit, such as a test repository initialized with a README.
-
-Replace the three example values before running these commands. The workspace folder and the clone destination should be new, with existing parent directories. Choose a clone destination outside all synced folders.
+Clone this repository and run the commands from its root. You need Python 3.9+, Git, a locally accessible synced folder (Google Drive, Syncthing, iCloud, or Dropbox), and access to a GitHub repository. Keep Git checkouts strictly outside all synced folders.
 
 ```bash
 workspace="$HOME/path/to/synced-drive/AIWorkspace"
@@ -90,39 +75,34 @@ python3 aiworkspace.py setup "$workspace" demo --github "$repository" --checkout
 python3 aiworkspace.py check "$workspace"
 ```
 
-Open the workspace in Drive to verify synchronization. Then follow the [Drive and GitHub walkthrough](docs/QUICKSTART.md) to create a test change and continue it in a second chat.
-
-For a clean installation on a new computer, account, or assistant, use the [external acceptance checklist](docs/EXTERNAL-ACCEPTANCE.md).
+Then follow the [Drive and GitHub walkthrough](docs/QUICKSTART.md) or the [external acceptance checklist](docs/EXTERNAL-ACCEPTANCE.md).
 
 ## Working in a chat
 
-Give your assistant the workspace's `AGENTS.md` and your project folder. Use `aiwa-start` to pick up the last task or `aiwa-close` to verify the result and save a handoff. In Russian, you can say «Айва, закрыть» or type `айва-закрыть`. The earlier `aiw-close` spelling works in the same instructions. If you already have a workspace, you can add the [session commands](templates/AGENTS.md#session-commands) to your existing `AGENTS.md`. For client-specific setup (`CLAUDE.md`, full-path prompts, read-only connectors, multi-project selection, and local checkout lookup), see [assistants and connectors](docs/ASSISTANTS.md).
+Point any AI assistant at your workspace's `AGENTS.md` and project folder. Use `aiwa-start` to load the verified state or `aiwa-close` to check evidence and save a structured handoff (in Russian: «Айва, старт» / «Айва, закрыть»). See [assistants and connectors](docs/ASSISTANTS.md) for client-specific setup (`CLAUDE.md`, connectors, multi-project selection).
 
 ## What AIWA Core does
 
 - Creates a portable workspace with structured project briefs, tasks, handoffs, and assistant rules (`AGENTS.md`, optional `CLAUDE.md`).
 - Links projects to GitHub repositories and clones them strictly outside synced folders.
-- Diagnoses layout, sync roots, checkouts, and deployment state without mutating files (`doctor --json --hints`, `check`, `discover-sync`).
+- Diagnoses layout, sync roots, checkouts, and deployment state read-only (`doctor --json --hints`, `check`, `discover-sync`).
 - Packages, checksum-verifies, installs, and mirrors portable `SKILL.md` bundles across assistants (`skills-bundle`, `skills-install`, `skills-verify`, `skills-mirror`).
 - Gates static-site production switches on byte-verified preview digests (`deploy-preview`, `deploy-promote`, `deploy-status`).
-- Optionally reads/appends native Google Docs with revision guards and inspects cross-repository GitHub PR queues and inter-assistant handoff receipts.
-
-See [integrations](docs/INTEGRATIONS.md) for optional native Docs and PR reporting, [scheduled reports](docs/SCHEDULED-REPORTS.md) for opt-in local status reporting and how to stop it, and [static-site deploy](docs/STATIC-DEPLOY.md) for opt-in preview-before-production static hosting gates.
-
-A local-only pilot remains available. Choose a local root and omit `--github` and `--checkout`. Rerunning `setup` preserves existing project files. To link a local project to GitHub later, rerun `setup` with `--github`. With `--checkout`, an existing checkout must have a commit, the expected Git root, and the original origin URL. Warnings alone in `doctor` leave the exit code at 0; a failed diagnostic returns 1.
+- Records durable voice handoffs (`voice-handoff`, `voice-lookup`), phone-friendly status cards (`status-card`, `status-index`), and read-only cross-repo PR queues (`pr-queue`, `inbox-*`).
 
 ## Package install and reference documentation
 
-AIWA can be run directly with `python3 aiworkspace.py ...` or installed locally as the `aiwa` console command (`python3 -m pip install --no-deps .` from a verified checkout, or `python3 -m pip install --no-index --find-links <dist-dir> aiwa` after running `release-verify`).
+Run directly via `python3 aiworkspace.py ...` or install the `aiwa` CLI locally (`python3 -m pip install --no-deps .`, or verify signed release archives with `release-verify`).
 
-- [Modules catalog](modules/README.md) · [CLI reference](docs/CLI-REFERENCE.md) · [Frozen v1 schemas](docs/SCHEMAS-V1.md) · [Signed release distribution](docs/RELEASE-DISTRIBUTION.md)
+- [Modules catalog](modules/README.md) · [Machine-readable catalog](catalog/modules.json) · [Module extraction roadmap](docs/ROADMAP-MODULES.md)
+- [CLI reference (49 commands)](docs/CLI-REFERENCE.md) · [Frozen v1 schemas](docs/SCHEMAS-V1.md) · [Signed release distribution](docs/RELEASE-DISTRIBUTION.md)
 - [Portable skills bundles](docs/SKILLS-BUNDLE.md) · [Multi-host sync discovery](docs/MULTI-HOST-SYNC.md) · [Status cards](docs/STATUS-CARDS.md) · [Voice handoffs](docs/VOICE-HANDOFF.md)
-- [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Release notes](CHANGELOG.md)
+- [Architecture](docs/ARCHITECTURE.md) · [Core v0.1–v1.0 history](docs/ROADMAP.md) · [Release notes](CHANGELOG.md)
 
 ## Community & feedback
 
-- **Ideas, Q&A & Show Your Stack:** [GitHub Discussions](https://github.com/lozhechkin/aiw/discussions)
+- **Ideas, Module Voting & Show Your Stack:** [GitHub Discussions](https://github.com/lozhechkin/aiw/discussions)
 - **Feature requests & bug reports:** [Structured Issue templates](https://github.com/lozhechkin/aiw/issues/new/choose)
-- **Website, trailer & interactive Lego builder:** [https://aiwa.build](https://aiwa.build) ([Community & feedback](https://aiwa.build/#community))
+- **Website, interactive scenarios & stack builder:** [https://aiwa.build](https://aiwa.build) (`https://aiwa.build/llms.txt` for AI agents)
 
 Released under the [MIT License](LICENSE), covering the code, documentation, and templates in this release.
