@@ -27,7 +27,7 @@
       "name": "AIWA Core",
       "summary": "Zero-dependency Python CLI and plain Markdown + Git protocol for portable project memory, tasks, and cross-model handoffs.",
       "user_problem": "Project context, decisions, and next steps stay trapped inside one vendor's chat window and break whenever you hit a quota cap or switch models.",
-      "demonstrable_outcome": "Initialize a portable workspace in 60 seconds, save a verified HANDOFF.md with `aiwa close`, and resume in any other LLM with `aiwa start`.",
+      "demonstrable_outcome": "Initialize a portable workspace in 2 minutes, save a verified HANDOFF.md with `aiwa close`, and resume in any other LLM with `aiwa start`.",
       "horizon": "available_today",
       "status": "available",
       "maturity": "ga",
@@ -61,7 +61,7 @@
       "status": "available",
       "maturity": "ga",
       "running_in_founder_workspace": true,
-      "founder_notes": "Public module provides the declarative stdlib planner (`llm_router.py`). Founder's workspace also runs a live OpenAI-compatible local gateway (`aiwa-llm-gateway`) over multiple local Apple Silicon nodes.",
+      "founder_notes": "Public module provides the declarative stdlib routing planner (`llm_router.py`). Founder's workspace also runs a live OpenAI-compatible local gateway across multiple local Apple Silicon nodes.",
       "founder_section_anchor": "founder-local-llm",
       "dependencies": ["aiwa-core"],
       "runtime_requirements": "Python 3.9+ stdlib (optional Ollama / llama.cpp / vLLM node)",
@@ -222,7 +222,7 @@
       "status": "planned_next",
       "maturity": "design",
       "running_in_founder_workspace": true,
-      "founder_notes": "Audited as ready for extraction from private `aiwa-tco`, `aiwa-tco-collect`, and `aiwa-telemetry-collect` (15-minute systemd timer active in founder's workspace). Public v1 separates measured logs, API-equivalent estimates, and unavailable live quotas.",
+      "founder_notes": "Audited as ready for extraction from the founder's private local telemetry and TCO collectors (running every 15 minutes). Public v1 separates measured logs, API-equivalent estimates, and unavailable live quotas.",
       "founder_section_anchor": "founder-finops",
       "dependencies": ["aiwa-core", "finops-registry"],
       "runtime_requirements": "Python 3.10+ stdlib (SQLite WAL included in stdlib)",
@@ -246,7 +246,7 @@
       "status": "planned_next",
       "maturity": "design",
       "running_in_founder_workspace": true,
-      "founder_notes": "Private counterparts (`aiwa-gtd-brief`, `aiwa-radar-refresh`, `aiwa-weekly-digest`, `aiwa-meeting-brief`) run daily/weekly in founder's workspace. Public release replaces internal task tables with standard `TASKS.md` and pluggable JSON adapters.",
+      "founder_notes": "Private counterparts for daily GTD briefs, unanswered-message radar, weekly digests, and pre-meeting briefs run daily and weekly in the founder's workspace. Public release replaces internal task tables with standard `TASKS.md` and pluggable JSON adapters.",
       "founder_section_anchor": "founder-chief-of-staff",
       "dependencies": ["aiwa-core"],
       "runtime_requirements": "Python 3.10+ stdlib (SQLite WAL)",
@@ -270,7 +270,7 @@
       "status": "planned_next",
       "maturity": "design",
       "running_in_founder_workspace": true,
-      "founder_notes": "Builds on existing public `aiwa voice-handoff` / `voice-lookup` and extracts the portable intake, fact-check, and digest engine from private WP64 Voice-to-PO.",
+      "founder_notes": "Builds on existing public `aiwa voice-handoff` / `voice-lookup` and extracts the portable intake, read-only fact-check, and follow-up digest pipeline from the founder's private Voice-to-PO workflow.",
       "founder_section_anchor": "founder-mobile-voice",
       "dependencies": ["aiwa-core"],
       "runtime_requirements": "Python 3.10+ stdlib (optional local Whisper STT CLI)",
@@ -294,10 +294,10 @@
       "status": "planned_next",
       "maturity": "design",
       "running_in_founder_workspace": true,
-      "founder_notes": "Audited as 100% generic stdlib + `age` in private `aiwa_vault`, `aiwa_secrets_audit`, and `qmd-sync` — zero dependency on personal infrastructure.",
+      "founder_notes": "Audited as 100% generic stdlib + age encryption (encrypted vault, read-only host secrets auditor, and sanitized search staging) with zero dependency on personal infrastructure.",
       "founder_section_anchor": "founder-security",
       "dependencies": ["aiwa-core"],
-      "runtime_requirements": "Python 3.10+ stdlib (optional `age` binary for encrypted vault)",
+      "runtime_requirements": "Python 3.10+ stdlib (optional age binary for encrypted vault)",
       "infrastructure_requirements": "Local machine only",
       "supported_platforms": ["macOS", "Linux"],
       "code_path": null,
@@ -318,7 +318,7 @@
       "status": "planned_horizon",
       "maturity": "design",
       "running_in_founder_workspace": true,
-      "founder_notes": "Private `aiwa-worker` and `aiwa-dispatch` run isolated worktree workers across multiple harnesses. Public v1 will start local-first with generic host/harness configs.",
+      "founder_notes": "Private isolated-worktree workers and dispatch orchestration run across multiple agent harnesses in the founder's workspace. Public v1 will start local-first with generic host/harness configs.",
       "founder_section_anchor": "founder-software-factory",
       "dependencies": ["aiwa-core", "llm-router"],
       "runtime_requirements": "Python 3.10+ stdlib, Git, user-installed agent CLIs",
@@ -342,7 +342,7 @@
       "status": "planned_horizon",
       "maturity": "design",
       "running_in_founder_workspace": true,
-      "founder_notes": "PO Charters and weekly round-robin scouting (`aiwa-po-scout`) run in the founder's workspace. Public release will package the portable contract and provider-neutral PO loop.",
+      "founder_notes": "PO Charters and weekly round-robin market scouting run in the founder's workspace. Public release will package the portable contract and provider-neutral PO loop.",
       "founder_section_anchor": "founder-autonomous-po",
       "dependencies": ["aiwa-core", "multi-agent-orchestrator"],
       "runtime_requirements": "Python 3.10+ stdlib",
@@ -366,7 +366,7 @@
       "status": "planned_horizon",
       "maturity": "design",
       "running_in_founder_workspace": true,
-      "founder_notes": "Founder's workspace runs a full private Mission Control (`aiwa-panel` + `aiwa-web-term`). The public edition will be a clean, localhost-only modular panel with no cloud VM assumptions.",
+      "founder_notes": "Founder's workspace runs a full private web Mission Control panel and browser terminal cockpit. The public edition will be a clean, localhost-only modular panel with no cloud VM assumptions.",
       "founder_section_anchor": "founder-mission-control",
       "dependencies": ["aiwa-core", "ai-subscription-manager"],
       "runtime_requirements": "Python 3.10+ stdlib HTTP server + static vanilla JS/CSS",
@@ -452,19 +452,19 @@
       "status": "partial",
       "setup_time": "10 min",
       "difficulty": "Intermediate",
-      "modules": ["aiwa-core", "telegram-inbox-worker"],
+      "modules": ["aiwa-core", "telegram-inbox-worker", "sync-and-factory"],
       "upcoming_modules": ["personal-chief-of-staff", "voice-to-action"],
-      "summary": "Capture phone notes and voice handoffs today; daily GTD briefs, Commitments Radar, and Meeting Briefs are coming next."
+      "summary": "Capture phone notes, mobile status cards, safe sync recipes, and voice handoffs today; daily GTD briefs, Commitments Radar, and Meeting Briefs are coming next."
     },
     {
       "id": "ai-software-factory",
       "name": "AI Software Factory",
-      "status": "available",
+      "status": "partial",
       "setup_time": "10 min",
       "difficulty": "Advanced",
       "modules": ["aiwa-core", "github-mcp-proxy", "sync-and-factory"],
       "upcoming_modules": ["multi-agent-orchestrator", "autonomous-product-owner"],
-      "summary": "Ship repositories with Project Constitutions, scoped branch-only MCP access, multi-device sync recipes, and preview-before-production gates."
+      "summary": "Ship repositories today with Project Constitutions, scoped branch-only MCP access, and preview-before-production gates; Multi-Agent Orchestrator and Autonomous PO are on the horizon."
     }
   ],
   "scenarios": [
@@ -546,7 +546,7 @@
       "setup_time": "Coming next",
       "modules": ["aiwa-core"],
       "upcoming_modules": ["personal-chief-of-staff"],
-      "preset_id": "personal-productivity-assistant"
+      "preset_id": "portable-ai-memory"
     }
   ],
   "community_module_contract": {
@@ -557,6 +557,7 @@
       "Never breaks AIWA Core (`aiwa check`, `aiwa doctor`, `aiwa start`, `aiwa close`) when unconfigured or removed.",
       "Ships at least one complete, reproducible user scenario plus documented install, upgrade, and removal steps."
     ],
-    "proposal_url": "https://github.com/lozhechkin/aiw/discussions/categories/ideas"
+    "proposal_url": "https://github.com/lozhechkin/aiw/discussions/categories/ideas",
+    "contributing_url": "https://github.com/lozhechkin/aiw/blob/main/CONTRIBUTING.md"
   }
 }
