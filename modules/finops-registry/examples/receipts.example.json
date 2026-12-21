@@ -1,0 +1,26 @@
+{
+  "receipts": [
+    {
+      "sender": "billing@cloud-vendor.example.invalid",
+      "vendor": "Cloud Vendor Pro",
+      "provider": "codex",
+      "plan": "Pro Monthly",
+      "amount": 20.0,
+      "currency": "USD",
+      "billed_at": "2026-11-26",
+      "renewal_date": "2026-12-26",
+      "subject": "Private invoice email subject — must NEVER be retained",
+      "body": "Private body with account number 0000 — must NEVER be retained"
+    },
+    {
+      "sender": "newsletter@random-promo.example.invalid",
+      "vendor": "Unrelated Marketing",
+      "provider": "spam",
+      "plan": "Promo",
+      "amount": 99.0,
+      "currency": "USD",
+      "billed_at": "2026-12-01",
+      "subject": "Blocked by domain allowlist"
+    }
+  ]
+}

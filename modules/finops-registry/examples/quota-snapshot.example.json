@@ -1,0 +1,35 @@
+{
+  "schema": "aiwa-quota-snapshot-v1",
+  "samples": [
+    {
+      "captured_at": "2026-12-21T08:00:00Z",
+      "provider": "codex",
+      "window_name": "5h",
+      "used_pct": 88.0,
+      "remaining_pct": 12.0,
+      "resets_at": "2026-12-21T11:30:00Z",
+      "status": "warning",
+      "source": "synthetic-example-adapter"
+    },
+    {
+      "captured_at": "2026-12-21T08:00:00Z",
+      "provider": "claude",
+      "window_name": "weekly",
+      "used_pct": 14.0,
+      "remaining_pct": 86.0,
+      "resets_at": "2026-12-28T00:00:00Z",
+      "status": "ok",
+      "source": "synthetic-example-adapter"
+    },
+    {
+      "captured_at": "2026-12-21T08:00:00Z",
+      "provider": "web-assistant",
+      "window_name": "monthly",
+      "used_pct": null,
+      "remaining_pct": null,
+      "resets_at": null,
+      "status": "unavailable",
+      "source": "synthetic-example-adapter"
+    }
+  ]
+}

@@ -27,9 +27,10 @@ Every extracted module must satisfy all 10 public invariants before merging:
 
 ## Coming Next (Priority Extraction Wave)
 
-### 1. AI Subscription Manager (Priority #1)
+### 1. AI Subscription Manager (Priority #1 — SHIPPED v1 Beta)
 
-**Extends:** `modules/finops-registry` (additive package `modules/subscription-manager/` or v2 of `finops-registry`).
+**Status:** **Available today (Beta)** in [`modules/finops-registry/sub_manager.py`](../modules/finops-registry/sub_manager.py) (reproducible offline demo: `python3 modules/finops-registry/sub_manager.py demo`).
+**Vote on what comes next:** [GitHub Discussions #105](https://github.com/lozhechkin/aiw/discussions/105).
 **Founder runtime status:** Running in the founder's workspace (15-minute SQLite WAL telemetry collector + TCO/ROI engine).
 
 #### Scope of v1 (First Useful Release)

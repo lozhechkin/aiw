@@ -1,0 +1,47 @@
+# Synthetic verified-format API pricing table for AIWA AI Subscription Manager.
+# Replace URLs and figures with your own verified vendor quotes before real audits.
+version: 1
+rates:
+  - model: gpt-5-codex
+    provider: codex
+    currency: USD
+    input_per_1m: 1.50
+    output_per_1m: 10.00
+    cache_read_per_1m: 0.15
+    cache_write_per_1m: 0.00
+    effective_from: 2026-10-01
+    verified_at: 2026-12-01
+    source: https://pricing.example.invalid/codex
+
+  - model: claude-sonnet-4
+    provider: claude
+    currency: USD
+    input_per_1m: 3.00
+    output_per_1m: 15.00
+    cache_read_per_1m: 0.30
+    cache_write_per_1m: 3.75
+    effective_from: 2026-10-01
+    verified_at: 2026-12-01
+    source: https://pricing.example.invalid/claude
+
+  - model: kimi-k2
+    provider: kimi
+    currency: USD
+    input_per_1m: 0.60
+    output_per_1m: 2.50
+    cache_read_per_1m: 0.15
+    cache_write_per_1m: 0.00
+    effective_from: 2026-10-01
+    verified_at: 2026-12-01
+    source: https://pricing.example.invalid/kimi
+
+  - model: sample-fast-cloud
+    provider: sample-cloud
+    currency: USD
+    input_per_1m: 0.80
+    output_per_1m: 3.00
+    cache_read_per_1m: 0.08
+    cache_write_per_1m: 0.00
+    effective_from: 2026-10-01
+    verified_at: 2026-12-01
+    source: https://pricing.example.invalid/fast-baseline
