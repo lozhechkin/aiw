@@ -3,7 +3,7 @@
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="https://aiwa.build/assets/aiwa-quince-lockup-dark.svg">
       <source media="(prefers-color-scheme: light)" srcset="https://aiwa.build/assets/aiwa-quince-lockup.svg">
-      <img alt="AIWA — Open AI Workspace (/\\\/\//\)" src="https://aiwa.build/assets/aiwa-quince-lockup.svg" width="460">
+      <img alt="AIWA — Open-Source AI Workspace (/\\\/\//\)" src="https://aiwa.build/assets/aiwa-quince-lockup.svg" width="460">
     </picture>
   </a>
 </p>
@@ -16,7 +16,7 @@
 
 **Own your AI memory. Swap any model.**
 
-**AIWA** (*Artificial Intelligence Workspace Assistant*, named after **quince** — *айва / Cydonia*) is a free, MIT-licensed, Arduino-style open-source toolkit for building your own personal AI workspace on top of plain **Markdown** and **Git** — with zero external dependencies in the core CLI and zero vendor lock-in.
+**AIWA** (*AI Workspace AIWA* — a recursive acronym in the GNU tradition, named after **quince** — *айва / Cydonia*) is a free, MIT-licensed, Arduino-style open-source toolkit for building your own personal AI workspace on top of plain **Markdown** and **Git** — with zero external dependencies in the core CLI and zero vendor lock-in.
 
 - **Start in 2 minutes** with the problem you have today: structured cross-model handoffs (`aiwa close` → `HANDOFF.md` → `aiwa start`) across Claude, Codex, ChatGPT, Gemini, Cursor, and `$0` local Ollama.
 - **Grow only as you need:** snap on independent opt-in modules for local LLM routing, AI subscription & TCO tracking, a Second Brain Wiki, mobile/voice capture, scoped GitHub MCP access, and software-factory discipline.
