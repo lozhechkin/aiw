@@ -1,25 +1,36 @@
-# AIWA Modules (DIY / Lego Architecture)
+# AIWA Modules & Public Roadmap Catalog
 
-AIWA Core (`aiworkspace.py` / `aiwa`) is intentionally minimal and zero-dependency. Optional capabilities live under `modules/` as independent, opt-in building blocks that you can adopt individually without pulling in infrastructure you do not need.
+AIWA follows an **Arduino-style modular architecture**: start in 2 minutes with the zero-dependency Core CLI (`aiworkspace.py` / `aiwa`), and snap on optional modules only when you have a concrete problem to solve.
 
-## Module Catalog (All 6 Core DIY Modules)
+The machine-readable source of truth for all modules, starter presets, user scenarios, and horizons is [`catalog/modules.json`](../catalog/modules.json) (checked in CI by [`tests/test_modules_catalog.py`](../tests/test_modules_catalog.py)).
 
-| Module | Directory | What it solves | Runtime stack | Status |
+## Available Today (7 Components: Core + 6 DIY Modules)
+
+| Module | Directory | What it solves | Runtime stack | Founder's workspace |
 | --- | --- | --- | --- | --- |
-| **Dynamic & Local LLM Router** | [`modules/llm-router/`](llm-router/README.md) | Multi-provider routing across `$0` local Ollama nodes, prepaid subscriptions, and CLI lanes with sensitivity gates and quota fuses | Pure Python 3.9+ stdlib | Available |
-| **FinOps & Pricing Registry** | [`modules/finops-registry/`](finops-registry/README.md) | Auditable, source-cited pricing/limit registry validator and monthly/annual TCO rollup | Pure Python 3.9+ stdlib | Available |
-| **Second Brain Wiki** | [`modules/second-brain-wiki/`](second-brain-wiki/README.md) | Markdown knowledge base (`raw/`, `atoms/`, `wiki/`), backlink index builder, linter, and sensitivity-filtered agent context slice | Pure Python 3.9+ stdlib | Available |
-| **Telegram Inbox Worker** | [`modules/telegram-inbox-worker/`](telegram-inbox-worker/README.md) | Capture text and voice notes from Telegram into `00 Inbox` with KV idempotency and secret scrubbing | Cloudflare Workers Free (zero runtime deps) | Available |
-| **GitHub MCP Proxy** | [`modules/github-mcp-proxy/`](github-mcp-proxy/README.md) | Scoped OAuth 2.1 + PKCE branch/PR MCP proxy for assistants that need guarded GitHub access | Cloudflare Workers Free | Available |
-| **Sync Recipes & Software Factory** | [`modules/sync-and-factory/`](sync-and-factory/README.md) | Multi-host sync guides (Drive, Syncthing, iCloud, Obsidian + Working Copy) and portable intake/constitution skill (`aiwa-build`) | Markdown + `SKILL.md` | Available |
+| **AIWA Core** | [`aiworkspace.py`](../aiworkspace.py) | Portable Markdown + Git workspace, tasks, and cross-model `aiwa start` / `aiwa close` handoffs | Pure Python 3.9+ stdlib | Running daily |
+| **Dynamic & Local LLM Router** | [`modules/llm-router/`](llm-router/README.md) | Declarative routing across `$0` local Ollama/vLLM nodes, APIs, and CLI lanes with privacy gates and a 92% quota fuse | Pure Python 3.9+ stdlib | Running (extended locally) |
+| **FinOps & Pricing Registry** | [`modules/finops-registry/`](finops-registry/README.md) | Source-cited pricing/limit YAML validator and monthly/annual TCO rollup | Pure Python 3.9+ stdlib | Running |
+| **Second Brain Wiki** | [`modules/second-brain-wiki/`](second-brain-wiki/README.md) | Three-layer Markdown knowledge base (`raw/`, `atoms/`, `wiki/`), backlinks, linter, and privacy-filtered agent slices | Pure Python 3.9+ stdlib | Running |
+| **Telegram Inbox Worker** | [`modules/telegram-inbox-worker/`](telegram-inbox-worker/README.md) | Capture private Telegram text, optional Whisper voice notes, and tasks into `00 Inbox` with secret scrubbing | Cloudflare Workers Free | Running (extended) |
+| **GitHub MCP Proxy** | [`modules/github-mcp-proxy/`](github-mcp-proxy/README.md) | Scoped OAuth 2.1 + PKCE branch/PR proxy blocking direct pushes to `main`, merges, and deletions | Cloudflare Workers Free | Running |
+| **Sync Recipes & Software Factory** | [`modules/sync-and-factory/`](sync-and-factory/README.md) | Multi-device sync recipes (Drive, Syncthing, iCloud, Obsidian + Working Copy) + portable `aiwa-build` skill | Markdown + `SKILL.md` | Running |
 
-## Module Design Contract
+## Coming Next & On the Horizon
 
-Every module under `modules/<name>/` follows four invariants:
+See [`docs/ROADMAP-MODULES.md`](../docs/ROADMAP-MODULES.md) and [`https://aiwa.build/#roadmap`](https://aiwa.build/#roadmap) for detailed extraction plans, acceptance criteria, and honest maturity statuses:
 
-1. **Zero personal data or secrets:** Include only synthetic examples (`*.example.yaml`, `*.example.json`, `wrangler.toml.example`). Real credentials, emails, tokens, and host-specific paths are strictly forbidden and blocked by CI (`gitleaks` + `tests/test_public_hygiene.py`).
-2. **Self-contained documentation:** Each module ships its own `README.md` with prerequisites, security boundaries, quick start, and clean removal steps.
-3. **Offline tests:** Each module provides deterministic, offline unit tests runnable without live cloud credentials.
-4. **Core independence:** Failing to configure or deploy any module must never break AIWA Core (`aiwa check`, `aiwa doctor`, `aiwa start`, `aiwa close`).
+- **Coming next:** `AI Subscription Manager` (Priority #1), `Personal AI Chief of Staff`, `Voice to Action`, `Vault & Secrets Guard` *(all backed by working counterparts running in the founder's workspace)*.
+- **On the horizon:** `Multi-Agent Orchestrator`, `Autonomous Product Owner`, `Mission Control (Local Panel)` *(running in founder's workspace)*, and `Dynamic Workflow Engine` *(Concept / Research)*.
+
+## Module Design Contract (Including Future Community Modules)
+
+Every module under `modules/<name>/` follows five invariants:
+
+1. **Zero personal data or secrets:** Include only synthetic examples (`*.example.yaml`, `*.example.json`, `wrangler.toml.example`). Real credentials, emails, tokens, and host-specific paths are blocked by CI (`gitleaks` + `tests/test_public_hygiene.py`).
+2. **Self-contained documentation:** Each module ships its own `README.md` with prerequisites, security boundaries, quick start, upgrade, and clean removal steps.
+3. **Offline tests:** Deterministic unit tests runnable without live cloud credentials.
+4. **Core independence:** Failing to configure or remove any module must never break AIWA Core (`aiwa check`, `aiwa doctor`, `aiwa start`, `aiwa close`).
+5. **One reproducible user scenario:** Every public module must deliver at least one complete, verifiable user outcome.
 
 Return to the [main README](../README.md) or the [CLI reference](../docs/CLI-REFERENCE.md).
