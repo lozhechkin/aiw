@@ -290,25 +290,27 @@
     {
       "id": "vault-and-secrets-guard",
       "name": "Vault & Secrets Guard",
-      "summary": "Bonus extraction candidate: `age`-encrypted vault with a secret-free metadata index, host `.env` permission/duplicate hygiene auditor, and sanitized Markdown search staging.",
+      "summary": "Zero-custom-crypto `age` encrypted vault with a secret-free metadata index, read-only host `.env` permission/duplicate/Git-leak auditor, and fail-closed sanitized Markdown search staging.",
       "user_problem": "Using multiple AI CLI agents increases the risk of accidentally leaking `.env` tokens, loose key permissions, or private notes into local search/MCP indexes.",
-      "demonstrable_outcome": "Audit host secret file permissions and Git leaks read-only, render `.env` outside Git from an `age` vault, and stage secret-free Markdown mirrors for local search.",
-      "horizon": "coming_next",
-      "status": "planned_next",
-      "maturity": "design",
+      "demonstrable_outcome": "Run `vault_guard.py demo` (or audit real host `.env` permissions & Git leaks read-only, stage secret-free Markdown search mirrors, and render 0600 `.env` files outside Git via `age`).",
+      "horizon": "available_today",
+      "status": "available",
+      "maturity": "beta",
       "running_in_founder_workspace": true,
-      "founder_notes": "Audited as 100% generic stdlib + age encryption (encrypted vault, read-only host secrets auditor, and sanitized search staging) with zero dependency on personal infrastructure.",
+      "founder_notes": "Public v1 (Beta) ships in `modules/vault-and-secrets-guard/vault_guard.py` (pure Python 3.9+ stdlib + optional `age` binary) with zero dependency on personal infrastructure.",
       "founder_section_anchor": "founder-security",
       "dependencies": ["aiwa-core"],
-      "runtime_requirements": "Python 3.10+ stdlib (optional age binary for encrypted vault)",
+      "runtime_requirements": "Python 3.9+ stdlib (optional age binary for encrypted vault)",
       "infrastructure_requirements": "Local machine only",
-      "supported_platforms": ["macOS", "Linux"],
-      "code_path": null,
-      "code_url": "https://github.com/lozhechkin/aiw/blob/main/docs/ROADMAP-MODULES.md#4-vault--secrets-guard-audit-bonus-candidate",
-      "docs_url": "https://github.com/lozhechkin/aiw/blob/main/docs/ROADMAP-MODULES.md#4-vault--secrets-guard-audit-bonus-candidate",
+      "supported_platforms": ["macOS", "Linux", "Windows"],
+      "code_path": "modules/vault-and-secrets-guard",
+      "code_url": "https://github.com/lozhechkin/aiw/tree/main/modules/vault-and-secrets-guard",
+      "docs_url": "https://github.com/lozhechkin/aiw/blob/main/modules/vault-and-secrets-guard/README.md",
       "discussions_url": "https://github.com/lozhechkin/aiw/discussions/105",
-      "issues_url": "https://github.com/lozhechkin/aiw/issues/new?template=feature_request.yml&title=%5BRoadmap%5D+Vault+%26+Secrets+Guard",
-      "install_commands": [],
+      "issues_url": "https://github.com/lozhechkin/aiw/issues/new?template=feature_request.yml&title=%5BModule%5D+Vault+%26+Secrets+Guard",
+      "install_commands": [
+        "python3 modules/vault-and-secrets-guard/vault_guard.py demo"
+      ],
       "last_verified": "2026-12-21"
     },
     {
@@ -425,9 +427,9 @@
       "status": "available",
       "setup_time": "5 min",
       "difficulty": "Intermediate",
-      "modules": ["aiwa-core", "llm-router"],
-      "upcoming_modules": ["vault-and-secrets-guard"],
-      "summary": "Route routine and sensitive tasks to $0 local Ollama/vLLM nodes with fail-closed secret gates and a 92% quota fuse."
+      "modules": ["aiwa-core", "llm-router", "vault-and-secrets-guard"],
+      "upcoming_modules": [],
+      "summary": "Route routine and sensitive tasks to $0 local Ollama/vLLM nodes with fail-closed secret gates, read-only .env/Git audits, sanitized search mirrors, and optional age vault."
     },
     {
       "id": "ai-subscription-optimizer",
@@ -507,8 +509,8 @@
       "status": "available",
       "difficulty": "Intermediate",
       "setup_time": "5 min",
-      "modules": ["aiwa-core", "llm-router"],
-      "upcoming_modules": ["vault-and-secrets-guard"],
+      "modules": ["aiwa-core", "llm-router", "vault-and-secrets-guard"],
+      "upcoming_modules": [],
       "preset_id": "local-private-ai"
     },
     {

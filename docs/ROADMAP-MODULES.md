@@ -102,9 +102,10 @@ A developer paying for 3 AI subscriptions runs `scan` on local CLI session logs 
 
 ---
 
-### 4. Vault & Secrets Guard *(Audit Bonus Candidate)*
+### 4. Vault & Secrets Guard *(SHIPPED v1 Beta)*
 
-**Founder runtime status:** Running in the founder's workspace (WP62 `age` vault, host secrets auditor, sanitized Markdown search staging).
+**Status:** **Available today (Beta)** in [`modules/vault-and-secrets-guard/vault_guard.py`](../modules/vault-and-secrets-guard/vault_guard.py) (reproducible offline demo: `python3 modules/vault-and-secrets-guard/vault_guard.py demo`).
+**Founder runtime status:** Running in the founder's workspace (`age` vault, host secrets auditor, sanitized Markdown search staging).
 
 - **First useful v1 scope:**
   - `secrets-audit`: Strictly read-only scanner checking `.env`/key file permissions (`<= 0600`), duplicate secrets across files via truncated SHA-256 fingerprints (never prints secret values), and accidentally Git-tracked secret files.
