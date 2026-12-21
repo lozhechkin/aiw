@@ -4,23 +4,25 @@ AIWA follows an **Arduino-style modular architecture**: start in 2 minutes with 
 
 The machine-readable source of truth for all modules, starter presets, user scenarios, and horizons is [`catalog/modules.json`](../catalog/modules.json) (checked in CI by [`tests/test_modules_catalog.py`](../tests/test_modules_catalog.py)).
 
-## Available Today (7 Components: Core + 6 DIY Modules)
+## Available Today (9 Components: Core + 8 DIY Modules)
 
 | Module | Directory | What it solves | Runtime stack | Founder's workspace |
 | --- | --- | --- | --- | --- |
 | **AIWA Core** | [`aiworkspace.py`](../aiworkspace.py) | Portable Markdown + Git workspace, tasks, and cross-model `aiwa start` / `aiwa close` handoffs | Pure Python 3.9+ stdlib | Running daily |
 | **Dynamic & Local LLM Router** | [`modules/llm-router/`](llm-router/README.md) | Declarative routing across `$0` local Ollama/vLLM nodes, APIs, and CLI lanes with privacy gates and a 92% quota fuse | Pure Python 3.9+ stdlib | Running (extended locally) |
 | **FinOps & Pricing Registry** | [`modules/finops-registry/`](finops-registry/README.md) | Source-cited pricing/limit YAML validator and monthly/annual TCO rollup | Pure Python 3.9+ stdlib | Running |
+| **AI Subscription Manager (Beta)** | [`modules/finops-registry/sub_manager.py`](finops-registry/README.md) | Local CLI log scanning (6 collectors), `0600` SQLite WAL telemetry, renewal alerts & Measured/Estimated/Unavailable ROI signals | Pure Python 3.9+ stdlib + SQLite | Running daily (15m timer) |
 | **Second Brain Wiki** | [`modules/second-brain-wiki/`](second-brain-wiki/README.md) | Three-layer Markdown knowledge base (`raw/`, `atoms/`, `wiki/`), backlinks, linter, and privacy-filtered agent slices | Pure Python 3.9+ stdlib | Running |
+| **Vault & Secrets Guard (Beta)** | [`modules/vault-and-secrets-guard/`](vault-and-secrets-guard/README.md) | Read-only host `.env`/Git secrets auditor, fail-closed sanitized search staging & zero-custom-crypto `age` vault | Pure Python 3.9+ stdlib (+ optional `age`) | Running |
 | **Telegram Inbox Worker** | [`modules/telegram-inbox-worker/`](telegram-inbox-worker/README.md) | Capture private Telegram text, optional Whisper voice notes, and tasks into `00 Inbox` with secret scrubbing | Cloudflare Workers Free | Running (extended) |
 | **GitHub MCP Proxy** | [`modules/github-mcp-proxy/`](github-mcp-proxy/README.md) | Scoped OAuth 2.1 + PKCE branch/PR proxy blocking direct pushes to `main`, merges, and deletions | Cloudflare Workers Free | Running |
 | **Sync Recipes & Software Factory** | [`modules/sync-and-factory/`](sync-and-factory/README.md) | Multi-device sync recipes (Drive, Syncthing, iCloud, Obsidian + Working Copy) + portable `aiwa-build` skill | Markdown + `SKILL.md` | Running |
 
 ## Coming Next & On the Horizon
 
-See [`docs/ROADMAP-MODULES.md`](../docs/ROADMAP-MODULES.md) and [`https://aiwa.build/#roadmap`](https://aiwa.build/#roadmap) for detailed extraction plans, acceptance criteria, and honest maturity statuses:
+See [`docs/ROADMAP-MODULES.md`](../docs/ROADMAP-MODULES.md), [Discussions #105](https://github.com/lozhechkin/aiw/discussions/105), and [`https://aiwa.build/#roadmap`](https://aiwa.build/#roadmap) for detailed extraction plans, community voting, and honest maturity statuses:
 
-- **Coming next:** `AI Subscription Manager` (Priority #1), `Personal AI Chief of Staff`, `Voice to Action`, `Vault & Secrets Guard` *(all backed by working counterparts running in the founder's workspace)*.
+- **Coming next:** `Personal AI Chief of Staff`, `Voice to Action` *(both backed by working counterparts running in the founder's workspace)*.
 - **On the horizon:** `Multi-Agent Orchestrator`, `Autonomous Product Owner`, `Mission Control (Local Panel)` *(running in founder's workspace)*, and `Dynamic Workflow Engine` *(Concept / Research)*.
 
 ## Module Design Contract (Including Future Community Modules)

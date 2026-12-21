@@ -1,0 +1,61 @@
+# AIWA Module: Vault & Secrets Guard
+
+Zero-dependency Python 3.9+ stdlib security hygiene toolkit (plus optional standard [`age`](https://age-encryption.org) binary for encrypted vault operations).
+
+## Three Security Primitives
+
+1. **Read-Only Host Secrets Auditor (`secrets-audit`):**
+   - Flags `.env` and key files with permissions looser than `0600`.
+   - Detects duplicate secret values across files using truncated 12-char SHA-256 fingerprints (`fp:...`) — **never prints or logs secret values**.
+   - Checks Git repositories (`git ls-files`, read-only) for accidentally tracked `.env`, `.pem`, `.key`, or credential files.
+2. **Sanitized Markdown Search Staging (`search-stage`):**
+   - Builds a clean read-only Markdown mirror for local FTS, MCP, or RAG search tools.
+   - Fails closed on `confidential`, `secret`, or unknown `sensitivity:` frontmatter.
+   - Strips `access:` frontmatter blocks completely and redacts high-confidence inline tokens and private key blocks (`[REDACTED_SECRET]`, `[REDACTED_PRIVATE_KEY]`).
+3. **Zero-Custom-Crypto `age` Vault (`vault`):**
+   - Delegates all encryption/decryption strictly to the standard `age` binary (via stdin/memory pipes — no plaintext temp files).
+   - Refuses to render `.env` inside any Git working tree or cloud-synced folder (Drive, iCloud, Dropbox, OneDrive).
+   - Enforces `0600` permissions via `O_NOFOLLOW` and exports a strictly **secret-free** `vault-index.json` so AI agents can audit rotation and expiry dates safely.
+
+## 30-Second Offline Demo (No `age` Binary Required)
+
+```bash
+python3 modules/vault-and-secrets-guard/vault_guard.py demo
+```
+
+## Real Local Usage
+
+```bash
+# 1. Read-only host secrets hygiene audit
+python3 modules/vault-and-secrets-guard/vault_guard.py secrets-audit \
+  --root ~/.config/aiwa \
+  --git-repo ~/Projects/my-repo
+
+# 2. Build a sanitized Markdown search mirror (fail-closed: public + personal only)
+python3 modules/vault-and-secrets-guard/vault_guard.py search-stage \
+  --source ~/aiwa-wiki \
+  --target ~/.cache/aiwa-search-mirror \
+  --max-sensitivity personal
+
+# 3. Encrypt a structured vault JSON via `age` & export secret-free metadata index
+# (First generate an age key outside Git: age-keygen -o ~/.config/age/keys.txt && chmod 600 ~/.config/age/keys.txt)
+python3 modules/vault-and-secrets-guard/vault_guard.py vault encrypt \
+  --input /tmp/my-vault.json \
+  --vault ~/.config/aiwa/vault.age \
+  --recipients ~/.config/age/recipients.txt \
+  --index ~/AIWorkspace/99\ System/vault-index.json
+
+# 4. Decrypt in memory and render a 0600 .env strictly outside Git and cloud sync
+python3 modules/vault-and-secrets-guard/vault_guard.py vault render-env \
+  --vault ~/.config/aiwa/vault.age \
+  --identity ~/.config/age/keys.txt \
+  --output ~/.config/aiwa/workstation.env \
+  --target workstation
+```
+
+## Upgrade & Clean Removal
+
+- **Upgrade:** `git pull` inside your `aiw` clone.
+- **Remove:** Delete your staged search mirror (`.cache/aiwa-search-mirror`) if unused; AIWA Core (`aiwa check`, `aiwa doctor`, `aiwa start`, `aiwa close`) continues working untouched. Keep a backup of your `age` identity key (`~/.config/age/keys.txt`) before deleting any encrypted `vault.age`.
+
+Return to the [AIWA README](../../README.md).

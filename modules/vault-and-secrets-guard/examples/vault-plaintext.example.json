@@ -1,0 +1,35 @@
+{
+  "schema": "aiwa-vault-v1",
+  "entries": [
+    {
+      "id": "demo-llm-key",
+      "env_var": "DEMO_LLM_API_KEY",
+      "provider": "sample-cloud",
+      "target": "workstation",
+      "value": "EXAMPLE_SYNTHETIC_VALUE_ALPHA_001",
+      "rotated_at": "2026-12-01",
+      "expires_at": "2027-03-01",
+      "notes": "Synthetic placeholder — never commit real keys"
+    },
+    {
+      "id": "demo-expiring-token",
+      "env_var": "DEMO_DEPLOY_TOKEN",
+      "provider": "sample-host",
+      "target": "workstation",
+      "value": "EXAMPLE_SYNTHETIC_VALUE_BETA_002",
+      "rotated_at": "2026-09-25",
+      "expires_at": "2027-01-05",
+      "notes": "Triggers expiring_30d rotation alert"
+    },
+    {
+      "id": "demo-expired-key",
+      "env_var": "DEMO_LEGACY_WEBHOOK",
+      "provider": "sample-webhook",
+      "target": "ci",
+      "value": "EXAMPLE_SYNTHETIC_VALUE_GAMMA_003",
+      "rotated_at": "2026-06-01",
+      "expires_at": "2026-12-01",
+      "notes": "Triggers expired rotation alert"
+    }
+  ]
+}
