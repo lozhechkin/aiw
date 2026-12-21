@@ -268,25 +268,27 @@
     {
       "id": "voice-to-action",
       "name": "Voice to Action",
-      "summary": "Upgrade to `voice-handoff`: immutable transcript ledger, pluggable local speech-to-text, A/B/C decision triage, read-only fact-checking, and closed-loop follow-up digests.",
+      "summary": "Upgrade to `voice-handoff`: immutable `0600` secret-scrubbed transcript ledger, pluggable local STT/LLM hooks, Autonomy A/B/C triage, read-only workspace fact-checking, and idempotent `TASKS.md`/`HANDOFF.md` digests.",
       "user_problem": "Spoken ideas and long voice walks turn into unstructured summaries that hallucinate facts or never become tracked tasks.",
-      "demonstrable_outcome": "Transcribe a voice recording locally, extract tasks/decisions, verify referenced files read-only, and write clean updates to `TASKS.md` and `HANDOFF.md`.",
-      "horizon": "coming_next",
-      "status": "planned_next",
-      "maturity": "design",
+      "demonstrable_outcome": "Run `voice_to_action.py demo` (or pipe local Whisper transcripts) to scrub secrets into a 0600 ledger, verify referenced files read-only, hold back mismatches/forks, and apply Level-A updates to `TASKS.md` and `HANDOFF.md`.",
+      "horizon": "available_today",
+      "status": "available",
+      "maturity": "beta",
       "running_in_founder_workspace": true,
-      "founder_notes": "Builds on existing public `aiwa voice-handoff` / `voice-lookup` and extracts the portable intake, read-only fact-check, and follow-up digest pipeline from the founder's private Voice-to-PO workflow.",
+      "founder_notes": "Public v1 (Beta) ships in `modules/voice-to-action/voice_to_action.py` (pure Python 3.9+ stdlib + optional local STT/LLM hooks). Founder's workspace runs the extended Voice-to-PO intake and follow-up pipeline.",
       "founder_section_anchor": "founder-mobile-voice",
       "dependencies": ["aiwa-core"],
-      "runtime_requirements": "Python 3.10+ stdlib (optional local Whisper STT CLI)",
+      "runtime_requirements": "Python 3.9+ stdlib (optional local Whisper STT / LLM hook)",
       "infrastructure_requirements": "Local workstation (model- and voice-client-agnostic)",
       "supported_platforms": ["macOS", "Linux", "Windows"],
-      "code_path": null,
-      "code_url": "https://github.com/lozhechkin/aiw/blob/main/docs/ROADMAP-MODULES.md#3-voice-to-action",
-      "docs_url": "https://github.com/lozhechkin/aiw/blob/main/docs/ROADMAP-MODULES.md#3-voice-to-action",
+      "code_path": "modules/voice-to-action",
+      "code_url": "https://github.com/lozhechkin/aiw/tree/main/modules/voice-to-action",
+      "docs_url": "https://github.com/lozhechkin/aiw/blob/main/modules/voice-to-action/README.md",
       "discussions_url": "https://github.com/lozhechkin/aiw/discussions/105",
-      "issues_url": "https://github.com/lozhechkin/aiw/issues/new?template=feature_request.yml&title=%5BRoadmap%5D+Voice+to+Action",
-      "install_commands": [],
+      "issues_url": "https://github.com/lozhechkin/aiw/issues/new?template=feature_request.yml&title=%5BModule%5D+Voice+to+Action",
+      "install_commands": [
+        "python3 modules/voice-to-action/voice_to_action.py demo"
+      ],
       "last_verified": "2026-12-21"
     },
     {
@@ -456,12 +458,12 @@
     {
       "id": "personal-productivity-assistant",
       "name": "Personal Productivity Assistant",
-      "status": "partial",
+      "status": "available",
       "setup_time": "10 min",
       "difficulty": "Intermediate",
-      "modules": ["aiwa-core", "personal-chief-of-staff", "telegram-inbox-worker", "sync-and-factory"],
-      "upcoming_modules": ["voice-to-action"],
-      "summary": "Daily GTD morning briefs, Commitments Radar, pre-meeting 1-pagers, mobile status cards, and Telegram inbox capture today; Voice to Action arrives next."
+      "modules": ["aiwa-core", "personal-chief-of-staff", "voice-to-action", "telegram-inbox-worker", "sync-and-factory"],
+      "upcoming_modules": [],
+      "summary": "Daily GTD morning briefs, Commitments Radar, pre-meeting 1-pagers, Voice to Action fact-checked digests, mobile status cards, and Telegram inbox capture — all available today."
     },
     {
       "id": "ai-software-factory",
@@ -538,11 +540,11 @@
     {
       "id": "voice-to-tasks",
       "title": "Turn voice conversations into actionable tasks",
-      "status": "partial",
+      "status": "available",
       "difficulty": "Intermediate",
       "setup_time": "5 min",
-      "modules": ["aiwa-core", "telegram-inbox-worker"],
-      "upcoming_modules": ["voice-to-action"],
+      "modules": ["aiwa-core", "voice-to-action", "telegram-inbox-worker"],
+      "upcoming_modules": [],
       "preset_id": "personal-productivity-assistant"
     },
     {

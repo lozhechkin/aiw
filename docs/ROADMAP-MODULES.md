@@ -87,8 +87,9 @@ A developer paying for 3 AI subscriptions runs `scan` on local CLI session logs 
 
 ---
 
-### 3. Voice to Action
+### 3. Voice to Action *(SHIPPED v1 Beta)*
 
+**Status:** **Available today (Beta)** in [`modules/voice-to-action/voice_to_action.py`](../modules/voice-to-action/voice_to_action.py) (reproducible offline demo: `python3 modules/voice-to-action/voice_to_action.py demo`).
 **Founder runtime status:** Running in the founder's workspace (private Voice-to-PO pipeline). Builds on existing public `aiwa voice-handoff` and `aiwa voice-lookup`.
 
 - **First useful v1 scope:**
