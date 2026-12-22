@@ -80,6 +80,22 @@ class TestModuleSecondBrainWiki(unittest.TestCase):
             with self.assertRaises(ValueError):
                 wt.build_agent_slice(root, max_sensitivity="confidential")
 
+    def test_bundled_sample_wiki_passes_check_and_slices_safely(self) -> None:
+        sample = MODULE_DIR / "examples" / "sample-wiki"
+        self.assertTrue(sample.is_dir(), f"Missing synthetic example: {sample}")
+        self.assertEqual(wt.check_wiki(sample), [])
+
+        slice_personal = wt.build_agent_slice(sample, max_sensitivity="personal")
+        self.assertIn("Cross-Model Workflow", slice_personal)
+        self.assertIn("Project Decision Example", slice_personal)
+        self.assertNotIn("RAW_EXAMPLE_NOTE", slice_personal)
+        self.assertNotIn("CONFIDENTIAL_EXAMPLE_MARKER", slice_personal)
+        self.assertNotIn("SYNTHETIC_EXAMPLE_ACCESS_CODE_STRIPPED_FROM_SLICES", slice_personal)
+
+        slice_public = wt.build_agent_slice(sample, max_sensitivity="public")
+        self.assertIn("Cross-Model Workflow", slice_public)
+        self.assertNotIn("Project Decision Example", slice_public)
+
     def test_cli_smoke(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td) / "cli-wiki"

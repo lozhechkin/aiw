@@ -20,6 +20,12 @@ The machine-readable source of truth for all modules, starter presets, user scen
 | **GitHub MCP Proxy** | [`modules/github-mcp-proxy/`](github-mcp-proxy/README.md) | Scoped OAuth 2.1 + PKCE branch/PR proxy blocking direct pushes to `main`, merges, and deletions | Cloudflare Workers Free | Running |
 | **Sync Recipes & Software Factory** | [`modules/sync-and-factory/`](sync-and-factory/README.md) | Multi-device sync recipes (Drive, Syncthing, iCloud, Obsidian + Working Copy) + portable `aiwa-build` skill | Markdown + `SKILL.md` | Running |
 
+## Companion Tooling
+
+| Tool | Location | What it solves | Runtime stack | Status |
+| --- | --- | --- | --- | --- |
+| **AIWA Meta-Eval (`aiwa eval`)** | [`aiwa_eval/`](../aiwa_eval/) · [docs](../docs/EVAL.md) | Local-first multi-provider evaluation harness, rolling drift detection (`>= 10%`), and non-mutating router/subscription recommendations with confidential local-only isolation | Pure Python 3.9+ stdlib + SQLite | Available (Beta) |
+
 ## Coming Next & On the Horizon
 
 See [`docs/ROADMAP-MODULES.md`](../docs/ROADMAP-MODULES.md), [Discussions #105](https://github.com/lozhechkin/aiw/discussions/105), and [`https://aiwa.build/#roadmap`](https://aiwa.build/#roadmap) for detailed extraction plans, community voting, and honest maturity statuses:
