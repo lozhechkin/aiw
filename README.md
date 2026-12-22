@@ -101,6 +101,7 @@ Run directly via `python3 aiworkspace.py ...` or install the `aiwa` CLI locally 
 
 ## Community & feedback
 
+- **Telegram community (topics):** [@aiwacommunity](https://t.me/aiwacommunity)
 - **Ideas, Module Voting & Show Your Stack:** [GitHub Discussions](https://github.com/lozhechkin/aiw/discussions)
 - **Feature requests & bug reports:** [Structured Issue templates](https://github.com/lozhechkin/aiw/issues/new/choose)
 - **Website, interactive scenarios & stack builder:** [https://aiwa.build](https://aiwa.build) (`https://aiwa.build/llms.txt` for AI agents)
