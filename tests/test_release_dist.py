@@ -564,6 +564,11 @@ class ReleaseDistributionTests(unittest.TestCase):
             for mod_file in REPO_ROOT.glob("*.py"):
                 shutil.copy2(mod_file, src_copy / mod_file.name)
             shutil.copytree(REPO_ROOT / "templates", src_copy / "templates")
+            shutil.copytree(
+                REPO_ROOT / "aiwa_eval",
+                src_copy / "aiwa_eval",
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+            )
 
             dist_dir = root / "dist"
             dist_dir.mkdir()

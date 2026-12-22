@@ -17,6 +17,7 @@ import subprocess
 import sys
 import unicodedata
 
+import aiwa_eval
 import deploy
 import integrations
 import markdown_docs
@@ -4590,6 +4591,22 @@ def main(argv=None):
     cli.add_argument("--namespace", default=release_dist.DEFAULT_NAMESPACE, help=f"OpenSSH signature namespace (default: {release_dist.DEFAULT_NAMESPACE})")
     cli.add_argument("--json", action="store_true")
 
+    cli = sub.add_parser("eval", help="run local-first multi-provider Meta-Eval (passive prod-eval, Golden Suite, drift, ROI)")
+    cli.add_argument("eval_action", choices=["prod", "run", "drift", "recommend-router", "report"], help="Meta-Eval action")
+    cli.add_argument("--eval-db", type=Path, default=aiwa_eval.DEFAULT_EVAL_DB, help="path to 0600 SQLite eval database")
+    cli.add_argument("--workflows-db", type=Path, default=aiwa_eval.DEFAULT_WORKFLOWS_DB, help="optional workflows.db path for passive prod-eval")
+    cli.add_argument("--tco-registry", type=Path, default=None, help="optional YAML subscription registry for ROI recommendations")
+    cli.add_argument("--suite", type=Path, default=aiwa_eval.DEFAULT_STARTER_SUITE, help="Golden Suite JSON path")
+    cli.add_argument("--providers", default="", help="comma-separated providers (default: auto-detect installed CLIs)")
+    cli.add_argument("--categories", default="", help="comma-separated case categories to run")
+    cli.add_argument("--budget", default="surplus-only", choices=["surplus-only", "local-only", "all"], help="FinOps budget mode (default: surplus-only)")
+    cli.add_argument("--finops-json", type=Path, default=None, help="optional FinOps snapshot JSON file for surplus-only filtering")
+    cli.add_argument("--local-model", default="qwen3:14b", help="local Ollama model name (default: qwen3:14b)")
+    cli.add_argument("--step-timeout", type=int, default=120, help="per-case execution timeout in seconds")
+    cli.add_argument("--drop-threshold", type=float, default=0.10, help="drift score drop threshold (default: 0.10)")
+    cli.add_argument("--dry-run", action="store_true", help="dry-run Golden Suite without calling provider CLIs")
+    cli.add_argument("--json", action="store_true", help="print JSON output (always JSON for machine readability)")
+
     args = parser.parse_args(argv)
     try:
         if args.command == "docs-read":
@@ -4856,6 +4873,53 @@ def main(argv=None):
                     f"Verified signed release ({result['artifactCount']} artifact(s), "
                     f"signer={result['signerIdentity']}): {result['manifestSha256']}"
                 )
+            return 0
+        if args.command == "eval":
+            eval_db = args.eval_db.expanduser()
+            wf_db = args.workflows_db.expanduser()
+            tco_reg = args.tco_registry.expanduser() if args.tco_registry else None
+            if args.eval_action == "prod":
+                prod = aiwa_eval.compute_prod_eval(workflows_db=wf_db, tco_registry=tco_reg)
+                out = {
+                    "ok": True,
+                    "prod_eval": prod,
+                    "subscription_recommendations": aiwa_eval.recommend_subscriptions(prod),
+                }
+            elif args.eval_action == "run":
+                finops_snap = None
+                if args.finops_json is not None:
+                    fp = args.finops_json.expanduser()
+                    require_file(fp)
+                    finops_snap = json.loads(fp.read_text(encoding="utf-8"))
+                provs = [p.strip() for p in args.providers.split(",") if p.strip()] if args.providers else None
+                cats = [c.strip() for c in args.categories.split(",") if c.strip()] if args.categories else None
+                harness = aiwa_eval.EvalHarness(
+                    store=aiwa_eval.EvalStore(eval_db),
+                    local_model=args.local_model,
+                    step_timeout=args.step_timeout,
+                )
+                out = harness.run_suite(
+                    suite_path=args.suite.expanduser(),
+                    providers=provs,
+                    categories=cats,
+                    budget_mode=args.budget,
+                    finops_snapshot=finops_snap,
+                    dry_run=args.dry_run,
+                )
+            elif args.eval_action == "drift":
+                alerts = aiwa_eval.EvalStore(eval_db).detect_drift(drop_threshold=args.drop_threshold)
+                out = {"ok": True, "drop_threshold": args.drop_threshold, "drift_alerts": alerts}
+            elif args.eval_action == "recommend-router":
+                prod = aiwa_eval.compute_prod_eval(workflows_db=wf_db, tco_registry=tco_reg)
+                active_scores = aiwa_eval.EvalStore(eval_db).latest_capability_scores()
+                out = aiwa_eval.recommend_router_weights(prod, active_scores)
+            else:
+                out = aiwa_eval.build_eval_executive_report(
+                    workflows_db=wf_db,
+                    eval_db=eval_db,
+                    tco_registry=tco_reg,
+                )
+            print(json.dumps(out, indent=2, ensure_ascii=False))
             return 0
         if args.command == "discover-drive":
             drives = discover_drive_paths(args.search_root.expanduser() if args.search_root else None)

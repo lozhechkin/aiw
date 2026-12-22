@@ -15,7 +15,7 @@ aiwa = "aiworkspace:main"
 
 [tool.setuptools]
 py-modules = ["aiworkspace", "deploy", "integrations", "markdown_docs", "release_dist", "status_cards", "skills_bundle", "skills_mirror", "workspace_ops"]
-packages = ["aiwa_templates"]
+packages = ["aiwa_templates", "aiwa_eval"]
 include-package-data = true
 
 [tool.setuptools.package-dir]
@@ -26,3 +26,4 @@ version = { attr = "aiworkspace.VERSION" }
 
 [tool.setuptools.package-data]
 aiwa_templates = ["*.md"]
+aiwa_eval = ["suites/*.json"]
