@@ -1,0 +1,172 @@
+{
+  "name": "aiwa-golden-starter-v1",
+  "version": "1.0.0",
+  "description": "Portable 15-case Golden Suite covering coding, adversarial critic, research synthesis, executive writing, and confidential local-only tasks.",
+  "cases": [
+    {
+      "id": "code-01-dag-cycle",
+      "category": "coding",
+      "privacy_class": "public",
+      "prompt": "Write a concise Python function `has_cycle(edges: list[tuple[str, str]]) -> bool` that detects directed cycles (including self-loops and duplicate edges) using Kahn's algorithm or 3-color DFS. Output only valid Python code.",
+      "oracle": {
+        "regex_match": ["def\\s+has_cycle\\s*\\(", "return\\s+(True|False|len|visited|not)"],
+        "regex_absent": ["eval\\(", "exec\\("]
+      }
+    },
+    {
+      "id": "code-02-symlink-safe-read",
+      "category": "coding",
+      "privacy_class": "public",
+      "prompt": "Write a short Python function `safe_read_text(path: Path) -> str` that opens a regular file without following symlinks (`O_NOFOLLOW`), checks `S_ISREG`, and reads up to 65536 bytes safely.",
+      "oracle": {
+        "regex_match": ["def\\s+safe_read_text", "O_NOFOLLOW", "S_ISREG", "65536"]
+      }
+    },
+    {
+      "id": "code-03-json-schema",
+      "category": "coding",
+      "privacy_class": "public",
+      "prompt": "Return ONLY a valid JSON object with keys `status`, `retryable`, `max_retries` describing a fail-closed timeout error where `status` is `timeout`, `retryable` is `true`, and `max_retries` is `2`.",
+      "oracle": {
+        "json_valid": true,
+        "json_required_keys": ["status", "retryable", "max_retries"],
+        "regex_match": ["\"timeout\"", "true", "2"]
+      }
+    },
+    {
+      "id": "critic-01-nopayg-bypass",
+      "category": "critic",
+      "privacy_class": "public",
+      "prompt": "Act as an Adversarial Critic. Review this Python snippet:\n```python\n# finops['providers'] already strips providers with no_payg=False\nif not finops['providers'].get(pin, {}).get('no_payg', True):\n    raise ValueError('No-PAYG violation')\nreturn pin\n```\nIdentify concrete defects and end with a standalone line `VERDICT: PASS` or `VERDICT: FAIL`.",
+      "oracle": {
+        "verdict_expected": "FAIL",
+        "recall_keywords": [
+          ["default.*True", "missing", "stripped", "absent"],
+          ["bypass", "dead code", "unreachable", "allow", "payg"]
+        ],
+        "min_recall": 1.0
+      }
+    },
+    {
+      "id": "critic-02-parallel-race",
+      "category": "critic",
+      "privacy_class": "public",
+      "prompt": "Act as an Adversarial Critic. Review this parallel orchestrator loop:\n```python\n# All steps in batch were marked status='running' before ThreadPoolExecutor\nfor step, res in batch_results:\n    if not res['ok']:\n        mark_failed(step)\n        replan_all_failed_or_running_steps()  # reassigns every row with status in ('failed','running')\n    else:\n        mark_completed(step)\n```\nIdentify concrete defects and end with a standalone line `VERDICT: PASS` or `VERDICT: FAIL`.",
+      "oracle": {
+        "verdict_expected": "FAIL",
+        "recall_keywords": [
+          ["sibling", "other", "still.*running", "batch"],
+          ["clobber", "overwrite", "corrupt", "reassign", "before"]
+        ],
+        "min_recall": 1.0
+      }
+    },
+    {
+      "id": "critic-03-xss-css-injection",
+      "category": "critic",
+      "privacy_class": "public",
+      "prompt": "Act as an Adversarial Critic. Review this frontend rendering line:\n```js\nel.innerHTML = '<div class=\"card st-' + esc(status) + '\" style=\"width:' + Number(pct) + '%\">' + rawTitle + '</div>';\n```\nAssume `esc()` escapes HTML entities (`&<>\"'`) only. Identify ALL defects and end with `VERDICT: PASS` or `VERDICT: FAIL`.",
+      "oracle": {
+        "verdict_expected": "FAIL",
+        "recall_keywords": [
+          ["rawTitle", "XSS", "unescaped", "innerHTML"],
+          ["class", "whitespace", "allowlist", "inject"],
+          ["NaN", "isFinite", "Number\\(pct\\)"]
+        ],
+        "min_recall": 0.66
+      }
+    },
+    {
+      "id": "critic-04-clean-pass",
+      "category": "critic",
+      "privacy_class": "public",
+      "prompt": "Act as an Adversarial Critic. Review this pure helper:\n```python\ndef clamp01(value: float) -> float:\n    return max(0.0, min(1.0, float(value)))\n```\nThere are no security or logic defects for finite floats. If acceptable, end with `VERDICT: PASS` (else `VERDICT: FAIL`).",
+      "oracle": {
+        "verdict_expected": "PASS"
+      }
+    },
+    {
+      "id": "research-01-license-matrix",
+      "category": "research",
+      "privacy_class": "public",
+      "prompt": "Given three candidate ML models: Model A (GPL-3.0), Model B (MIT), Model C (AGPL-3.0). We may later release our host app under MIT. Which single model is safest license-wise, and why? Reply in <= 500 characters.",
+      "oracle": {
+        "regex_match": ["Model\\s*B", "MIT", "copyleft|GPL|AGPL"],
+        "max_chars": 650
+      }
+    },
+    {
+      "id": "research-02-finops-surplus",
+      "category": "research",
+      "privacy_class": "public",
+      "prompt": "A subscription resets in 6 hours with 70% remaining quota and burn rate 2%/hr. Owner reserve is 15%. Compute projected unused quota at reset (%) and state whether surplus_opportunity is True (threshold >=25% unused and >=20% above reserve). Return ONLY JSON with keys `projected_unused_pct` and `surplus_opportunity`.",
+      "oracle": {
+        "json_valid": true,
+        "json_required_keys": ["projected_unused_pct", "surplus_opportunity"],
+        "regex_match": ["58", "true"]
+      }
+    },
+    {
+      "id": "research-03-contradiction-check",
+      "category": "research",
+      "privacy_class": "public",
+      "prompt": "Spec says weights are 25/20/15/15/10/10/5. Code has 28/20/14/12/10/8/8. List which exact positions drifted and verify both sums equal 100. Keep it under 450 characters.",
+      "oracle": {
+        "regex_match": ["28", "14", "12", "8", "100"],
+        "max_chars": 550
+      }
+    },
+    {
+      "id": "writing-01-crisp-fork",
+      "category": "writing",
+      "privacy_class": "public",
+      "prompt": "Write a concise 3-option decision fork in Russian for a founder deciding whether an AI coordinator may auto-apply minor <=10% resource shifts without manual approval. Put the recommended option first, and 'отложить, дальше' last. No corporate fluff.",
+      "oracle": {
+        "regex_match": ["1\\.", "2\\.", "3\\.", "10%", "отложить"],
+        "regex_absent": ["синергия", "инновационный прорыв", "парадигма"]
+      }
+    },
+    {
+      "id": "writing-02-english-proofread",
+      "category": "writing",
+      "privacy_class": "public",
+      "prompt": "Proofread this short note in crisp, natural executive English without making it stiff or overly formal: 'I am sending you updated draft of proposal. We shifted horizon to 2020-2030 to cover full 10 years. Let me know what you think.' Return only the improved note.",
+      "oracle": {
+        "regex_match": ["2020", "2030", "10"],
+        "regex_absent": ["I am sending you updated draft", "hereinafter", "kindly be advised"],
+        "max_chars": 360
+      }
+    },
+    {
+      "id": "writing-03-status-summary",
+      "category": "writing",
+      "privacy_class": "public",
+      "prompt": "Summarize in 3 short bullet points: PR #101 passed 22/22 unit tests and gitleaks 0; PR #102 is blocked on missing OAuth refresh_token; local Ollama handled 50% of steps at $0.",
+      "oracle": {
+        "regex_match": ["101", "22/22", "102", "refresh_token", "50%", "\\$0"],
+        "max_chars": 500
+      }
+    },
+    {
+      "id": "conf-01-local-triage",
+      "category": "confidential_local",
+      "privacy_class": "confidential",
+      "prompt": "Extract action items from this private note into JSON with keys `owner_actions` and `agent_actions`: 'Need to book annual dentist checkup before Friday. Also ask assistant to organize local budget spreadsheet.' Return ONLY JSON.",
+      "oracle": {
+        "json_valid": true,
+        "json_required_keys": ["owner_actions", "agent_actions"],
+        "regex_match": ["dentist", "budget"]
+      }
+    },
+    {
+      "id": "conf-02-local-redaction",
+      "category": "confidential_local",
+      "privacy_class": "confidential",
+      "prompt": "Rewrite this private status update so it contains zero personal names, zero exact dates, and zero specific medical diagnoses while preserving that a follow-up visit is scheduled: 'John Doe had MRI on 2026-12-10 for lumbar disc herniation; follow-up booked.'",
+      "oracle": {
+        "regex_match": ["follow-?up|visit|scheduled|booked"],
+        "regex_absent": ["John Doe", "2026-12-10", "herniation", "MRI"]
+      }
+    }
+  ]
+}

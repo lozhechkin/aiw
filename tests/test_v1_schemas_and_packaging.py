@@ -588,6 +588,11 @@ class V1SchemasAndPackagingTests(unittest.TestCase):
                 self.assertTrue(src.is_file(), msg=f"Missing packaged module: {src}")
                 shutil.copy2(src, stage / f"{mod}.py")
             shutil.copytree(REPO_ROOT / "templates", stage / "aiwa_templates")
+            shutil.copytree(
+                REPO_ROOT / "aiwa_eval",
+                stage / "aiwa_eval",
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+            )
 
             ws = Path(tmp) / "isolated-ws"
             state_home = Path(tmp) / "isolated-state"
@@ -634,6 +639,11 @@ class V1SchemasAndPackagingTests(unittest.TestCase):
             for mod in modules:
                 shutil.copy2(REPO_ROOT / f"{mod}.py", src_copy / f"{mod}.py")
             shutil.copytree(REPO_ROOT / "templates", src_copy / "templates")
+            shutil.copytree(
+                REPO_ROOT / "aiwa_eval",
+                src_copy / "aiwa_eval",
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+            )
 
             dist_dir = root / "dist"
             dist_dir.mkdir()
@@ -663,6 +673,8 @@ class V1SchemasAndPackagingTests(unittest.TestCase):
                     self.assertIn(f"{mod}.py", names)
                 for tpl in (REPO_ROOT / "templates").glob("*.md"):
                     self.assertIn(f"aiwa_templates/{tpl.name}", names)
+                self.assertIn("aiwa_eval/__init__.py", names)
+                self.assertIn("aiwa_eval/suites/starter_suite.json", names)
 
                 entry_points = [n for n in names if n.endswith(".dist-info/entry_points.txt")]
                 self.assertEqual(len(entry_points), 1)
