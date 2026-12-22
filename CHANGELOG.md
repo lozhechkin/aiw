@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Added machine-readable modules catalog (`catalog/modules.json`), extraction roadmap backlog (`docs/ROADMAP-MODULES.md`), and `CONTRIBUTING.md` (PR #103, #104).
+- Added **AI Subscription Manager v1 (Beta)** under `modules/finops-registry/` (`sub_manager.py`, 6 local CLI log collectors, `0600` SQLite WAL telemetry, renewal alerts, and honest Measured/Estimated/Unavailable ROI reports; PR #106).
+- Added **Vault & Secrets Guard v1 (Beta)** under `modules/vault-and-secrets-guard/` (read-only secrets auditor, fail-closed sanitized search staging, and `age` vault wrapper; PR #107).
+- Added **Personal AI Chief of Staff v1 (Beta)** under `modules/personal-chief-of-staff/` (GTD over `TASKS.md`, draft-first bilingual Commitments Radar, and Pre-Meeting 1-Pagers; PR #108).
+- Added **Voice to Action v1 (Beta)** under `modules/voice-to-action/` (`0600` secret-scrubbed immutable transcript ledger, A/B/C triage, read-only workspace fact-checker, and idempotent digests; PR #109).
+- Updated project branding copy to the recursive AIWA acronym and "Open-Source AI Workspace" wording (PR #110).
+- Added standalone local-first multi-provider evaluation harness **`aiwa eval`** (`aiwa_eval/`, `docs/EVAL.md`) with passive prod-eval, rolling drift detection, and confidential local-only isolation (PR #111).
+- Aligned module contract docs across `modules/second-brain-wiki/`, `modules/sync-and-factory/`, and `modules/llm-router/`, added synthetic `modules/second-brain-wiki/examples/sample-wiki/` fixtures with offline tests, and cross-linked `aiwa eval` in `modules/README.md` (PR #112).
+
 ## 1.0.0 (2026-12-20)
 
 - Promoted `1.0.0rc1` to GA `1.0.0` with strict sensitivity tier ordering and defense-in-depth gates in `modules/llm-router/` (PR #99) and verified public launch at `aiwa.build`.
