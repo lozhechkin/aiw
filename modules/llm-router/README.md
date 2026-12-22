@@ -42,9 +42,15 @@ Each backend that passes all compliance, sensitivity, node-health, context-lengt
 - **Subscription utilization & ROI boost:** Optional 30-day SQLite telemetry (`provider_usage_daily`) gently boosts under-utilized fixed-cost subscriptions so prepaid capacity is not wasted, while never overriding safety or quota fuses.
 - **Laplace-smoothed reliability:** Recent 15-minute failures degrade a flaky backend smoothly before a full cooldown kicks in.
 
+## Prerequisites
+
+- Python 3.9+ standard library only (zero external dependencies).
+- Optional local Ollama / llama.cpp / vLLM node or prepaid API / CLI lanes.
+
 ## Security and removal
 
 - Keep your real `llm-pool.yaml` outside synced public repositories (for example `~/.config/aiwa/llm-pool.yaml`). This module never reads API keys or prompt contents.
-- Removing the module requires zero changes to AIWA Core: simply stop invoking `llm_router.py`.
+- **Upgrade:** `git pull` inside your `aiw` clone; your external `llm-pool.yaml` stays untouched.
+- **Remove:** Simply stop invoking `llm_router.py` and optionally delete `~/.config/aiwa/llm-pool.yaml`; AIWA Core continues working untouched.
 
 Return to the [AIWA README](../../README.md).
