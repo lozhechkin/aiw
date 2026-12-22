@@ -10,6 +10,7 @@
 - Updated project branding copy to the recursive AIWA acronym and "Open-Source AI Workspace" wording (PR #110).
 - Added standalone local-first multi-provider evaluation harness **`aiwa eval`** (`aiwa_eval/`, `docs/EVAL.md`) with passive prod-eval, rolling drift detection, and confidential local-only isolation (PR #111).
 - Aligned module contract docs across `modules/second-brain-wiki/`, `modules/sync-and-factory/`, and `modules/llm-router/`, added synthetic `modules/second-brain-wiki/examples/sample-wiki/` fixtures with offline tests, and cross-linked `aiwa eval` in `modules/README.md` (PR #112).
+- Added the `@aiwacommunity` Telegram community group link to `README.md` (PR #114).
 
 ## 1.0.0 (2026-12-20)
 
