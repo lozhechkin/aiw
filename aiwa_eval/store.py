@@ -99,7 +99,7 @@ class EvalStore:
     def _harden_files(self) -> None:
         for suffix in ("", "-wal", "-shm", "-journal"):
             cand = Path(f"{self.db_path}{suffix}")
-            if cand.exists():
+            if cand.is_symlink() or cand.exists():
                 _chmod_0600_nofollow(cand)
 
     @contextmanager
@@ -124,12 +124,14 @@ class EvalStore:
         self._guard_symlinks()
         if self.db_path.parent.is_symlink():
             raise OSError(f"refusing symlink eval DB parent: {self.db_path.parent}")
+        parent_existed = self.db_path.parent.exists()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            if not self.db_path.parent.is_symlink():
-                os.chmod(self.db_path.parent, 0o700)
-        except OSError:
-            pass
+        if not parent_existed:
+            try:
+                if not self.db_path.parent.is_symlink():
+                    os.chmod(self.db_path.parent, 0o700)
+            except OSError:
+                pass
         conn: sqlite3.Connection | None = None
         with _UMASK_LOCK:
             old_umask = os.umask(0o077)

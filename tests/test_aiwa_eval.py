@@ -255,6 +255,60 @@ class StandaloneAiwaEvalTests(unittest.TestCase):
             self.assertTrue(payload["ok"], f"action={action} failed: {payload}")
             self.assertFalse(ro_db.exists(), f"read-only action {action} created eval.db!")
 
+    def test_default_provider_exec_sanitizes_env_isolates_agy_cwd_and_validates_finops(self) -> None:
+        from unittest import mock
+        from aiwa_eval.harness import default_provider_exec
+
+        seen_calls: list[dict] = []
+
+        def fake_run(cmd, **kwargs):
+            seen_calls.append({"cmd": cmd, "env": kwargs.get("env"), "cwd": kwargs.get("cwd")})
+            exe = Path(cmd[0]).name
+            if exe == "agy":
+                return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps({"response": "ok"}), stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
+
+        dirty_env = {
+            "PATH": "/usr/bin",
+            "HOME": "/tmp/home",
+            "OPENAI_API_KEY": "sk-paid-key",
+            "ANTHROPIC_API_KEY": "sk-ant-paid",
+            "GEMINI_API_KEY": "AIza-paid",
+            "GOOGLE_API_KEY": "AIza-google",
+            "CLAUDE_CODE_USE_BEDROCK": "1",
+            "GITHUB_TOKEN": "ghp-token",
+            "GH_TOKEN": "ghp-token2",
+            "AWS_SECRET_ACCESS_KEY": "aws-sec",
+            "CUSTOM_SERVICE_API_KEY": "svc-key",
+        }
+        with mock.patch.dict(os.environ, dirty_env, clear=False), mock.patch("subprocess.run", side_effect=fake_run):
+            for prov in ("local_ollama", "codex", "antigravity", "claude"):
+                res = default_provider_exec(prov, "hello", 30, which_fn=lambda n: f"/usr/bin/{n}")
+                self.assertTrue(res["ok"], f"prov={prov} failed: {res}")
+
+        self.assertEqual(len(seen_calls), 4)
+        for call in seen_calls:
+            env = call["env"]
+            self.assertIsInstance(env, dict)
+            for forbidden in (
+                "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
+                "CLAUDE_CODE_USE_BEDROCK", "GITHUB_TOKEN", "GH_TOKEN", "AWS_SECRET_ACCESS_KEY",
+                "CUSTOM_SERVICE_API_KEY",
+            ):
+                self.assertNotIn(forbidden, env)
+        # agy runs inside isolated temporary cwd (not user's project directory)
+        agy_call = [c for c in seen_calls if Path(c["cmd"][0]).name == "agy"][0]
+        self.assertIsNotNone(agy_call["cwd"])
+        self.assertIn("aiwa-eval-agy-", str(agy_call["cwd"]))
+
+        # Malformed finops_snapshot fails closed instead of allowing cloud providers under --budget all
+        h = EvalHarness(EvalStore(self.tmp / "badfin.db"))
+        with self.assertRaises(ValueError):
+            h.filter_providers_by_budget(["codex"], budget_mode="all", finops_snapshot={"providers": []})
+        # Deduplicates requested providers
+        elig, _ = h.filter_providers_by_budget(["local_ollama", "LOCAL_OLLAMA"], budget_mode="local-only")
+        self.assertEqual(elig, ["local_ollama"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import random
 import re
@@ -31,6 +32,29 @@ _VERDICT_RE = re.compile(
     r"(?im)^\s*(?:[#*`>\-\s]*)?(?:FINAL\s+)?VERDICT\s*[:=-]\s*[*`]{0,2}(PASS|FAIL)[*`]{0,2}\s*\.?\s*$"
 )
 _SAFE_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$")
+_STRIP_ENV_KEYS = frozenset(
+    {
+        "OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_ORG_ID", "OPENAI_PROJECT",
+        "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
+        "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+        "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_API_KEY_FALLBACK",
+        "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GEMINI_BASE_URL",
+        "GITHUB_TOKEN", "GH_TOKEN",
+        "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+        "CLOUDFLARE_API_TOKEN", "TELEGRAM_BOT_TOKEN",
+    }
+)
+_STRIP_ENV_RE = re.compile(r"(?:_API_KEY|_SECRET(?:_KEY)?|_ACCESS_TOKEN)$", re.IGNORECASE)
+
+
+def _sanitized_cli_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
+    """Strip PAYG API keys, billing overrides, and unrelated secrets from child CLI env."""
+    src = os.environ if base_env is None else base_env
+    return {
+        k: v
+        for k, v in src.items()
+        if k.upper() not in _STRIP_ENV_KEYS and not _STRIP_ENV_RE.search(k)
+    }
 
 ProviderExecFn = Callable[[str, str, int], dict[str, Any]]
 JudgeExecFn = Callable[[str, str, str, str], str]
@@ -154,6 +178,7 @@ def default_provider_exec(
         raise ValueError(f"invalid local_model: {local_model!r}")
     t0 = time.monotonic()
     prov = provider.strip().lower()
+    cli_env = _sanitized_cli_env()
 
     if prov == "local_ollama":
         exe = which_fn("ollama")
@@ -161,7 +186,7 @@ def default_provider_exec(
             return {"ok": False, "error": "provider_cli_missing:local_ollama"}
         cmd = [exe, "run", local_model.strip()]
         try:
-            proc = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=timeout, check=False)
+            proc = subprocess.run(cmd, input=prompt, env=cli_env, capture_output=True, text=True, timeout=timeout, check=False)
         except subprocess.TimeoutExpired:
             return {"ok": False, "error": "eval_timeout", "duration_ms": int((time.monotonic() - t0) * 1000)}
         dur = max(1, int((time.monotonic() - t0) * 1000))
@@ -186,7 +211,7 @@ def default_provider_exec(
             out_file = Path(td) / "out.txt"
             cmd = [exe, "exec", "-C", td, "-s", "read-only", "--skip-git-repo-check", "--ephemeral", "-o", str(out_file), "-"]
             try:
-                proc = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=timeout, check=False)
+                proc = subprocess.run(cmd, input=prompt, cwd=td, env=cli_env, capture_output=True, text=True, timeout=timeout, check=False)
             except subprocess.TimeoutExpired:
                 return {"ok": False, "error": "eval_timeout", "duration_ms": int((time.monotonic() - t0) * 1000)}
             dur = max(1, int((time.monotonic() - t0) * 1000))
@@ -210,10 +235,11 @@ def default_provider_exec(
             return {"ok": False, "error": "provider_cli_missing:antigravity"}
         safe_prompt = (" " + prompt) if prompt.startswith("-") else prompt
         cmd = [exe, "--output-format", "json", "--effort", "low", "--print-timeout", f"{timeout}s", "--print", safe_prompt]
-        try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 15, check=False)
-        except subprocess.TimeoutExpired:
-            return {"ok": False, "error": "eval_timeout", "duration_ms": int((time.monotonic() - t0) * 1000)}
+        with tempfile.TemporaryDirectory(prefix="aiwa-eval-agy-") as td:
+            try:
+                proc = subprocess.run(cmd, cwd=td, env=cli_env, capture_output=True, text=True, timeout=timeout + 15, check=False)
+            except subprocess.TimeoutExpired:
+                return {"ok": False, "error": "eval_timeout", "duration_ms": int((time.monotonic() - t0) * 1000)}
         dur = max(1, int((time.monotonic() - t0) * 1000))
         raw = (proc.stdout or "").strip()
         obj: Any = None
@@ -265,7 +291,7 @@ def default_provider_exec(
         cmd = [exe, "-p", safe_prompt]
         with tempfile.TemporaryDirectory(prefix=f"aiwa-eval-{prov}-") as td:
             try:
-                proc = subprocess.run(cmd, cwd=td, capture_output=True, text=True, timeout=timeout, check=False)
+                proc = subprocess.run(cmd, cwd=td, env=cli_env, capture_output=True, text=True, timeout=timeout, check=False)
             except subprocess.TimeoutExpired:
                 return {"ok": False, "error": "eval_timeout", "duration_ms": int((time.monotonic() - t0) * 1000)}
         dur = max(1, int((time.monotonic() - t0) * 1000))
@@ -311,14 +337,18 @@ class EvalHarness:
         mode = budget_mode.strip().lower()
         if mode not in VALID_BUDGET_MODES:
             raise ValueError(f"invalid budget_mode: {budget_mode}")
+        if finops_snapshot is not None and not (isinstance(finops_snapshot, dict) and isinstance(finops_snapshot.get("providers"), dict)):
+            raise ValueError("invalid finops_snapshot: expected dict with 'providers' mapping")
         has_fin_provs = isinstance(finops_snapshot, dict) and isinstance(finops_snapshot.get("providers"), dict)
         fin_provs = finops_snapshot["providers"] if has_fin_provs else {}
         eligible: list[str] = []
         skipped: list[dict[str, str]] = []
+        seen_req: set[str] = set()
         for raw_p in requested:
             p = raw_p.strip().lower()
-            if not p:
+            if not p or p in seen_req:
                 continue
+            seen_req.add(p)
             fp = fin_provs.get(p) if has_fin_provs else None
             if (
                 "payg" in p
