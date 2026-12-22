@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.1.0 (2026-12-22)
+
 - Added machine-readable modules catalog (`catalog/modules.json`), extraction roadmap backlog (`docs/ROADMAP-MODULES.md`), and `CONTRIBUTING.md` (PR #103, #104).
 - Added **AI Subscription Manager v1 (Beta)** under `modules/finops-registry/` (`sub_manager.py`, 6 local CLI log collectors, `0600` SQLite WAL telemetry, renewal alerts, and honest Measured/Estimated/Unavailable ROI reports; PR #106).
 - Added **Vault & Secrets Guard v1 (Beta)** under `modules/vault-and-secrets-guard/` (read-only secrets auditor, fail-closed sanitized search staging, and `age` vault wrapper; PR #107).
