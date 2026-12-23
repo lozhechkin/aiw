@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 from typing import Any
+from urllib.parse import urlparse
 
 from guard.patterns import (
     atomic_write_0600,
@@ -27,6 +28,22 @@ from guard.patterns import (
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ENV_VAR_RE = re.compile(r"^[A-Z_][A-Z0-9_]*$")
+VALID_AUTH_MODES = ("static_token", "oidc", "oauth_cli", "github_app")
+
+
+def _validate_renew_url(raw: Any) -> str | None:
+    """Validate optional renew_url: must be clean https:// with no credentials, query, or fragment."""
+    if not isinstance(raw, str) or not raw.strip():
+        return "renew_url must be a non-empty https:// URL"
+    url = raw.strip()
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or not parsed.netloc:
+        return "renew_url must use https:// with a valid host"
+    if parsed.username or parsed.password:
+        return "renew_url must not contain embedded credentials"
+    if parsed.query or parsed.fragment:
+        return "renew_url must not include query parameters or fragments"
+    return None
 
 
 def _parse_date(raw: Any) -> datetime.date | None:
@@ -67,6 +84,22 @@ def validate_vault_payload(data: Any) -> list[str]:
             problems.append(f"{label}: rotated_at must be YYYY-MM-DD")
         if entry.get("expires_at") and _parse_date(entry["expires_at"]) is None:
             problems.append(f"{label}: expires_at must be YYYY-MM-DD")
+        if entry.get("renew_url") is not None:
+            url_err = _validate_renew_url(entry["renew_url"])
+            if url_err:
+                problems.append(f"{label}: {url_err}")
+        if entry.get("scopes") is not None:
+            scopes = entry["scopes"]
+            if not isinstance(scopes, list) or not all(
+                isinstance(s, str) and s.strip() for s in scopes
+            ):
+                problems.append(f"{label}: scopes must be a list of non-empty strings")
+        if entry.get("owner_hub") is not None and (
+            not isinstance(entry["owner_hub"], str) or not entry["owner_hub"].strip()
+        ):
+            problems.append(f"{label}: owner_hub must be a non-empty string")
+        if entry.get("auth_mode") is not None and entry["auth_mode"] not in VALID_AUTH_MODES:
+            problems.append(f"{label}: auth_mode must be one of {', '.join(VALID_AUTH_MODES)}")
     return problems
 
 
@@ -99,19 +132,22 @@ def build_secret_free_index(
                 rot_status = "ok"
 
         # Strictly omit `value` — expose only non-reversible 12-char SHA-256 fingerprint
-        rows.append(
-            {
-                "id": str(entry["id"]),
-                "env_var": str(entry["env_var"]),
-                "provider": str(entry.get("provider") or "generic"),
-                "target": str(entry.get("target") or "default"),
-                "rotated_at": entry.get("rotated_at"),
-                "expires_at": exp_raw,
-                "days_until_expiry": days_until,
-                "rotation_status": rot_status,
-                "fingerprint": fingerprint_secret(str(entry["value"])),
-            }
-        )
+        row: dict[str, Any] = {
+            "id": str(entry["id"]),
+            "env_var": str(entry["env_var"]),
+            "provider": str(entry.get("provider") or "generic"),
+            "target": str(entry.get("target") or "default"),
+            "owner_hub": str(entry["owner_hub"]).strip() if entry.get("owner_hub") else None,
+            "auth_mode": str(entry.get("auth_mode") or "static_token"),
+            "scopes": [str(s).strip() for s in entry.get("scopes", [])] if entry.get("scopes") else [],
+            "renew_url": str(entry["renew_url"]).strip() if entry.get("renew_url") else None,
+            "rotated_at": entry.get("rotated_at"),
+            "expires_at": exp_raw,
+            "days_until_expiry": days_until,
+            "rotation_status": rot_status,
+            "fingerprint": fingerprint_secret(str(entry["value"])),
+        }
+        rows.append(row)
 
     return {
         "schema": "aiwa-vault-index-v1",
@@ -122,6 +158,116 @@ def build_secret_free_index(
         "expiring_30d_count": expiring_30d_count,
         "entries": rows,
     }
+
+
+def check_index_expiry(
+    index_path: Path,
+    *,
+    warn_days: int = 14,
+    today: datetime.date | None = None,
+) -> dict[str, Any]:
+    """Read-only expiry & renewal-card report over a strictly secret-free vault-index.json."""
+    if warn_days < 0:
+        raise ValueError("warn_days must be >= 0")
+    check_regular_non_symlink(index_path)
+    data = json.loads(index_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or data.get("schema") != "aiwa-vault-index-v1":
+        raise ValueError("index must be an object with schema='aiwa-vault-index-v1'")
+    if data.get("secret_values_included") is not False:
+        raise ValueError("refusing index without secret_values_included=false")
+    entries = data.get("entries")
+    if not isinstance(entries, list):
+        raise ValueError("index must contain an 'entries' list")
+
+    ref_today = today or datetime.date.today()
+    expired: list[dict[str, Any]] = []
+    expiring_soon: list[dict[str, Any]] = []
+    ok_entries: list[dict[str, Any]] = []
+    no_expiry: list[dict[str, Any]] = []
+    static_token_count = 0
+
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise ValueError("index entries must be objects")
+        if "value" in entry:
+            raise ValueError("refusing index containing plaintext 'value' field")
+        auth_mode = str(entry.get("auth_mode") or "static_token")
+        if auth_mode == "static_token":
+            static_token_count += 1
+        exp_raw = entry.get("expires_at")
+        exp_dt = _parse_date(exp_raw) if exp_raw else None
+        card = {
+            "id": str(entry.get("id") or ""),
+            "env_var": str(entry.get("env_var") or ""),
+            "provider": str(entry.get("provider") or "generic"),
+            "target": str(entry.get("target") or "default"),
+            "owner_hub": entry.get("owner_hub"),
+            "auth_mode": auth_mode,
+            "scopes": list(entry.get("scopes") or []),
+            "renew_url": entry.get("renew_url"),
+            "expires_at": exp_raw,
+            "days_until_expiry": (exp_dt - ref_today).days if exp_dt is not None else None,
+        }
+        if exp_dt is None:
+            card["status"] = "no_expiry"
+            no_expiry.append(card)
+        else:
+            days_left = card["days_until_expiry"]
+            assert days_left is not None
+            if days_left < 0:
+                card["status"] = "expired"
+                expired.append(card)
+            elif days_left <= warn_days:
+                card["status"] = "expiring_soon"
+                expiring_soon.append(card)
+            else:
+                card["status"] = "ok"
+                ok_entries.append(card)
+
+    renewal_cards = sorted(
+        [*expired, *expiring_soon],
+        key=lambda c: (c["days_until_expiry"] if c["days_until_expiry"] is not None else 99999, c["id"]),
+    )
+    return {
+        "schema": "aiwa-vault-expiry-report-v1",
+        "read_only": True,
+        "secret_values_included": False,
+        "checked_date": ref_today.isoformat(),
+        "warn_days": warn_days,
+        "entry_count": len(entries),
+        "static_token_count": static_token_count,
+        "expired_count": len(expired),
+        "expiring_soon_count": len(expiring_soon),
+        "ok_count": len(ok_entries),
+        "no_expiry_count": len(no_expiry),
+        "ok": len(expired) == 0 and len(expiring_soon) == 0,
+        "renewal_cards": renewal_cards,
+    }
+
+
+def render_expiry_text(report: dict[str, Any]) -> str:
+    lines = [
+        f"Vault Expiry Check ({report['checked_date']}, warn <= {report['warn_days']}d)",
+        f"Entries: {report['entry_count']} (static_token={report['static_token_count']}) | "
+        f"Expired: {report['expired_count']} | Expiring soon: {report['expiring_soon_count']} | "
+        f"OK: {report['ok_count']} | No expiry: {report['no_expiry_count']}",
+    ]
+    cards = report.get("renewal_cards", [])
+    if not cards:
+        lines.append("All tracked tokens are outside the renewal warning window.")
+        return "\n".join(lines)
+    lines.append("\nRenewal Cards (zero secret values):")
+    for c in cards:
+        hub = f" hub={c['owner_hub']}" if c.get("owner_hub") else ""
+        scopes = ", ".join(c["scopes"]) if c.get("scopes") else "unspecified"
+        url = c.get("renew_url") or "not set"
+        lines.append(
+            f"  - [{c['status'].upper()}] {c['env_var']} ({c['provider']}{hub}): "
+            f"expires={c['expires_at']} ({c['days_until_expiry']}d)\n"
+            f"    scopes: {scopes}\n"
+            f"    renew_url: {url}"
+        )
+    return "\n".join(lines)
 
 
 def _resolve_age_bin(age_bin: str) -> str:
