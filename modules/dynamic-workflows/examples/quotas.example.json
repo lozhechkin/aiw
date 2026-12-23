@@ -1,0 +1,20 @@
+{
+  "providers": {
+    "codex": {
+      "status": "ok",
+      "windows": [{ "label": "7d", "used_percent": 30.0 }]
+    },
+    "claude": {
+      "status": "ok",
+      "windows": [{ "label": "5h", "used_percent": 40.0 }]
+    },
+    "gemini": {
+      "status": "ok",
+      "windows": [{ "label": "5h", "used_percent": 25.0 }]
+    },
+    "local_ollama": {
+      "status": "ok",
+      "nodes": [{ "id": "workstation", "state": "online" }]
+    }
+  }
+}

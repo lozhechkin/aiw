@@ -1,0 +1,33 @@
+[
+  {
+    "key": "branch_local",
+    "title": "Analyze architecture constraints ($0 local model)",
+    "kind": "research",
+    "capability": "research",
+    "provider": "local_ollama",
+    "depends_on": []
+  },
+  {
+    "key": "branch_cloud",
+    "title": "Audit security & UX invariants",
+    "kind": "research",
+    "capability": "research",
+    "provider": "gemini",
+    "depends_on": []
+  },
+  {
+    "key": "implement",
+    "title": "Combine both analyses and implement deliverable + tests",
+    "kind": "implement",
+    "capability": "coding",
+    "provider": "codex",
+    "depends_on": ["branch_local", "branch_cloud"]
+  },
+  {
+    "key": "critic",
+    "title": "Independent cross-model critic verification",
+    "kind": "critic",
+    "capability": "critic",
+    "depends_on": ["implement"]
+  }
+]

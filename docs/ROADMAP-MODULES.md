@@ -137,8 +137,8 @@ A developer paying for 3 AI subscriptions runs `scan` on local CLI session logs 
 - **Dependencies:** `aiwa-core`, `ai-subscription-manager`.
 - **Effort:** Large (5–6 PRs). **Risks:** Users accidentally exposing localhost panels publicly without auth (must bind `127.0.0.1` strictly and refuse `0.0.0.0` without explicit auth middleware).
 
-### 8. Dynamic Workflow Engine *(Concept / Research)*
-- **Status:** Research direction only — not yet running in the founder's workspace.
-- **Concept:** Dynamic task decomposition, model/node selection, and mid-flight replanning accounting for task complexity, model strengths, local compute, privacy bounds, cost, remaining quotas, quota reset timers, and portfolio priorities.
-- **Dependencies:** `aiwa-core`, `llm-router`, `ai-subscription-manager`, `multi-agent-orchestrator`.
-- **Next step:** Design RFC and offline simulator once Subscription Manager and Multi-Agent Orchestrator stabilize.
+### 8. Dynamic Workflow Engine *(Shipped as Public Beta — `modules/dynamic-workflows/`)*
+- **Status:** Shipped as v1 Public Beta in [`modules/dynamic-workflows/`](../modules/dynamic-workflows/README.md) (also running in opt-in mode in the founder's workspace).
+- **Shipped scope:** Multi-provider DAG orchestrator with Shadow Mode default, No-PAYG enforcement, `$0` local Ollama offload, confidential local-only fail-closed gates, parallel `ThreadPoolExecutor` execution, automatic failover, and cross-model independent critic verification.
+- **Dependencies:** `aiwa-core`, `llm-router`.
+- **Next step:** Gather community feedback on custom CLI `step_runner` adapters and multi-provider benchmarks.

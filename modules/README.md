@@ -4,7 +4,7 @@ AIWA follows an **Arduino-style modular architecture**: start in 2 minutes with 
 
 The machine-readable source of truth for all modules, starter presets, user scenarios, and horizons is [`catalog/modules.json`](../catalog/modules.json) (checked in CI by [`tests/test_modules_catalog.py`](../tests/test_modules_catalog.py)).
 
-## Available Today (11 Components: Core + 10 DIY Modules)
+## Available Today (13 Components: Core + 12 DIY Modules)
 
 | Module | Directory | What it solves | Runtime stack | Founder's workspace |
 | --- | --- | --- | --- | --- |
@@ -19,6 +19,8 @@ The machine-readable source of truth for all modules, starter presets, user scen
 | **Telegram Inbox Worker** | [`modules/telegram-inbox-worker/`](telegram-inbox-worker/README.md) | Capture private Telegram text, optional Whisper voice notes, and tasks into `00 Inbox` with secret scrubbing | Cloudflare Workers Free | Running (extended) |
 | **GitHub MCP Proxy** | [`modules/github-mcp-proxy/`](github-mcp-proxy/README.md) | Scoped OAuth 2.1 + PKCE branch/PR proxy blocking direct pushes to `main`, merges, and deletions | Cloudflare Workers Free | Running |
 | **Sync Recipes & Software Factory** | [`modules/sync-and-factory/`](sync-and-factory/README.md) | Multi-device sync recipes (Drive, Syncthing, iCloud, Obsidian + Working Copy) + portable `aiwa-build` skill | Markdown + `SKILL.md` | Running |
+| **Portable Integration Hub (Beta)** | [`modules/integration-hub/`](integration-hub/README.md) | Zero-secret connector catalog (`integrations.yaml`), CLI diagnostics, `AGENTS.md` syncer & read-only MCP stdio server | Pure Python 3.9+ stdlib | Running |
+| **Dynamic Workflows (Beta)** | [`modules/dynamic-workflows/`](dynamic-workflows/README.md) | Multi-provider DAG orchestrator with Shadow Mode default, No-PAYG, `$0` local offload, parallel execution & cross-model critic | Pure Python 3.9+ stdlib + SQLite | Running (opt-in) |
 
 ## Companion Tooling
 
@@ -31,7 +33,7 @@ The machine-readable source of truth for all modules, starter presets, user scen
 See [`docs/ROADMAP-MODULES.md`](../docs/ROADMAP-MODULES.md), [Discussions #105](https://github.com/lozhechkin/aiw/discussions/105), and [`https://aiwa.build/#roadmap`](https://aiwa.build/#roadmap) for detailed extraction plans, community voting, and honest maturity statuses:
 
 - **Coming next:** *All 4 modules from the first extraction wave (`AI Subscription Manager`, `Vault & Secrets Guard`, `Personal AI Chief of Staff`, `Voice to Action`) are now shipped as v1 Beta!* Vote on the next wave in [Discussions #105](https://github.com/lozhechkin/aiw/discussions/105).
-- **On the horizon:** `Multi-Agent Orchestrator`, `Autonomous Product Owner`, `Mission Control (Local Panel)` *(running in founder's workspace)*, and `Dynamic Workflow Engine` *(Concept / Research)*.
+- **On the horizon:** `Multi-Agent Orchestrator`, `Autonomous Product Owner`, and `Mission Control (Local Panel)` *(running in founder's workspace)*.
 
 ## Module Design Contract (Including Future Community Modules)
 
