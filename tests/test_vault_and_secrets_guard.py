@@ -18,7 +18,13 @@ EXAMPLES = GUARD_DIR / "examples"
 sys.path.insert(0, str(GUARD_DIR))
 from guard.auditor import audit_secrets  # noqa: E402
 from guard.search_stage import MARKER_FILENAME, stage_sanitized_search_mirror  # noqa: E402
-from guard.vault import build_secret_free_index, encrypt_vault, render_env_from_vault  # noqa: E402
+from guard.vault import (  # noqa: E402
+    build_secret_free_index,
+    check_index_expiry,
+    encrypt_vault,
+    render_env_from_vault,
+    validate_vault_payload,
+)
 
 
 def _make_mock_age_script(directory: Path) -> Path:
@@ -228,6 +234,79 @@ class VaultAndSecretsGuardTests(unittest.TestCase):
         self.assertFalse(parsed["vault_index"]["secret_values_included"])
         self.assertNotIn("EXAMPLE_SYNTHETIC_VALUE_ALPHA_001", res.stdout)
         self.assertNotIn("example_demo_shared_value_001", res.stdout)
+
+    def test_vault_index_renewal_metadata_and_check_expiry_cli(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            index_path = root / "vault-index.json"
+            raw = json.loads((EXAMPLES / "vault-plaintext.example.json").read_text(encoding="utf-8"))
+            idx = build_secret_free_index(raw, today=datetime.date(2026, 12, 21))
+            index_path.write_text(json.dumps(idx, indent=2), encoding="utf-8")
+
+            # Verify secret-free renewal metadata propagated
+            by_id = {e["id"]: e for e in idx["entries"]}
+            self.assertEqual(by_id["demo-expiring-token"]["owner_hub"], "deploy-hub")
+            self.assertEqual(by_id["demo-expiring-token"]["scopes"], ["pages:edit", "workers:write"])
+            self.assertEqual(
+                by_id["demo-expiring-token"]["renew_url"],
+                "https://example.com/profile/api-tokens",
+            )
+            self.assertEqual(by_id["demo-expiring-token"]["auth_mode"], "static_token")
+
+            # Check-expiry with warn_days=14 on 2026-12-21: 1 expired (Dec 1), 0 expiring<=14d (Jan 5 is 15d away)
+            rep14 = check_index_expiry(index_path, warn_days=14, today=datetime.date(2026, 12, 21))
+            self.assertTrue(rep14["read_only"])
+            self.assertFalse(rep14["secret_values_included"])
+            self.assertEqual(rep14["expired_count"], 1)
+            self.assertEqual(rep14["expiring_soon_count"], 0)
+            self.assertFalse(rep14["ok"])
+
+            # Check-expiry CLI with warn_days=20 + --strict catches both expired and expiring_soon and exits 1
+            cli_res = subprocess.run(
+                [
+                    sys.executable,
+                    str(CLI),
+                    "vault",
+                    "check-expiry",
+                    "--index",
+                    str(index_path),
+                    "--warn-days",
+                    "20",
+                    "--today",
+                    "2026-12-21",
+                    "--strict",
+                    "--json",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(cli_res.returncode, 1, cli_res.stderr)
+            parsed = json.loads(cli_res.stdout)
+            self.assertEqual(parsed["expired_count"], 1)
+            self.assertEqual(parsed["expiring_soon_count"], 1)
+            self.assertEqual(len(parsed["renewal_cards"]), 2)
+            self.assertEqual(parsed["renewal_cards"][1]["renew_url"], "https://example.com/profile/api-tokens")
+            self.assertNotIn("EXAMPLE_SYNTHETIC_VALUE", cli_res.stdout)
+
+            # Fail-closed validation: reject http://, query params, and embedded credentials in renew_url
+            for bad_url in (
+                "http://example.com/tokens",
+                "https://example.com/tokens?secret=123",
+                "https://user:pass@example.com/tokens",
+            ):
+                bad = json.loads(json.dumps(raw))
+                bad["entries"][0]["renew_url"] = bad_url
+                probs = validate_vault_payload(bad)
+                self.assertTrue(any("renew_url" in p for p in probs), f"Expected renew_url error for {bad_url}")
+
+            # Fail-closed check-expiry: refuse any index file containing a plaintext 'value' field
+            poisoned = root / "poisoned-index.json"
+            bad_idx = json.loads(json.dumps(idx))
+            bad_idx["entries"][0]["value"] = "SHOULD_NEVER_BE_HERE"
+            poisoned.write_text(json.dumps(bad_idx), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                check_index_expiry(poisoned)
 
 
 if __name__ == "__main__":

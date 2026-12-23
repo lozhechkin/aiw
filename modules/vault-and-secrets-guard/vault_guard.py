@@ -4,7 +4,7 @@
 Subcommands:
   secrets-audit  Strictly read-only host .env/key permissions, duplicate fingerprint & Git-leak audit.
   search-stage   Build a fail-closed sanitized Markdown mirror for local search / MCP / RAG.
-  vault          Zero-custom-crypto `age` encrypted vault (encrypt, render-env, index).
+  vault          Zero-custom-crypto `age` encrypted vault (encrypt, render-env, index, check-expiry).
   demo           Run a 100% offline end-to-end demo on synthetic temp fixtures (no age binary required).
 """
 
@@ -26,8 +26,10 @@ from guard.auditor import audit_secrets, render_audit_text  # noqa: E402
 from guard.search_stage import stage_sanitized_search_mirror  # noqa: E402
 from guard.vault import (  # noqa: E402
     build_secret_free_index,
+    check_index_expiry,
     encrypt_vault,
     render_env_from_vault,
+    render_expiry_text,
     validate_vault_payload,
 )
 
@@ -98,6 +100,13 @@ def _cmd_vault(args: argparse.Namespace) -> int:
             )
             print(json.dumps(res, indent=2))
             return 0
+        if args.vault_cmd == "check-expiry":
+            rep = check_index_expiry(args.index, warn_days=args.warn_days, today=today)
+            if args.as_json:
+                print(json.dumps(rep, indent=2))
+            else:
+                print(render_expiry_text(rep))
+            return 0 if rep["ok"] or not args.strict else 1
         if args.vault_cmd == "render-env":
             res = render_env_from_vault(
                 args.vault,
@@ -166,9 +175,11 @@ def _cmd_demo(args: argparse.Namespace) -> int:
             f"Expiring <=30d: {index_rep['expiring_30d_count']} | secret_values_included={index_rep['secret_values_included']}"
         )
         for row in index_rep["entries"]:
+            scopes_txt = f" scopes=[{', '.join(row['scopes'])}]" if row.get("scopes") else ""
+            renew_txt = f" renew={row['renew_url']}" if row.get("renew_url") else ""
             print(
                 f"  - {row['env_var']} ({row['provider']}): status={row['rotation_status']} "
-                f"expires={row['expires_at'] or 'none'} {row['fingerprint']}"
+                f"expires={row['expires_at'] or 'none'}{scopes_txt}{renew_txt} {row['fingerprint']}"
             )
     return 0
 
@@ -212,6 +223,13 @@ def main(argv: list[str] | None = None) -> int:
     p_vr.add_argument("--output", type=Path, required=True)
     p_vr.add_argument("--target", default="default")
     p_vr.add_argument("--age-bin", default="age")
+
+    p_vc = vsub.add_parser("check-expiry", help="Read-only expiry check & renewal cards over secret-free vault-index.json")
+    p_vc.add_argument("--index", type=Path, required=True)
+    p_vc.add_argument("--warn-days", type=int, default=14, help="Warn when days_until_expiry <= N (default: 14)")
+    p_vc.add_argument("--today", help="Override reference date (YYYY-MM-DD)")
+    p_vc.add_argument("--strict", action="store_true", help="Exit 1 if any entry is expired or expiring within warn-days")
+    p_vc.add_argument("--json", action="store_true", dest="as_json")
 
     p_demo = sub.add_parser("demo", help="Run 100% offline end-to-end demo on synthetic fixtures")
     p_demo.add_argument("--json", action="store_true", dest="as_json")

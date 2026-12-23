@@ -15,7 +15,15 @@ Zero-dependency Python 3.9+ stdlib security hygiene toolkit (plus optional stand
 3. **Zero-Custom-Crypto `age` Vault (`vault`):**
    - Delegates all encryption/decryption strictly to the standard `age` binary (via stdin/memory pipes — no plaintext temp files).
    - Refuses to render `.env` inside any Git working tree or cloud-synced folder (Drive, iCloud, Dropbox, OneDrive).
-   - Enforces `0600` permissions via `O_NOFOLLOW` and exports a strictly **secret-free** `vault-index.json` so AI agents can audit rotation and expiry dates safely.
+   - Enforces `0600` permissions via `O_NOFOLLOW` and exports a strictly **secret-free** `vault-index.json` (with `expires_at`, `scopes`, `owner_hub`, `auth_mode`, and clean `https://` `renew_url` deep-links) so AI agents can run `vault check-expiry` and emit actionable renewal cards without ever seeing secret values.
+
+## Solving the "Token Tax": Eliminate → Isolate → Audit
+
+Modern AI coding makes writing an app take 5 minutes, while babysitting one-time API tokens, expired PATs, and `.env` sprawl across unfamiliar dashboards takes 45. AIWA solves this structurally in three layers:
+
+1. **Eliminate static tokens where possible:** Prefer OIDC federation for CI/storage deploys (GitHub Actions → R2/AWS/GCP), OAuth CLIs (`gh auth`, `wrangler login`, `gcloud`) or GitHub Apps, and `$0` local Ollama + flat-rate CLI subscriptions over proliferating PAYG API keys.
+2. **Isolate remaining tokens behind an Agent-Blind Hub:** Instead of copying deploy or messaging tokens into every project `.env`, place one isolated privileged broker service per domain (e.g., a local systemd Deploy Hub that reads a root-only `.env`, verifies green GitHub CI on the requested SHA, and deploys on behalf of an unprivileged agent). The AI agent never has read access to the token.
+3. **Audit the unavoidable leftovers without exposing values:** Store unavoidable one-time keys once in `vault.age`, record `scopes`, `expires_at`, and the direct `renew_url` in `vault-index.json`, and run `vault check-expiry --warn-days 14` weekly so renewal takes 45 seconds instead of hunting through redesigned UIs.
 
 ## 30-Second Offline Demo (No `age` Binary Required)
 
@@ -51,6 +59,11 @@ python3 modules/vault-and-secrets-guard/vault_guard.py vault render-env \
   --identity ~/.config/age/keys.txt \
   --output ~/.config/aiwa/workstation.env \
   --target workstation
+
+# 5. Read-only expiry check & renewal cards (zero secret values, safe for any AI agent)
+python3 modules/vault-and-secrets-guard/vault_guard.py vault check-expiry \
+  --index ~/AIWorkspace/99\ System/vault-index.json \
+  --warn-days 14
 ```
 
 ## Upgrade & Clean Removal
