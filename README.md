@@ -56,9 +56,9 @@ python3 aiworkspace.py check ~/AIWorkspace-demo
 
 | Horizon | Components | Details |
 | --- | --- | --- |
-| **Available today** | **AIWA Core** + 10 DIY modules (`llm-router`, `finops-registry`, `AI Subscription Manager` (Beta), `second-brain-wiki`, `vault-and-secrets-guard` (Beta), `personal-chief-of-staff` (Beta), `voice-to-action` (Beta), `telegram-inbox-worker`, `github-mcp-proxy`, `sync-and-factory`) + [`aiwa eval`](docs/EVAL.md) (Beta) | [Modules catalog](modules/README.md) · [`catalog/modules.json`](catalog/modules.json) |
+| **Available today** | **AIWA Core** + 12 DIY modules (`llm-router`, `finops-registry`, `AI Subscription Manager` (Beta), `second-brain-wiki`, `vault-and-secrets-guard` (Beta), `personal-chief-of-staff` (Beta), `voice-to-action` (Beta), `telegram-inbox-worker`, `github-mcp-proxy`, `sync-and-factory`, `integration-hub` (Beta), `dynamic-workflows` (Beta)) + [`aiwa eval`](docs/EVAL.md) (Beta) | [Modules catalog](modules/README.md) · [`catalog/modules.json`](catalog/modules.json) |
 | **Coming next** | *Wave 1 shipped as v1 Beta!* Next wave is open for community voting in [Discussions #105](https://github.com/lozhechkin/aiw/discussions/105) | [Extraction backlog](docs/ROADMAP-MODULES.md) |
-| **On the horizon** | **Multi-Agent Orchestrator**, **Autonomous Product Owner**, **Mission Control (Local Panel)** *(running in founder's workspace)*, **Dynamic Workflow Engine** *(concept / research)* | [Extraction backlog](docs/ROADMAP-MODULES.md) · [Founder's OS walkthrough](https://aiwa.build/founder/) |
+| **On the horizon** | **Multi-Agent Orchestrator**, **Autonomous Product Owner**, **Mission Control (Local Panel)** *(running in founder's workspace)* | [Extraction backlog](docs/ROADMAP-MODULES.md) · [Founder's OS walkthrough](https://aiwa.build/founder/) |
 
 ## Quick start with Drive and GitHub
 

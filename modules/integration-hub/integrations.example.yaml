@@ -1,0 +1,74 @@
+# Portable AIWA Integration Hub example catalog (zero secrets, schema v1).
+# Copy to config/integrations.yaml and customize the CLIs installed on your machine.
+schema_version: 1
+
+domain_policies:
+  mail:
+    default_mode: read-only
+    default_sources: [gmail, outlook]
+    scrub_secrets: true
+  calendar:
+    default_mode: read-only
+  docs:
+    default_mode: read-only
+
+integrations:
+  - id: gmail
+    domain: mail
+    display_name: Gmail CLI
+    mode: read-only
+    sensitivity_max: personal
+    provider_runtime: local-cli
+    cli: gmail
+    health_cmd: [gmail, --version]
+    triggers: [gmail, email, inbox, mail]
+    auto_include: true
+    notes: Local CLI connector for personal Gmail (read-only).
+
+  - id: outlook
+    domain: mail
+    display_name: Outlook CLI Bridge
+    mode: read-only
+    sensitivity_max: personal
+    provider_runtime: local-cli
+    cli: outlook-cli
+    health_cmd: [outlook-cli, status]
+    triggers: [outlook, hotmail, live, mail]
+    auto_include: true
+    notes: Local read-only bridge for Outlook.com / Microsoft 365.
+
+  - id: gcalendar
+    domain: calendar
+    display_name: Google Calendar CLI
+    mode: read-only
+    sensitivity_max: personal
+    provider_runtime: local-cli
+    cli: gcalendar
+    health_cmd: [gcalendar, --version]
+    triggers: [calendar, schedule, meeting, freebusy]
+    auto_include: true
+    notes: Read-only agenda and free/busy lookup.
+
+  - id: github
+    domain: code
+    display_name: GitHub CLI
+    mode: read-write
+    sensitivity_max: confidential
+    provider_runtime: local-cli
+    cli: gh
+    health_cmd: [gh, auth, status]
+    triggers: [github, pr, issue, repo]
+    auto_include: true
+    notes: Pull requests, issues, and CI inspection via official gh CLI.
+
+  - id: local-llm
+    domain: llm
+    display_name: Local Ollama Pool ($0)
+    mode: read-only
+    sensitivity_max: confidential
+    provider_runtime: local-cli
+    cli: ollama
+    health_cmd: [ollama, list]
+    triggers: [ollama, local-llm, qwen, confidential]
+    auto_include: true
+    notes: Zero-marginal-cost local inference for routine and confidential tasks.
