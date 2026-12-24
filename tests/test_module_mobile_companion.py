@@ -138,6 +138,16 @@ class MobileCompanionModuleTests(unittest.TestCase):
     def test_demo_rehearsal_passes(self) -> None:
         self.assertEqual(self.mod.run_demo(), 0)
 
+    def test_bundled_chess_offline_plugin_loads(self) -> None:
+        examples_dir = REPO_ROOT / "modules" / "mobile-companion" / "examples"
+        with tempfile.TemporaryDirectory() as td:
+            be = self.mod.WorkspaceMobileBackend(Path(td), token="b" * 32, plugins_dir=examples_dir)
+            code, caps = be.get_capabilities()
+            self.assertEqual(code, 200)
+            self.assertIn("plugins", caps["modules"])
+            ids = [p["id"] for p in caps["plugins"]]
+            self.assertIn("chess-offline", ids)
+
 
 if __name__ == "__main__":
     unittest.main()
