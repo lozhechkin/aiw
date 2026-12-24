@@ -441,6 +441,39 @@
         "python3 modules/integration-hub/hub_cli.py status"
       ],
       "last_verified": "2026-12-23"
+    },
+    {
+      "id": "mobile-companion",
+      "name": "Mobile Companion Bridge (Beta)",
+      "summary": "Zero-dependency Python stdlib server implementing AIWA Mobile Protocol v1 (Bring Your Own Server): dynamic /capabilities discovery, aiwa://pair QR onboarding, idempotent Inbox capture, offline Markdown wiki snapshots, and verified HTML5 workspace plugin manifests.",
+      "user_problem": "Most open-source AI workspaces only work at a laptop CLI and lack a private, zero-cloud-cost mobile companion for offline capture, decisions, and second-brain wiki reading.",
+      "demonstrable_outcome": "Generate a 0600 pairing token + aiwa://pair URI, run a self-hosted Protocol v1 server on localhost, capture notes idempotently into 00 Inbox, and serve offline Markdown wiki snapshots with access: fields stripped.",
+      "horizon": "available_today",
+      "status": "available",
+      "maturity": "beta",
+      "running_in_founder_workspace": true,
+      "founder_notes": "Runs in the founder's workspace behind Cloudflare Access with an Expo/iOS companion app. Public Beta packages the portable Python stdlib Protocol v1 server, QR pairing generator, offline wiki snapshotter, and plugin manifest API.",
+      "founder_section_anchor": "founder-core",
+      "dependencies": [
+        "aiwa-core"
+      ],
+      "runtime_requirements": "Python 3.9+ standard library only",
+      "infrastructure_requirements": "Localhost + user's own Tailscale, Cloudflare Tunnel, or LAN (zero central cloud backend)",
+      "supported_platforms": [
+        "macOS",
+        "Linux",
+        "iOS"
+      ],
+      "code_path": "modules/mobile-companion",
+      "code_url": "https://github.com/lozhechkin/aiw/tree/main/modules/mobile-companion",
+      "docs_url": "https://github.com/lozhechkin/aiw/blob/main/modules/mobile-companion/README.md",
+      "discussions_url": "https://github.com/lozhechkin/aiw/discussions/105",
+      "issues_url": "https://github.com/lozhechkin/aiw/issues/new?template=feature_request.yml&title=%5BModule%5D+Mobile+Companion",
+      "install_commands": [
+        "python3 modules/mobile-companion/mobile_server.py demo",
+        "python3 modules/mobile-companion/mobile_server.py pair --url https://your-host.example.com"
+      ],
+      "last_verified": "2026-12-24"
     }
   ],
   "presets": [
