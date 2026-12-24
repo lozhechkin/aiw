@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+  <title>AIWA Offline Focus &amp; Scratchpad</title>
+  <style>
+    :root { --bg:#f4f5f7; --card:#fff; --fg:#111827; --muted:#4b5563; --line:#cfd6e0; --accent:#0859b8; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#090c10; --card:#0d1117; --fg:#e6edf3; --muted:#8b949e; --line:#222c3a; --accent:#58a6ff; }
+    }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,sans-serif; background:var(--bg); color:var(--fg); padding:14px; }
+    h1 { font-size:16px; margin:0 0 10px; letter-spacing:.03em; }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:4px; padding:12px; margin-bottom:12px; }
+    .timer { font-family:Menlo,monospace; font-size:40px; font-weight:700; text-align:center; padding:8px 0; font-variant-numeric:tabular-nums; }
+    .bar { display:flex; gap:8px; justify-content:center; flex-wrap:wrap; }
+    button { padding:8px 14px; border:1px solid var(--line); background:transparent; color:var(--fg); border-radius:4px; font-weight:700; font-size:12px; min-height:38px; }
+    button.pri { background:var(--accent); color:#fff; border-color:var(--accent); }
+    textarea { width:100%; box-sizing:border-box; min-height:200px; border:1px solid var(--line); border-radius:4px; padding:10px; font-family:Menlo,monospace; font-size:12.5px; background:transparent; color:var(--fg); resize:vertical; }
+    .meta { font-family:Menlo,monospace; font-size:10.5px; color:var(--muted); margin-top:6px; }
+  </style>
+</head>
+<body>
+  <h1>FOCUS TIMER &amp; SCRATCHPAD</h1>
+  <div class="card">
+    <div id="clock" class="timer">25:00</div>
+    <div class="bar">
+      <button id="toggle" class="pri" type="button">Start</button>
+      <button id="m25" type="button">25m</button>
+      <button id="m5" type="button">5m</button>
+      <button id="reset" type="button">Reset</button>
+    </div>
+  </div>
+  <div class="card">
+    <textarea id="pad" placeholder="# Quick offline notes...&#10;Saved automatically on-device."></textarea>
+    <div id="saved" class="meta">100% offline · autosave enabled</div>
+  </div>
+  <script>
+    let secs = 25 * 60, initial = 25 * 60, iv = null;
+    function fmt(s) {
+      const m = String(Math.floor(s / 60)).padStart(2, "0");
+      const r = String(s % 60).padStart(2, "0");
+      return m + ":" + r;
+    }
+    function draw() { document.getElementById("clock").textContent = fmt(secs); }
+    function stop() { if (iv) { clearInterval(iv); iv = null; } document.getElementById("toggle").textContent = "Start"; }
+    document.getElementById("toggle").onclick = () => {
+      if (iv) { stop(); return; }
+      document.getElementById("toggle").textContent = "Pause";
+      iv = setInterval(() => {
+        if (secs > 0) { secs -= 1; draw(); } else { stop(); }
+      }, 1000);
+    };
+    document.getElementById("m25").onclick = () => { stop(); initial = 25 * 60; secs = initial; draw(); };
+    document.getElementById("m5").onclick = () => { stop(); initial = 5 * 60; secs = initial; draw(); };
+    document.getElementById("reset").onclick = () => { stop(); secs = initial; draw(); };
+    const pad = document.getElementById("pad");
+    const saved = document.getElementById("saved");
+    try {
+      const prev = window.AIWA && window.AIWA.storage ? window.AIWA.storage.get("pad_v1") : null;
+      if (prev) pad.value = prev;
+    } catch (_) {}
+    pad.addEventListener("input", () => {
+      try {
+        if (window.AIWA && window.AIWA.storage) window.AIWA.storage.set("pad_v1", pad.value);
+        saved.textContent = "Saved locally · " + pad.value.length + " chars";
+      } catch (_) {}
+    });
+    draw();
+  </script>
+</body>
+</html>

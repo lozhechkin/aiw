@@ -1,0 +1,8 @@
+{
+  "id": "focus-scratchpad-offline",
+  "title": "Offline Focus Timer & Scratchpad",
+  "version": "1.0.0",
+  "offline": true,
+  "entry": "index.html",
+  "description": "Zero-dependency 100% offline Pomodoro focus timer and persistent quick Markdown scratchpad."
+}

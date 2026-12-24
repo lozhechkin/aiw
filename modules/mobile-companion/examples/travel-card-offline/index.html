@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+  <title>AIWA Offline Travel &amp; Status Card</title>
+  <style>
+    :root { --bg:#f4f5f7; --card:#fff; --fg:#111827; --muted:#4b5563; --line:#cfd6e0; --accent:#0859b8; --ok:#146c2e; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#090c10; --card:#0d1117; --fg:#e6edf3; --muted:#8b949e; --line:#222c3a; --accent:#58a6ff; --ok:#46c859; }
+    }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,sans-serif; background:var(--bg); color:var(--fg); padding:14px; }
+    h1 { font-size:16px; margin:0 0 4px; letter-spacing:.03em; }
+    .sub { font-family:Menlo,monospace; font-size:11px; color:var(--ok); margin-bottom:12px; }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:4px; padding:12px; margin-bottom:10px; }
+    .k { font-family:Menlo,monospace; font-size:10.5px; color:var(--accent); font-weight:700; letter-spacing:.08em; margin-bottom:6px; }
+    input, button { font:inherit; font-size:13px; border:1px solid var(--line); border-radius:4px; padding:8px 10px; background:transparent; color:var(--fg); }
+    .row { display:flex; gap:6px; margin-bottom:8px; }
+    .row input { flex:1; min-width:0; }
+    button.pri { background:var(--accent); color:#fff; border-color:var(--accent); font-weight:700; }
+    ul { list-style:none; padding:0; margin:0; }
+    li { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 0; border-bottom:1px solid var(--line); font-size:13px; }
+    li:last-child { border-bottom:0; }
+    .done { text-decoration:line-through; color:var(--muted); }
+    .del { font-size:11px; padding:4px 8px; }
+  </style>
+</head>
+<body>
+  <h1>TRAVEL &amp; STATUS CARD</h1>
+  <div class="sub">100% OFFLINE · AIRPLANE MODE READY · window.AIWA.storage</div>
+  <div class="card">
+    <div class="k">UPCOMING LEGS / HOTELS (PNR · GATE · CHECK-IN)</div>
+    <div class="row">
+      <input id="legIn" placeholder="e.g. LH1234 VIE→FRA · PNR ABC123 · 08:40">
+      <button id="addLeg" class="pri" type="button">Add</button>
+    </div>
+    <ul id="legs"></ul>
+  </div>
+  <div class="card">
+    <div class="k">PACKING &amp; PRE-FLIGHT CHECKLIST</div>
+    <div class="row">
+      <input id="chkIn" placeholder="Add checklist item...">
+      <button id="addChk" class="pri" type="button">Add</button>
+    </div>
+    <ul id="checks"></ul>
+  </div>
+  <script>
+    const KEY = "travel_card_v1";
+    const DEFAULT_STATE = {
+      legs: ["Flight · Add your PNR & terminal before boarding", "Hotel · Add confirmation & check-in time"],
+      checks: [
+        { text: "Passport & boarding pass saved offline", done: false },
+        { text: "Power bank & USB-C cable", done: false },
+        { text: "Offline Wiki synced before flight", done: false }
+      ]
+    };
+    let state = DEFAULT_STATE;
+    try {
+      const raw = window.AIWA && window.AIWA.storage ? window.AIWA.storage.get(KEY) : null;
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && Array.isArray(parsed.legs) && Array.isArray(parsed.checks)) state = parsed;
+      }
+    } catch (_) {}
+    function save() {
+      try { if (window.AIWA && window.AIWA.storage) window.AIWA.storage.set(KEY, JSON.stringify(state)); } catch (_) {}
+    }
+    function render() {
+      const legsEl = document.getElementById("legs");
+      legsEl.innerHTML = "";
+      state.legs.forEach((txt, i) => {
+        const li = document.createElement("li");
+        const sp = document.createElement("span");
+        sp.textContent = txt;
+        const b = document.createElement("button");
+        b.className = "del"; b.textContent = "×"; b.type = "button";
+        b.onclick = () => { state.legs.splice(i, 1); save(); render(); };
+        li.append(sp, b); legsEl.appendChild(li);
+      });
+      const chkEl = document.getElementById("checks");
+      chkEl.innerHTML = "";
+      state.checks.forEach((item, i) => {
+        const li = document.createElement("li");
+        const sp = document.createElement("span");
+        sp.textContent = (item.done ? "☑ " : "☐ ") + item.text;
+        sp.className = item.done ? "done" : "";
+        sp.style.cursor = "pointer"; sp.style.flex = "1";
+        sp.onclick = () => { item.done = !item.done; save(); render(); };
+        const b = document.createElement("button");
+        b.className = "del"; b.textContent = "×"; b.type = "button";
+        b.onclick = () => { state.checks.splice(i, 1); save(); render(); };
+        li.append(sp, b); chkEl.appendChild(li);
+      });
+    }
+    document.getElementById("addLeg").onclick = () => {
+      const inp = document.getElementById("legIn");
+      const v = inp.value.trim(); if (!v) return;
+      state.legs.unshift(v); inp.value = ""; save(); render();
+    };
+    document.getElementById("addChk").onclick = () => {
+      const inp = document.getElementById("chkIn");
+      const v = inp.value.trim(); if (!v) return;
+      state.checks.push({ text: v, done: false }); inp.value = ""; save(); render();
+    };
+    render();
+  </script>
+</body>
+</html>
