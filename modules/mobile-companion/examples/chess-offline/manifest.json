@@ -1,0 +1,8 @@
+{
+  "id": "chess-offline",
+  "title": "Offline Chess Board",
+  "version": "1.0.0",
+  "offline": true,
+  "entry": "index.html",
+  "description": "Zero-dependency 100% offline HTML5 chess & tactics board with move history and AIWA storage persistence."
+}

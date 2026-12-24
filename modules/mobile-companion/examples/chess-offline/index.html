@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+  <title>AIWA Offline Chess Board</title>
+  <style>
+    :root { --bg:#f4f5f7; --fg:#111827; --muted:#4b5563; --line:#6e7b8b; --light:#f0d9b5; --dark:#b58863; --sel:#0859b8; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#090c10; --fg:#e6edf3; --muted:#8b949e; --line:#30363d; --sel:#58a6ff; }
+    }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,sans-serif; background:var(--bg); color:var(--fg); padding:14px; }
+    .head { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; }
+    h1 { font-size:16px; margin:0; letter-spacing:.02em; }
+    .bar { display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap; align-items:center; }
+    button { padding:8px 12px; border:1px solid var(--line); background:transparent; color:var(--fg); border-radius:4px; font-weight:700; font-size:12px; min-height:36px; }
+    .board { display:grid; grid-template-columns:repeat(8,1fr); max-width:390px; border:2px solid var(--fg); touch-action:manipulation; }
+    .sq { aspect-ratio:1; display:flex; align-items:center; justify-content:center; font-size:28px; user-select:none; cursor:pointer; }
+    .l { background:var(--light); color:#111; }
+    .d { background:var(--dark); color:#111; }
+    .sel { outline:3px solid var(--sel); outline-offset:-3px; }
+    .meta { margin-top:10px; font-family:Menlo,monospace; font-size:11px; color:var(--muted); line-height:1.5; }
+  </style>
+</head>
+<body>
+  <div class="head">
+    <h1>OFFLINE CHESS BOARD</h1>
+    <span id="status" class="meta" style="margin:0">White · 0 moves</span>
+  </div>
+  <div class="bar">
+    <button id="undo" type="button">Undo</button>
+    <button id="flip" type="button">Flip</button>
+    <button id="reset" type="button">Reset</button>
+  </div>
+  <div id="board" class="board" aria-label="Chess board"></div>
+  <div class="meta">100% offline · zero network · state persisted in window.AIWA.storage</div>
+  <script>
+    const START = [
+      "r","n","b","q","k","b","n","r",
+      "p","p","p","p","p","p","p","p",
+      "","","","","","","","",
+      "","","","","","","","",
+      "","","","","","","","",
+      "","","","","","","","",
+      "P","P","P","P","P","P","P","P",
+      "R","N","B","Q","K","B","N","R"
+    ];
+    const GLYPH = {K:"♔",Q:"♕",R:"♖",B:"♗",N:"♘",P:"♙",k:"♚",q:"♛",r:"♜",b:"♝",n:"♞",p:"♟"};
+    let cells = START.slice(), history = [], sel = -1, turn = "W", flipped = false;
+    try {
+      const saved = window.AIWA && window.AIWA.storage ? window.AIWA.storage.get("board_v1") : null;
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed.cells) && parsed.cells.length === 64) {
+          cells = parsed.cells;
+          turn = parsed.turn === "B" ? "B" : "W";
+        }
+      }
+    } catch (_) {}
+    function persist() {
+      try {
+        if (window.AIWA && window.AIWA.storage) {
+          window.AIWA.storage.set("board_v1", JSON.stringify({ cells, turn }));
+        }
+      } catch (_) {}
+    }
+    function render() {
+      const el = document.getElementById("board");
+      el.innerHTML = "";
+      for (let view = 0; view < 64; view++) {
+        const idx = flipped ? 63 - view : view;
+        const r = Math.floor(idx / 8), c = idx % 8;
+        const sq = document.createElement("div");
+        sq.className = "sq " + ((r + c) % 2 ? "d" : "l") + (idx === sel ? " sel" : "");
+        sq.textContent = GLYPH[cells[idx]] || "";
+        sq.onclick = () => tap(idx);
+        el.appendChild(sq);
+      }
+      document.getElementById("status").textContent = (turn === "W" ? "White" : "Black") + " · " + history.length + " moves";
+    }
+    function tap(idx) {
+      if (sel === -1) {
+        if (cells[idx]) { sel = idx; render(); }
+        return;
+      }
+      if (sel === idx) { sel = -1; render(); return; }
+      history.push({ cells: cells.slice(), turn });
+      cells[idx] = cells[sel];
+      cells[sel] = "";
+      sel = -1;
+      turn = turn === "W" ? "B" : "W";
+      persist();
+      render();
+    }
+    document.getElementById("undo").onclick = () => {
+      if (!history.length) return;
+      const prev = history.pop();
+      cells = prev.cells;
+      turn = prev.turn;
+      sel = -1;
+      persist();
+      render();
+    };
+    document.getElementById("flip").onclick = () => { flipped = !flipped; render(); };
+    document.getElementById("reset").onclick = () => {
+      cells = START.slice(); history = []; sel = -1; turn = "W";
+      persist();
+      render();
+    };
+    render();
+  </script>
+</body>
+</html>
