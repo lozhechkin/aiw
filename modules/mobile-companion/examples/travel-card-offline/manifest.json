@@ -1,0 +1,8 @@
+{
+  "id": "travel-card-offline",
+  "title": "Offline Travel & Status Card",
+  "version": "1.0.0",
+  "offline": true,
+  "entry": "index.html",
+  "description": "100% offline trip itinerary, flight/hotel PNR notes, and packing checklist persisted in window.AIWA.storage."
+}

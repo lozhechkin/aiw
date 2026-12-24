@@ -146,7 +146,8 @@ class MobileCompanionModuleTests(unittest.TestCase):
             self.assertEqual(code, 200)
             self.assertIn("plugins", caps["modules"])
             ids = [p["id"] for p in caps["plugins"]]
-            self.assertIn("chess-offline", ids)
+            for expected in ("chess-offline", "travel-card-offline", "focus-scratchpad-offline"):
+                self.assertIn(expected, ids)
 
 
 if __name__ == "__main__":
