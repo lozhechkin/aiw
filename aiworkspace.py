@@ -2550,6 +2550,157 @@ def create_note(root, slug, title, body, project=None, date_str=None):
     }
 
 
+def list_notes(root, *, project=None, limit=None):
+    _validate_workspace(root)
+    if project is not None:
+        project_slug(project)
+    if limit is not None and limit < 1:
+        raise ValueError("--limit must be a positive integer.")
+
+    inbox_dir = root / "00 Inbox"
+    if not inbox_dir.is_dir():
+        return {"workspace": str(root), "total": 0, "count": 0, "notes": []}
+
+    date_prefix_re = re.compile(r"^(\d{4}-\d{2}-\d{2})-")
+    items = []
+    for path in sorted(inbox_dir.iterdir()):
+        if path.name.startswith(".") or path.suffix.lower() != ".md":
+            continue
+        if path.is_symlink():
+            continue
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        title = None
+        note_date = None
+        note_project = None
+        for line in text.splitlines():
+            stripped = line.strip()
+            if title is None and stripped.startswith("# "):
+                title = stripped[2:].strip()
+            elif note_date is None and stripped.startswith("- Date:"):
+                candidate = stripped.split(":", 1)[1].strip()
+                if re.fullmatch(r"\d{4}-\d{2}-\d{2}", candidate):
+                    note_date = candidate
+            elif note_project is None and stripped.startswith("- Project:"):
+                candidate = stripped.split(":", 1)[1].strip()
+                if candidate:
+                    note_project = candidate
+        if note_date is None:
+            match = date_prefix_re.match(path.name)
+            if match:
+                note_date = match.group(1)
+        if project is not None and note_project != project:
+            continue
+        items.append({
+            "file": path.name,
+            "title": title or path.stem,
+            "date": note_date,
+            "project": note_project,
+            "bytes": path.stat().st_size,
+        })
+
+    items.sort(key=lambda item: (item["date"] or "", item["file"]), reverse=True)
+    total = len(items)
+    if limit is not None:
+        items = items[:limit]
+    return {
+        "workspace": str(root),
+        "total": total,
+        "count": len(items),
+        "notes": items,
+    }
+
+
+def format_note_list_text(data):
+    if not data["notes"]:
+        return "No inbox notes found."
+    header = f"Inbox notes ({data['count']} of {data['total']}):"
+    lines = [header]
+    for item in data["notes"]:
+        date_part = item["date"] or "undated"
+        project_part = f" [{item['project']}]" if item["project"] else ""
+        lines.append(f"- {date_part} · {item['title']}{project_part} ({item['file']})")
+    return "\n".join(lines)
+
+
+def workspace_status(root):
+    try:
+        _validate_workspace(root)
+    except (OSError, ValueError) as exc:
+        return {
+            "workspace": str(root),
+            "version": VERSION,
+            "checkOk": False,
+            "checkMessage": str(exc),
+            "activeProject": None,
+            "projectCount": 0,
+            "noteCount": 0,
+            "taskTotals": {"open": 0, "in_progress": 0, "in_review": 0, "done": 0, "other": 0},
+            "latestHandoff": None,
+        }
+
+    project_dirs = list(iter_project_dirs(root))
+    selected = active_project(root)
+    inbox_dir = root / "00 Inbox"
+    note_count = 0
+    if inbox_dir.is_dir():
+        for path in inbox_dir.iterdir():
+            if not path.name.startswith(".") and path.suffix.lower() == ".md" and not path.is_symlink() and path.is_file():
+                note_count += 1
+
+    totals = {"open": 0, "in_progress": 0, "in_review": 0, "done": 0, "other": 0}
+    latest_handoff = None
+    for project in project_dirs:
+        _, counts = parse_tasks(project / "TASKS.md")
+        for key in totals:
+            totals[key] += counts[key]
+        if project.name == selected:
+            ho = parse_handoff(project / "HANDOFF.md")
+            latest_handoff = {
+                "project": project.name,
+                "date": ho.get("date"),
+                "result": ho.get("result"),
+            }
+
+    return {
+        "workspace": str(root),
+        "version": VERSION,
+        "checkOk": True,
+        "checkMessage": f"Workspace layout is valid ({len(project_dirs)} project(s)).",
+        "activeProject": selected,
+        "projectCount": len(project_dirs),
+        "noteCount": note_count,
+        "taskTotals": totals,
+        "latestHandoff": latest_handoff,
+    }
+
+
+def format_status_text(data):
+    check_label = "ok" if data["checkOk"] else "failed"
+    lines = [
+        f"Workspace: {data['workspace']}",
+        f"Version: {data['version']}",
+        f"Check: {check_label} ({data['checkMessage']})",
+    ]
+    if data["checkOk"]:
+        totals = data["taskTotals"]
+        lines.append(f"Active project: {data['activeProject'] or 'none'}")
+        lines.append(f"Projects: {data['projectCount']}")
+        lines.append(f"Inbox notes: {data['noteCount']}")
+        lines.append(
+            f"Tasks: open={totals['open']} in_progress={totals['in_progress']} "
+            f"in_review={totals['in_review']} done={totals['done']}"
+        )
+        if data["latestHandoff"]:
+            ho = data["latestHandoff"]
+            lines.append(f"Latest handoff ({ho['project']}): {ho['date'] or 'undated'} — {ho['result'] or 'none'}")
+    return "\n".join(lines)
+
+
 def record_handoff(
     root,
     slug,
@@ -4346,6 +4497,10 @@ def main(argv=None):
     cli.add_argument("--show", action="store_true", help="print saved inbox settings without writing")
     cli.add_argument("--json", action="store_true")
 
+    cli = sub.add_parser("status", help="print a concise read-only workspace status overview")
+    cli.add_argument("root", type=Path)
+    cli.add_argument("--json", action="store_true")
+
     cli = sub.add_parser("summary", help="summarize tasks, handoffs, and checkouts across projects")
     cli.add_argument("root", type=Path)
     cli.add_argument("--json", action="store_true")
@@ -4378,6 +4533,12 @@ def main(argv=None):
     cli.add_argument("--stdin", action="store_true", help="read note body from stdin")
     cli.add_argument("--project", help="optional linked project slug in 10 Projects")
     cli.add_argument("--date", help="ISO date YYYY-MM-DD")
+    cli.add_argument("--json", action="store_true")
+
+    cli = sub.add_parser("note-list", help="list dated Markdown notes in 00 Inbox without writing")
+    cli.add_argument("root", type=Path)
+    cli.add_argument("--project", help="optional project slug filter")
+    cli.add_argument("--limit", type=int, help="maximum number of newest notes to return")
     cli.add_argument("--json", action="store_true")
 
     cli = sub.add_parser("handoff", help="archive prior meaningful HANDOFF.md and record a verified work handoff")
@@ -5042,6 +5203,10 @@ def main(argv=None):
             checkout_path(root, args.slug)
         elif args.command == "archive-handoff":
             archive_handoff(root, args.slug, args.date)
+        elif args.command == "status":
+            data = workspace_status(root)
+            print(json.dumps(data, indent=2, ensure_ascii=False) if args.json else format_status_text(data))
+            return 0 if data["checkOk"] else 1
         elif args.command == "summary":
             data = workspace_summary(root)
             print(json.dumps(data, indent=2, ensure_ascii=False) if args.json else format_summary_text(data))
@@ -5093,6 +5258,9 @@ def main(argv=None):
                 print(f"Inbox note created: {result['path']}")
             else:
                 print(f"Inbox note already exists: {result['path']}")
+        elif args.command == "note-list":
+            data = list_notes(root, project=args.project, limit=args.limit)
+            print(json.dumps(data, indent=2, ensure_ascii=False) if args.json else format_note_list_text(data))
         elif args.command == "handoff":
             result = record_handoff(
                 root,
