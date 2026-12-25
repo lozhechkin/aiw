@@ -14,6 +14,7 @@ See [QUICKSTART.md](QUICKSTART.md), [ONBOARDING.md](ONBOARDING.md), [MULTI-HOST-
 | `setup` | Writes workspace | Initialize a workspace and create or reuse one project in a single guided step |
 | `new` | Writes workspace | Create a project under `10 Projects/<slug>/` without replacing existing files |
 | `check` | Read-only | Validate workspace layout, project metadata, and active-project pointers |
+| `status` | Read-only | Show a concise workspace overview (version, check state, active project, project and inbox note counts, task totals, and latest handoff) with optional `--json` |
 | `doctor` | Read-only | Check workspace layout, checkout and deployment state, Git availability, and optional Drive/multi-provider sync discovery (`--sync-search-root`) or GitHub remote access. Use `--hints` for suggested repairs or `--json` for the structured diagnostic report |
 | `discover-drive` | Read-only | Discover local Google Drive for desktop mount paths |
 | `discover-sync` | Read-only | Inspect only the supplied `--search-root` and return relative sync folder locations |
@@ -37,6 +38,7 @@ See [RESUMPTION-REHEARSAL.md](RESUMPTION-REHEARSAL.md) and [SCHEDULED-REPORTS.md
 | --- | --- | --- |
 | `start` | Read-only | Read the selected or active project's brief, tasks, and latest handoff |
 | `note` | Writes workspace | Create a readback-verified dated note in `00 Inbox` without overwriting |
+| `note-list` | Read-only | List dated Markdown notes in `00 Inbox` with optional `--project`, `--limit`, and `--json` |
 | `handoff` | Writes workspace | Archive prior meaningful `HANDOFF.md` and record a verified work handoff |
 | `handoff-log` | Read-only | Inspect and filter a project's latest and archived handoffs (`--since`, `--until`, `--query`, `--blockers-only`, `--include-snapshots`, `--limit`, `--shareable`) |
 | `close` | Writes workspace | Run verified `aiwa-close`: update `TASKS.md`, archive and write `HANDOFF.md`, and run `check` |
