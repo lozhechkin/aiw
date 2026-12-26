@@ -11,6 +11,7 @@ See [QUICKSTART.md](QUICKSTART.md), [ONBOARDING.md](ONBOARDING.md), [MULTI-HOST-
 | Command | Mode | Purpose |
 | --- | --- | --- |
 | `init` | Writes workspace | Initialize a new or empty AIWA workspace folder |
+| `demo` | Ephemeral temp dir (or `--keep DIR`) | Run a zero-setup 10-second offline walkthrough of the core handoff loop (`setup` → `task-add` → `note` → `close` → `start` → `status`) |
 | `setup` | Writes workspace | Initialize a workspace and create or reuse one project in a single guided step |
 | `new` | Writes workspace | Create a project under `10 Projects/<slug>/` without replacing existing files |
 | `check` | Read-only | Validate workspace layout, project metadata, and active-project pointers |
@@ -77,7 +78,7 @@ See [VOICE-HANDOFF.md](VOICE-HANDOFF.md).
 | `voice-handoff` | Writes workspace | Idempotently record a voice-to-text handoff into `TASKS.md` and `HANDOFF.md` |
 | `voice-lookup` | Read-only | Look up and verify a recorded voice handoff by durable session ID across active projects and `90 Archive` |
 
-## GitHub PRs and WP58 Inbox
+## GitHub PRs and Inter-Assistant Handoff Inbox
 
 See [INTEGRATIONS.md](INTEGRATIONS.md) and [RECEIVER-RESTART-ACCEPTANCE.md](RECEIVER-RESTART-ACCEPTANCE.md).
 
@@ -86,8 +87,8 @@ See [INTEGRATIONS.md](INTEGRATIONS.md) and [RECEIVER-RESTART-ACCEPTANCE.md](RECE
 | `pr-status` | Read-only | Report a GitHub PR head SHA and its CI check results |
 | `pr-queue` | Read-only | Report open PR heads across linked or specified GitHub repositories |
 | `review-handoff` | Writes workspace | Record verified GitHub PR evidence into a project's `HANDOFF.md` |
-| `inbox-check` | Read-only | Discover WP58 inter-assistant handoff PRs and ACK/RESULT receipts |
-| `inbox-lookup` | Read-only | Look up one WP58 handoff PR at an exact request head SHA |
+| `inbox-check` | Read-only | Discover inter-assistant handoff PRs and ACK/RESULT receipts |
+| `inbox-lookup` | Read-only | Look up one inter-assistant handoff PR at an exact request head SHA |
 | `inbox-ack` | Writes GitHub comment or previews with `--dry-run` | Acknowledge an exact handoff revision and verify the receipt |
 | `inbox-result` | Writes GitHub comment or previews with `--dry-run` | Record and verify the result commit on the handoff PR |
 | `inbox-config` | Read-only or writes `project.json` | Inspect, preview, or update per-project inbox settings in `project.json` |
