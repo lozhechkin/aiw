@@ -36,7 +36,10 @@ AIWA is strictly provider-agnostic — nothing in Core is hardcoded to a single 
 Requires only **Python 3.9+** and **Git** (pure standard library — zero external Python dependencies).
 
 ```bash
-# 1. Run directly from a clone (or install `aiwa` via: python3 -m pip install --no-deps .)
+# 0. Try the 10-second offline walkthrough with zero setup (auto-cleans temp files)
+python3 aiworkspace.py demo
+
+# 1. Or create a real workspace directly from a clone (or install `aiwa` via: python3 -m pip install --no-deps .)
 python3 aiworkspace.py setup ~/AIWorkspace-demo demo
 
 # 2. End a work block in Model A (records structured TASKS.md + HANDOFF.md)

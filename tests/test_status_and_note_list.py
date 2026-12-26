@@ -65,6 +65,8 @@ class TestStatusAndNoteList(unittest.TestCase):
             self.assertEqual(payload["projectCount"], 1)
             self.assertEqual(payload["noteCount"], 1)
             self.assertEqual(payload["latestHandoff"]["project"], "demo")
+            self.assertEqual(payload["latestHandoff"]["result"], "Verified status")
+            self.assertIsNotNone(payload["latestHandoff"]["date"])
 
             res_txt = _run("status", str(ws))
             self.assertEqual(res_txt.returncode, 0, res_txt.stderr)

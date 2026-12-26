@@ -2662,8 +2662,8 @@ def workspace_status(root):
             ho = parse_handoff(project / "HANDOFF.md")
             latest_handoff = {
                 "project": project.name,
-                "date": ho.get("date"),
-                "result": ho.get("result"),
+                "date": ho.get("Date") or None,
+                "result": ho.get("Last verified result") or None,
             }
 
     return {
@@ -2698,6 +2698,101 @@ def format_status_text(data):
         if data["latestHandoff"]:
             ho = data["latestHandoff"]
             lines.append(f"Latest handoff ({ho['project']}): {ho['date'] or 'undated'} — {ho['result'] or 'none'}")
+    return "\n".join(lines)
+
+
+def run_demo(keep_dir=None):
+    """Run a self-contained 10-second offline walkthrough of the AIWA Core handoff loop."""
+    from contextlib import redirect_stdout
+    import io
+
+    if keep_dir is not None:
+        ws = Path(keep_dir).expanduser()
+        if ws.is_symlink():
+            raise ValueError(f"Refusing to write demo workspace through a symlink: {ws}")
+        if ws.exists():
+            raise ValueError(f"Demo destination already exists (choose a new path): {ws}")
+        if not ws.parent.exists():
+            raise ValueError(f"Parent directory does not exist: {ws.parent}")
+        workspace_ops._check_path_ancestors(ws.parent)
+        kept = True
+        tmp_ctx = None
+    else:
+        tmp_ctx = tempfile.TemporaryDirectory(prefix="aiwa-demo-")
+        ws = Path(tmp_ctx.name) / "AIWorkspace-demo"
+        kept = False
+
+    try:
+        with redirect_stdout(io.StringIO()):
+            setup(ws, "demo")
+            select_project(ws, "demo")
+        task_res = task_add(
+            ws,
+            "demo",
+            task="Draft cross-model API spec",
+            owner="model-a",
+            evidence="10 Projects/demo/PROJECT.md",
+            next_action="Review spec and implement tests in Model B",
+            status="in_progress",
+        )
+        note_res = create_note(
+            ws,
+            "kickoff",
+            title="Kickoff decisions",
+            body="Agreed to keep project state in plain Markdown + Git so any model can continue cleanly.",
+            project="demo",
+        )
+        close_res = close_session(
+            ws,
+            "demo",
+            result="API spec drafted and checked in Model A",
+            evidence="10 Projects/demo/TASKS.md",
+            next_action="Implement tests in Model B (Claude, Codex, Gemini, or local Ollama)",
+            decision="Plain Markdown handoffs without vendor lock-in.",
+        )
+        start_res = start_session(ws, "demo")
+        status_res = workspace_status(ws)
+        notes_res = list_notes(ws)
+        ho = start_res["handoff"]
+        return {
+            "ok": bool(status_res["checkOk"]),
+            "kept": kept,
+            "workspace": str(ws) if kept else None,
+            "project": "demo",
+            "steps": [
+                {"step": "setup", "detail": "Initialized workspace and created project 'demo'"},
+                {"step": "task-add", "detail": task_res["item"]["task"]},
+                {"step": "note", "detail": Path(note_res["path"]).name},
+                {"step": "close", "detail": ho["Last verified result"]},
+                {"step": "start", "detail": ho["Next action"]},
+                {"step": "status", "detail": status_res["checkMessage"]},
+            ],
+            "status": status_res,
+            "noteCount": notes_res["count"],
+            "handoff": ho,
+        }
+    finally:
+        if tmp_ctx is not None:
+            tmp_ctx.cleanup()
+
+
+def format_demo_text(data):
+    lines = [
+        "AIWA 10-Second Offline Demo (Model A -> HANDOFF.md -> Model B)",
+        "",
+        "1. Setup workspace & active project: demo",
+        f"2. Recorded task: {data['steps'][1]['detail']}",
+        f"3. Saved inbox note: 00 Inbox/{data['steps'][2]['detail']}",
+        f"4. Model A closed session (aiwa close): {data['handoff']['Last verified result']}",
+        f"5. Model B picked up exact state (aiwa start): Next action -> {data['handoff']['Next action']}",
+        f"6. Workspace check (aiwa status): {data['status']['checkMessage']} ({data['noteCount']} inbox note)",
+        "",
+    ]
+    if data["kept"] and data["workspace"]:
+        lines.append(f"Demo workspace kept at: {data['workspace']}")
+    else:
+        lines.append("Temporary demo files cleaned up automatically (pass --keep DIR to inspect them).")
+    lines.append("Next step: aiwa setup ~/AIWorkspace my-project")
     return "\n".join(lines)
 
 
@@ -4433,7 +4528,7 @@ def main(argv=None):
     cli.add_argument("root", nargs="?", type=Path, help="optional workspace root to scan linked repositories")
     cli.add_argument("--repo", action="append", default=[], help="explicit owner/repository target (repeatable)")
 
-    cli = sub.add_parser("inbox-check", help="read-only discovery of WP58 inter-assistant handoff PRs and receipts")
+    cli = sub.add_parser("inbox-check", help="read-only discovery of inter-assistant handoff PRs and ACK/RESULT receipts")
     cli.add_argument("--repo", help="GitHub owner/repository (optional when configured in --workspace project.json)")
     cli.add_argument("--workspace", type=Path, help="workspace root to resolve repository and saved inbox settings")
     cli.add_argument("--project", help="project slug inside --workspace (defaults to ACTIVE_PROJECT or sole project)")
@@ -4441,10 +4536,10 @@ def main(argv=None):
     cli.add_argument("--receiver", help="designated receiver name in '[handoff to RECEIVER] ' (optional when saved in project.json)")
     cli.add_argument("--receiver-login", help="approved receiver GitHub login for receipts")
     cli.add_argument("--base", help="approved base branch (default: saved config or main)")
-    cli.add_argument("--pending-only", action="store_true", help="only include handoffs without a verified WP58 RESULT")
+    cli.add_argument("--pending-only", action="store_true", help="only include handoffs without a verified RESULT receipt")
     cli.add_argument("--json", action="store_true")
 
-    cli = sub.add_parser("inbox-lookup", help="read-only lookup of one WP58 handoff PR at an exact request head SHA")
+    cli = sub.add_parser("inbox-lookup", help="read-only lookup of one inter-assistant handoff PR at an exact request head SHA")
     cli.add_argument("--pr", dest="pr_number", type=int, required=True, help="pull request number")
     cli.add_argument("--head", required=True, help="exact 40-char request head SHA")
     cli.add_argument("--repo", help="GitHub owner/repository (optional when configured in --workspace project.json)")
@@ -4456,7 +4551,7 @@ def main(argv=None):
     cli.add_argument("--base", help="approved base branch (default: saved config or main)")
     cli.add_argument("--json", action="store_true")
 
-    cli = sub.add_parser("inbox-ack", help="idempotently post and readback-verify a WP58 ACK receipt for an exact PR head")
+    cli = sub.add_parser("inbox-ack", help="idempotently post and readback-verify an ACK receipt for an exact PR head")
     cli.add_argument("--pr", dest="pr_number", type=int, required=True, help="pull request number")
     cli.add_argument("--head", required=True, help="exact 40-char request head SHA")
     cli.add_argument("--repo", help="GitHub owner/repository (optional when configured in --workspace project.json)")
@@ -4469,7 +4564,7 @@ def main(argv=None):
     cli.add_argument("--dry-run", action="store_true", help="validate PR head, trust rules, and login without posting")
     cli.add_argument("--json", action="store_true")
 
-    cli = sub.add_parser("inbox-result", help="idempotently post and readback-verify a WP58 RESULT receipt for an exact PR head")
+    cli = sub.add_parser("inbox-result", help="idempotently post and readback-verify a RESULT receipt for an exact PR head")
     cli.add_argument("--pr", dest="pr_number", type=int, required=True, help="pull request number")
     cli.add_argument("--head", required=True, help="exact 40-char request head SHA")
     cli.add_argument("--result-sha", required=True, help="exact 40-char verified result commit SHA in the repository")
@@ -4480,7 +4575,7 @@ def main(argv=None):
     cli.add_argument("--receiver", help="designated receiver name (optional when saved in project.json)")
     cli.add_argument("--receiver-login", help="approved receiver GitHub login for receipts")
     cli.add_argument("--base", help="approved base branch (default: saved config or main)")
-    cli.add_argument("--allow-without-ack", action="store_true", help="allow posting WP58 RESULT even if no WP58 ACK exists")
+    cli.add_argument("--allow-without-ack", action="store_true", help="allow posting a RESULT receipt even if no ACK exists")
     cli.add_argument("--dry-run", action="store_true", help="validate PR head, result commit, and login without posting")
     cli.add_argument("--json", action="store_true")
 
@@ -4495,6 +4590,10 @@ def main(argv=None):
     cli.add_argument("--dry-run", action="store_true", help="preview configuration changes without writing")
     cli.add_argument("--disable", action="store_true", help="remove saved inbox settings so the project stays local-only")
     cli.add_argument("--show", action="store_true", help="print saved inbox settings without writing")
+    cli.add_argument("--json", action="store_true")
+
+    cli = sub.add_parser("demo", help="run a zero-setup 10-second offline walkthrough of the core handoff loop")
+    cli.add_argument("--keep", type=Path, help="optional new directory path to keep the generated demo workspace")
     cli.add_argument("--json", action="store_true")
 
     cli = sub.add_parser("status", help="print a concise read-only workspace status overview")
@@ -5142,6 +5241,10 @@ def main(argv=None):
                 print(json.dumps(report, indent=2, ensure_ascii=False))
                 return 0 if report["ok"] else 1
             return 0
+        if args.command == "demo":
+            result = run_demo(keep_dir=args.keep)
+            print(json.dumps(result, indent=2, ensure_ascii=False) if args.json else format_demo_text(result))
+            return 0 if result["ok"] else 1
         root = args.root.expanduser()
         if args.command == "setup":
             setup(
