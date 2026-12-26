@@ -96,6 +96,31 @@ python3 modules/corp-edition/corp_edition.py scan draft.md \
 
 Exit code is `0` if clean, `2` if any built-in secret pattern or custom corporate DLP regex matches (raw secrets are never echoed in `redacted_preview`).
 
+### 6. Run the loopback OpenAI-compatible DLP & Policy Proxy (`corp_proxy.py`)
+
+Point any OpenAI-compatible coding CLI or IDE (`Codex`, `Cursor`, `OpenCode`, custom scripts) at `http://127.0.0.1:18432/v1` so every prompt automatically passes pre-flight DLP scanning, Data-Classification / MCP elevation, and Provider ToS guards before reaching your Corporate LLM Gateway:
+
+```bash
+# Safe local dry-run test first (no upstream calls):
+python3 modules/corp-edition/corp_proxy.py ~/work/aiwa-corp/corp-policy.json \
+  --mcp-catalog ~/work/aiwa-corp/corp-mcp.json \
+  --audit-log ~/work/aiwa-corp/.aiwa-proxy-audit.jsonl \
+  --dry-run-proxy
+
+# Live mode (honors SSL_CERT_FILE, HTTPS_PROXY, and policy api_key_env):
+python3 modules/corp-edition/corp_proxy.py ~/work/aiwa-corp/corp-policy.json \
+  --mcp-catalog ~/work/aiwa-corp/corp-mcp.json \
+  --audit-log ~/work/aiwa-corp/.aiwa-proxy-audit.jsonl
+
+# In your corporate agent shell:
+export OPENAI_BASE_URL="http://127.0.0.1:18432/v1"
+export OPENAI_API_KEY="local-proxy-placeholder"  # proxy injects real CORP_LLM_GATEWAY_TOKEN from env
+```
+
+- **Loopback-only:** refuses to bind to any non-loopback interface (`0.0.0.0` is blocked at startup).
+- **Default fail-closed:** requests without `X-AIWA-Data-Class` default to `corp-confidential`; optional headers `X-AIWA-Task` and `X-AIWA-MCP` (comma-separated MCP IDs) control task matching and automatic class elevation.
+- **Zero prompt logging:** `--audit-log` writes `0600` metadata-only JSONL (`ts`, `decision`, `http_status`, `effective_class`, `route_id`, `dlp_findings`) — never prompt text or tokens.
+
 ## Hybrid Coexistence (Personal + Corporate AIWA on One Machine)
 
 Personal AIWA and Corporate AIWA can safely coexist on a hybrid workstation **only as two strictly isolated contours** sharing just the public MIT code and methodology (and optionally stateless `127.0.0.1` local Ollama).
