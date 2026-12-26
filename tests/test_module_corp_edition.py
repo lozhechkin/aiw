@@ -1,17 +1,22 @@
 from __future__ import annotations
 
 import copy
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+import urllib.error
+import urllib.request
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MODULE_PATH = REPO_ROOT / "modules" / "corp-edition" / "corp_edition.py"
+PROXY_PATH = REPO_ROOT / "modules" / "corp-edition" / "corp_proxy.py"
 POLICY_EXAMPLE = REPO_ROOT / "modules" / "corp-edition" / "corp-policy.example.json"
 MCP_EXAMPLE = REPO_ROOT / "modules" / "corp-edition" / "corp-mcp.example.json"
 
@@ -19,6 +24,11 @@ SPEC = importlib.util.spec_from_file_location("corp_edition", MODULE_PATH)
 assert SPEC is not None and SPEC.loader is not None
 corp_edition = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(corp_edition)
+
+PROXY_SPEC = importlib.util.spec_from_file_location("corp_proxy", PROXY_PATH)
+assert PROXY_SPEC is not None and PROXY_SPEC.loader is not None
+corp_proxy = importlib.util.module_from_spec(PROXY_SPEC)
+PROXY_SPEC.loader.exec_module(corp_proxy)
 
 
 class CorpEditionTests(unittest.TestCase):
@@ -262,6 +272,162 @@ class CorpEditionTests(unittest.TestCase):
             git_res = corp_edition.audit_hybrid_isolation(corp_ws, personal_dir=personal_ws, env=clean_env)
             self.assertFalse(git_res["ok"])
             self.assertTrue(any("consumer email domain" in e for e in git_res["errors"]))
+
+    def test_corp_proxy_end_to_end_dlp_routing_and_loopback_guards(self) -> None:
+        base_policy = json.loads(POLICY_EXAMPLE.read_text(encoding="utf-8"))
+        base_mcp = json.loads(MCP_EXAMPLE.read_text(encoding="utf-8"))
+
+        # 1. Non-loopback bind is rejected fail-closed
+        with self.assertRaises(ValueError):
+            corp_proxy.CorpProxyServer(("0.0.0.0", 0), policy=base_policy, mcp_catalog=base_mcp)
+
+        # 2. Spin up real mock upstream loopback server
+        upstream_hits: list[dict] = []
+
+        class MockUpstream(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args) -> None:  # noqa: A002
+                return
+
+            def do_POST(self) -> None:  # noqa: N802
+                ln = int(self.headers.get("Content-Length") or "0")
+                body = json.loads(self.rfile.read(ln).decode("utf-8"))
+                upstream_hits.append(
+                    {
+                        "path": self.path,
+                        "auth": self.headers.get("Authorization"),
+                        "model": body.get("model"),
+                    }
+                )
+                resp = json.dumps({"id": "cmpl-mock", "model": body.get("model"), "ok": True}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp)))
+                self.end_headers()
+                self.wfile.write(resp)
+
+        upstream = ThreadingHTTPServer(("127.0.0.1", 0), MockUpstream)
+        up_port = upstream.server_address[1]
+        up_thread = threading.Thread(target=upstream.serve_forever, daemon=True)
+        up_thread.start()
+
+        # Point local-device route to mock upstream with api_key_env to test real TCP forwarding + token injection
+        local_policy = copy.deepcopy(base_policy)
+        local_policy["routes"][0]["enabled"] = False  # disable remote corp-gw-frontier so local-device wins
+        local_policy["routes"][1]["gateway_url"] = f"http://127.0.0.1:{up_port}/v1"
+        local_policy["routes"][1]["api_key_env"] = "MOCK_CORP_GW_TOKEN"
+
+        with tempfile.TemporaryDirectory() as td:
+            audit_path = Path(td) / "proxy-audit.jsonl"
+            env_state = {"MOCK_CORP_GW_TOKEN": "mock-gw-session-value"}
+            proxy = corp_proxy.CorpProxyServer(
+                ("127.0.0.1", 0),
+                policy=local_policy,
+                mcp_catalog=base_mcp,
+                audit_log=audit_path,
+                env_provider=lambda: dict(env_state),
+            )
+            p_port = proxy.server_address[1]
+            p_thread = threading.Thread(target=proxy.serve_forever, daemon=True)
+            p_thread.start()
+
+            def _http(method: str, path: str, body: dict | None = None, headers: dict | None = None) -> tuple[int, dict, dict]:
+                data = json.dumps(body).encode("utf-8") if body is not None else None
+                hdrs = {"Content-Type": "application/json"} if data is not None else {}
+                hdrs.update(headers or {})
+                req = urllib.request.Request(f"http://127.0.0.1:{p_port}{path}", data=data, headers=hdrs, method=method)
+                try:
+                    with urllib.request.urlopen(req, timeout=5) as r:
+                        return r.status, dict(r.headers.items()), json.loads(r.read().decode("utf-8"))
+                except urllib.error.HTTPError as e:
+                    return e.code, dict(e.headers.items()), json.loads(e.read().decode("utf-8"))
+
+            try:
+                # /healthz & /v1/models
+                st_h, _, body_h = _http("GET", "/healthz")
+                self.assertEqual(st_h, 200)
+                self.assertTrue(body_h["ok"])
+                st_m, _, body_m = _http("GET", "/v1/models")
+                self.assertEqual(st_m, 200)
+                self.assertGreaterEqual(len(body_m["data"]), 3)
+
+                # Clean request forwards with rewritten model + injected Bearer from api_key_env (never client key)
+                st_ok, hdr_ok, body_ok = _http(
+                    "POST",
+                    "/v1/chat/completions",
+                    {"model": "client-requested-model", "messages": [{"role": "user", "content": "Summarize RFC"}]},
+                    {"Authorization": "Bearer client-leaked-key", "X-AIWA-Data-Class": "public", "X-AIWA-MCP": "corp-tracker"},
+                )
+                self.assertEqual(st_ok, 200)
+                self.assertTrue(body_ok["ok"])
+                self.assertEqual(hdr_ok.get("X-AIWA-Effective-Class"), "corp-confidential")
+                self.assertEqual(hdr_ok.get("X-AIWA-Route-Id"), "local-ollama-device")
+                self.assertEqual(len(upstream_hits), 1)
+                self.assertEqual(upstream_hits[0]["auth"], "Bearer mock-gw-session-value")
+                self.assertEqual(upstream_hits[0]["model"], "qwen3:14b")
+
+                # Secret in prompt -> HTTP 400 DLP blocked, upstream NOT called, raw secret NOT in response/audit
+                fake_pat = "ghp_" + "X" * 24
+                st_dlp, hdr_dlp, body_dlp = _http(
+                    "POST",
+                    "/v1/chat/completions",
+                    {"model": "x", "messages": [{"role": "user", "content": f"Use {fake_pat} and INTERNAL-SECRET-PROJECT"}]},
+                )
+                self.assertEqual(st_dlp, 400)
+                self.assertEqual(hdr_dlp.get("X-AIWA-DLP"), "blocked")
+                self.assertEqual(body_dlp["error"]["type"], "aiwa_dlp_blocked")
+                self.assertIn("github_pat", body_dlp["error"]["finding_kinds"])
+                self.assertNotIn(fake_pat, json.dumps(body_dlp))
+                self.assertEqual(len(upstream_hits), 1)
+
+                # Missing gateway token env -> fail-closed HTTP 503
+                env_state.clear()
+                st_503, _, body_503 = _http(
+                    "POST",
+                    "/v1/chat/completions",
+                    {"model": "x", "messages": [{"role": "user", "content": "Hello"}]},
+                )
+                self.assertEqual(st_503, 503)
+                self.assertEqual(body_503["error"]["type"], "aiwa_missing_gateway_token")
+                self.assertEqual(len(upstream_hits), 1)
+
+                # Audit log exists, is 0600, and never stores raw secrets or prompt text
+                audit_text = audit_path.read_text(encoding="utf-8")
+                self.assertNotIn(fake_pat, audit_text)
+                self.assertNotIn("Summarize RFC", audit_text)
+                self.assertEqual(audit_path.stat().st_mode & 0o777, 0o600)
+            finally:
+                proxy.shutdown()
+                proxy.server_close()
+
+            # 3. Policy fail-closed HTTP 403 when only ToS-blocked personal-sub route is enabled
+            personal_only = copy.deepcopy(base_policy)
+            for idx in (0, 1, 2):
+                personal_only["routes"][idx]["enabled"] = False
+            proxy_403 = corp_proxy.CorpProxyServer(
+                ("127.0.0.1", 0),
+                policy=personal_only,
+                mcp_catalog=base_mcp,
+                dry_run_proxy=True,
+            )
+            p403_port = proxy_403.server_address[1]
+            threading.Thread(target=proxy_403.serve_forever, daemon=True).start()
+            try:
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{p403_port}/v1/chat/completions",
+                    data=json.dumps({"model": "x", "messages": [{"role": "user", "content": "Corp code"}]}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "X-AIWA-Data-Class": "corp-confidential"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req, timeout=5)
+                self.assertEqual(ctx.exception.code, 403)
+                err_body = json.loads(ctx.exception.read().decode("utf-8"))
+                self.assertEqual(err_body["error"]["type"], "aiwa_policy_blocked")
+            finally:
+                proxy_403.shutdown()
+                proxy_403.server_close()
+        upstream.shutdown()
+        upstream.server_close()
 
 
 if __name__ == "__main__":

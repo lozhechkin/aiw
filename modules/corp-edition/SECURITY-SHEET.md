@@ -41,6 +41,7 @@ AIWA Corporate Edition is built for organizations that operate an **internal Cor
 
 - **TLS & Proxy:** Honors standard corporate environment variables (`SSL_CERT_FILE` for internal root CA bundles and `HTTPS_PROXY` / `NO_PROXY`). All non-loopback gateways require `https://` and forbid embedded URL credentials.
 - **Pre-flight DLP & Secret Scanner:** `corp_edition.py scan` checks text/prompts/files for 9 built-in secret classes (GitHub PATs, `sk-` API keys, Google/AWS/Slack keys, PEM private keys, JWTs, `age` keys, Bearer tokens) plus custom regexes in `dlp.blocked_patterns` — reporting findings without echoing raw secret values.
+- **Loopback Policy Proxy (`corp_proxy.py`):** Optional local OpenAI-compatible HTTP proxy strictly bound to `127.0.0.1`/`localhost`/`::1` (refuses non-loopback bind and non-compliant policy at startup). Enforces DLP scanning (HTTP `400`), fail-closed Data-Classification/MCP/ToS routing (HTTP `403`), env-only gateway token injection (never forwards client keys; HTTP `503` if unset), and `0600` metadata-only JSONL audit logs with zero prompt persistence.
 
 ## 6. Hybrid Workstation Coexistence Controls
 
