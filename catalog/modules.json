@@ -474,6 +474,39 @@
         "python3 modules/mobile-companion/mobile_server.py pair --url https://your-host.example.com"
       ],
       "last_verified": "2026-12-24"
+    },
+    {
+      "id": "corp-edition",
+      "name": "Corporate Edition (Individual Enterprise Mode, Beta)",
+      "summary": "Zero-dependency corporate compliance layer for individual AIWA workspaces: internal Corporate LLM Gateway routing (corp-managed, local-device, BYOK API, and ToS-gated personal subscriptions), fail-closed Data-Classification firewall, read-only MCP class elevation, corporate TLS/proxy checks, pre-flight DLP scanner, and a 1-page InfoSec Security Sheet.",
+      "user_problem": "Using a personal AI workspace inside a corporate network risks silent data exfiltration, provider license/ToS violations when mixing personal and corporate models, and InfoSec rejection due to opaque dependencies or external tunnels.",
+      "demonstrable_outcome": "Run a zero-network corporate policy rehearsal, scaffold a corp-strict workspace outside cloud-sync folders, enforce fail-closed routing with automatic MCP data-class elevation and ToS guards, and scan drafts for secrets and custom DLP patterns.",
+      "horizon": "available_today",
+      "status": "available",
+      "maturity": "beta",
+      "running_in_founder_workspace": false,
+      "founder_notes": "Designed as a standalone, InfoSec-friendly individual enterprise profile for employees working inside corporate networks with an internal LLM Gateway, internal MCP servers, and optional local models.",
+      "founder_section_anchor": "founder-core",
+      "dependencies": [
+        "aiwa-core"
+      ],
+      "runtime_requirements": "Python 3.9+ standard library only",
+      "infrastructure_requirements": "Local corporate workstation + internal Corporate LLM Gateway (HTTPS) and/or loopback Ollama/MLX",
+      "supported_platforms": [
+        "macOS",
+        "Linux",
+        "Windows"
+      ],
+      "code_path": "modules/corp-edition",
+      "code_url": "https://github.com/lozhechkin/aiw/tree/main/modules/corp-edition",
+      "docs_url": "https://github.com/lozhechkin/aiw/blob/main/modules/corp-edition/README.md",
+      "discussions_url": "https://github.com/lozhechkin/aiw/discussions/105",
+      "issues_url": "https://github.com/lozhechkin/aiw/issues/new?template=feature_request.yml&title=%5BModule%5D+Corporate+Edition",
+      "install_commands": [
+        "python3 modules/corp-edition/corp_edition.py demo --json",
+        "python3 modules/corp-edition/corp_edition.py init ~/work/aiwa-corp"
+      ],
+      "last_verified": "2026-12-26"
     }
   ],
   "presets": [

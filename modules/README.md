@@ -4,7 +4,7 @@ AIWA follows an **Arduino-style modular architecture**: start in 2 minutes with 
 
 The machine-readable source of truth for all modules, starter presets, user scenarios, and horizons is [`catalog/modules.json`](../catalog/modules.json) (checked in CI by [`tests/test_modules_catalog.py`](../tests/test_modules_catalog.py)).
 
-## Available Today (13 Components: Core + 12 DIY Modules)
+## Available Today (15 Components: Core + 14 DIY Modules)
 
 | Module | Directory | What it solves | Runtime stack | Founder's workspace |
 | --- | --- | --- | --- | --- |
@@ -21,6 +21,8 @@ The machine-readable source of truth for all modules, starter presets, user scen
 | **Sync Recipes & Software Factory** | [`modules/sync-and-factory/`](sync-and-factory/README.md) | Multi-device sync recipes (Drive, Syncthing, iCloud, Obsidian + Working Copy) + portable `aiwa-build` skill | Markdown + `SKILL.md` | Running |
 | **Portable Integration Hub (Beta)** | [`modules/integration-hub/`](integration-hub/README.md) | Zero-secret connector catalog (`integrations.yaml`), CLI diagnostics, `AGENTS.md` syncer & read-only MCP stdio server | Pure Python 3.9+ stdlib | Running |
 | **Dynamic Workflows (Beta)** | [`modules/dynamic-workflows/`](dynamic-workflows/README.md) | Multi-provider DAG orchestrator with Shadow Mode default, No-PAYG, `$0` local offload, parallel execution & cross-model critic | Pure Python 3.9+ stdlib + SQLite | Running (opt-in) |
+| **Mobile Companion Bridge (Beta)** | [`modules/mobile-companion/`](mobile-companion/README.md) | Bring-Your-Own-Server Mobile Protocol v1 bridge with `aiwa://pair` QR onboarding, Inbox capture, offline wiki & plugin manifests | Pure Python 3.9+ stdlib | Running |
+| **Corporate Edition (Beta)** | [`modules/corp-edition/`](corp-edition/README.md) | Individual enterprise mode for internal Corporate LLM Gateways (corp/local/BYOK/ToS-gated personal), MCP class elevation, DLP & Security Sheet | Pure Python 3.9+ stdlib | New (Beta) |
 
 ## Companion Tooling
 
