@@ -205,6 +205,64 @@ class CorpEditionTests(unittest.TestCase):
         self.assertEqual(r_payload["effective_class"], "corp-confidential")
         self.assertEqual(r_payload["selected"]["tier"], "corp-managed")
 
+    def test_hybrid_coexistence_scaffold_and_fail_closed_checks(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            corp_ws = root / "work" / "aiwa-corp"
+            personal_ws = root / "personal" / "aiwa"
+            personal_ws.mkdir(parents=True, exist_ok=True)
+
+            # Hybrid init creates extra isolation templates
+            init_res = corp_edition.init_corp_workspace(corp_ws, apply=True, hybrid=True)
+            self.assertTrue(init_res["ok"])
+            self.assertTrue(init_res["hybrid"])
+            for fname in (".gitconfig-corp.example", "corp-shell.env.example", ".mcp.json"):
+                self.assertIn(fname, init_res["written"])
+
+            # Clean isolated env passes with 0 errors and 0 warnings
+            clean_env = {
+                "AIWS_ROOT": str(corp_ws),
+                "AIWS_PROFILE": str(corp_ws / "corp-policy.json"),
+                "CLAUDE_CONFIG_DIR": str(corp_ws / ".agent-home" / "claude"),
+                "CODEX_HOME": str(corp_ws / ".agent-home" / "codex"),
+            }
+            ok_res = corp_edition.audit_hybrid_isolation(corp_ws, personal_dir=personal_ws, env=clean_env)
+            self.assertTrue(ok_res["ok"], f"Unexpected errors: {ok_res['errors']}")
+            self.assertEqual(ok_res["warnings"], [])
+
+            # Nested corp inside personal fails closed
+            nested = corp_edition.audit_hybrid_isolation(personal_ws / "corp", personal_dir=personal_ws, env=clean_env)
+            self.assertFalse(nested["ok"])
+            self.assertTrue(any("overlap or are nested" in e for e in nested["errors"]))
+
+            # Personal env var + AIWS_ROOT pointing to personal fails closed
+            leaked_env = dict(clean_env)
+            leaked_env["AIWS_ROOT"] = str(personal_ws)
+            leaked_env["TELEGRAM_BOT_TOKEN"] = "dummy-value"
+            leaked_env["GMAIL_ACCOUNT"] = "dummy-value"
+            env_res = corp_edition.audit_hybrid_isolation(corp_ws, personal_dir=personal_ws, env=leaked_env)
+            self.assertFalse(env_res["ok"])
+            self.assertTrue(any("AIWS_ROOT points inside personal_dir" in e for e in env_res["errors"]))
+            self.assertTrue(any("TELEGRAM_BOT_TOKEN" in e for e in env_res["errors"]))
+            self.assertTrue(any("GMAIL_ACCOUNT" in e for e in env_res["errors"]))
+
+            # Personal MCP in workspace .mcp.json or corp-mcp.json fails closed
+            (corp_ws / ".mcp.json").write_text(
+                json.dumps({"mcpServers": {"gmail-personal": {"command": "gmail"}}}),
+                encoding="utf-8",
+            )
+            mcp_res = corp_edition.audit_hybrid_isolation(corp_ws, personal_dir=personal_ws, env=clean_env)
+            self.assertFalse(mcp_res["ok"])
+            self.assertTrue(any("personal/consumer MCP forbidden" in e for e in mcp_res["errors"]))
+            (corp_ws / ".mcp.json").write_text(json.dumps({"mcpServers": {}}), encoding="utf-8")
+
+            # Consumer email in .gitconfig-corp fails closed
+            consumer_addr = "person" + "@" + "gmail.com"
+            (corp_ws / ".gitconfig-corp").write_text(f"[user]\n  email = {consumer_addr}\n", encoding="utf-8")
+            git_res = corp_edition.audit_hybrid_isolation(corp_ws, personal_dir=personal_ws, env=clean_env)
+            self.assertFalse(git_res["ok"])
+            self.assertTrue(any("consumer email domain" in e for e in git_res["errors"]))
+
 
 if __name__ == "__main__":
     unittest.main()
