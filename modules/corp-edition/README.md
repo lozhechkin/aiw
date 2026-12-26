@@ -112,11 +112,16 @@ python3 modules/corp-edition/corp_proxy.py ~/work/aiwa-corp/corp-policy.json \
   --mcp-catalog ~/work/aiwa-corp/corp-mcp.json \
   --audit-log ~/work/aiwa-corp/.aiwa-proxy-audit.jsonl
 
-# In your corporate agent shell:
+# In your corporate agent shell (OpenAI-compatible: Codex / Cursor / OpenCode):
 export OPENAI_BASE_URL="http://127.0.0.1:18432/v1"
 export OPENAI_API_KEY="local-proxy-placeholder"  # proxy injects real CORP_LLM_GATEWAY_TOKEN from env
+
+# Or for Anthropic-compatible clients (Claude Code via POST /v1/messages + SSE):
+export ANTHROPIC_BASE_URL="http://127.0.0.1:18432"
+export ANTHROPIC_API_KEY="local-proxy-placeholder"
 ```
 
+- **Endpoints & streaming:** supports `POST /v1/chat/completions`, `POST /v1/responses`, and `POST /v1/messages` (Anthropic) with incremental SSE streaming (`stream: true`), plus `GET /healthz` and `GET /v1/models`.
 - **Loopback-only:** refuses to bind to any non-loopback interface (`0.0.0.0` is blocked at startup).
 - **Default fail-closed:** requests without `X-AIWA-Data-Class` default to `corp-confidential`; optional headers `X-AIWA-Task` and `X-AIWA-MCP` (comma-separated MCP IDs) control task matching and automatic class elevation.
 - **Zero prompt logging:** `--audit-log` writes `0600` metadata-only JSONL (`ts`, `decision`, `http_status`, `effective_class`, `route_id`, `dlp_findings`) — never prompt text or tokens.

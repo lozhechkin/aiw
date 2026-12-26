@@ -33,7 +33,8 @@ import corp_edition as ce  # noqa: E402
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 18432
 MAX_BODY_BYTES = 2 * 1024 * 1024  # 2 MiB
-ALLOWED_POST_ENDPOINTS = frozenset({"/v1/chat/completions", "/v1/responses"})
+ALLOWED_POST_ENDPOINTS = frozenset({"/v1/chat/completions", "/v1/responses", "/v1/messages"})
+ANTHROPIC_DEFAULT_VERSION = "2023-06-01"
 
 
 def _utc_now_iso() -> str:
@@ -134,6 +135,41 @@ def _default_forward_upstream(
         return int(err.code), ctype, payload
 
 
+def _default_stream_upstream(
+    target_url: str,
+    body_bytes: bytes,
+    headers: dict[str, str],
+    ssl_ctx: ssl.SSLContext | None,
+    timeout_s: float,
+):
+    """Open upstream request and return (status, content_type, iterable_chunks, close_fn)."""
+    req = urllib.request.Request(target_url, data=body_bytes, headers=headers, method="POST")
+    handlers: list[Any] = [urllib.request.ProxyHandler()]
+    if ssl_ctx is not None:
+        handlers.append(urllib.request.HTTPSHandler(context=ssl_ctx))
+    opener = urllib.request.build_opener(*handlers)
+    try:
+        resp = opener.open(req, timeout=timeout_s)
+        ctype = resp.headers.get("Content-Type") or "text/event-stream"
+
+        def _gen():
+            try:
+                while True:
+                    chunk = resp.read(4096)
+                    if not chunk:
+                        break
+                    yield chunk
+            finally:
+                resp.close()
+
+        return int(resp.status), ctype, _gen()
+    except urllib.error.HTTPError as err:
+        ctype = (err.headers.get("Content-Type") if err.headers else None) or "application/json"
+        payload = err.read() if hasattr(err, "read") else b""
+        err.close()
+        return int(err.code), ctype, iter([payload] if payload else [])
+
+
 class CorpProxyServer(ThreadingHTTPServer):
     allow_reuse_address = True
 
@@ -149,6 +185,7 @@ class CorpProxyServer(ThreadingHTTPServer):
         timeout_s: float = 90.0,
         env_provider: Callable[[], dict[str, str]] | None = None,
         forward_fn: Callable[[str, bytes, dict[str, str], ssl.SSLContext | None, float], tuple[int, str, bytes]] | None = None,
+        stream_forward_fn: Callable[[str, bytes, dict[str, str], ssl.SSLContext | None, float], tuple[int, str, Any]] | None = None,
     ) -> None:
         host = (server_address[0] or "").strip().lower()
         if host not in ce.LOOPBACK_HOSTS:
@@ -167,6 +204,7 @@ class CorpProxyServer(ThreadingHTTPServer):
         self.timeout_s = timeout_s
         self.env_provider = env_provider or (lambda: dict(os.environ))
         self.forward_fn = forward_fn or _default_forward_upstream
+        self.stream_forward_fn = stream_forward_fn or _default_stream_upstream
         super().__init__(server_address, _CorpProxyHandler)
 
 
@@ -347,6 +385,8 @@ class _CorpProxyHandler(BaseHTTPRequestHandler):
         forwarded_body = dict(body)
         if selected.get("model"):
             forwarded_body["model"] = selected["model"]
+        want_stream = bool(forwarded_body.get("stream", False))
+        is_anthropic = path == "/v1/messages"
 
         if self.server.dry_run_proxy:
             _append_audit_record(
@@ -360,9 +400,57 @@ class _CorpProxyHandler(BaseHTTPRequestHandler):
                     "effective_class": effective_class,
                     "route_id": selected["id"],
                     "tier": selected["tier"],
+                    "stream": want_stream,
                     "dlp_findings": [],
                 },
             )
+            dry_msg = f"[dry-run] Compliant route {selected['id']} ({selected['tier']}) selected for {effective_class}."
+            if want_stream:
+                if is_anthropic:
+                    ev1 = json.dumps({"type": "message_start", "message": {"id": "msg_aiwa_dry_run", "type": "message", "role": "assistant", "model": forwarded_body.get("model", "")}}, ensure_ascii=False)
+                    ev2 = json.dumps({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": dry_msg}}, ensure_ascii=False)
+                    ev3 = json.dumps({"type": "message_stop"}, ensure_ascii=False)
+                    sse_bytes = f"event: message_start\ndata: {ev1}\n\nevent: content_block_delta\ndata: {ev2}\n\nevent: message_stop\ndata: {ev3}\n\n".encode("utf-8")
+                else:
+                    chunk_json = json.dumps(
+                        {
+                            "id": "chatcmpl-aiwa-dry-run",
+                            "object": "chat.completion.chunk",
+                            "model": forwarded_body.get("model", ""),
+                            "choices": [{"index": 0, "delta": {"role": "assistant", "content": dry_msg}, "finish_reason": "stop"}],
+                        },
+                        ensure_ascii=False,
+                    )
+                    sse_bytes = f"data: {chunk_json}\n\ndata: [DONE]\n\n".encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Content-Length", str(len(sse_bytes)))
+                self.send_header("Cache-Control", "no-store")
+                for k, v in meta_headers.items():
+                    self.send_header(k, v)
+                self.end_headers()
+                self.wfile.write(sse_bytes)
+                return
+
+            if is_anthropic:
+                self._send_json(
+                    200,
+                    {
+                        "id": "msg_aiwa_dry_run",
+                        "type": "message",
+                        "role": "assistant",
+                        "model": forwarded_body.get("model", ""),
+                        "aiwa_dry_run": True,
+                        "route": selected,
+                        "effective_class": effective_class,
+                        "mcp_elevated": bool(route_res.get("mcp_elevated", False)),
+                        "content": [{"type": "text", "text": dry_msg}],
+                        "stop_reason": "end_turn",
+                    },
+                    meta_headers,
+                )
+                return
+
             self._send_json(
                 200,
                 {
@@ -378,7 +466,7 @@ class _CorpProxyHandler(BaseHTTPRequestHandler):
                             "index": 0,
                             "message": {
                                 "role": "assistant",
-                                "content": f"[dry-run] Compliant route {selected['id']} ({selected['tier']}) selected for {effective_class}.",
+                                "content": dry_msg,
                             },
                             "finish_reason": "stop",
                         }
@@ -390,7 +478,23 @@ class _CorpProxyHandler(BaseHTTPRequestHandler):
 
         # 3. Resolve upstream credentials strictly from policy api_key_env (never forward client key)
         env = self.server.env_provider()
-        up_headers = {"Content-Type": "application/json", "Accept": self.headers.get("Accept") or "application/json"}
+        up_headers = {
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream" if want_stream else (self.headers.get("Accept") or "application/json"),
+        }
+        if is_anthropic:
+            up_headers["anthropic-version"] = (self.headers.get("anthropic-version") or ANTHROPIC_DEFAULT_VERSION).strip()
+            abeta = (self.headers.get("anthropic-beta") or "").strip()
+            if abeta:
+                up_headers["anthropic-beta"] = abeta
+
+        # Lookup raw route object to read optional auth_style (bearer | x-api-key | both)
+        raw_route = next(
+            (r for r in (self.server.policy.get("routes") or []) if isinstance(r, dict) and str(r.get("id") or "") == selected["id"]),
+            {},
+        )
+        auth_style = str(raw_route.get("auth_style") or ("x-api-key" if is_anthropic else "bearer")).strip().lower()
+
         key_env = str(selected.get("api_key_env") or "").strip()
         if key_env:
             token = (env.get(key_env) or "").strip()
@@ -419,17 +523,88 @@ class _CorpProxyHandler(BaseHTTPRequestHandler):
                     meta_headers,
                 )
                 return
-            up_headers["Authorization"] = f"Bearer {token}"
+            if auth_style == "x-api-key":
+                up_headers["x-api-key"] = token
+            elif auth_style == "both":
+                up_headers["Authorization"] = f"Bearer {token}"
+                up_headers["x-api-key"] = token
+            else:
+                up_headers["Authorization"] = f"Bearer {token}"
 
-        suffix = path[len("/v1") :]  # e.g. /chat/completions
+        suffix = path[len("/v1") :]  # e.g. /chat/completions or /messages
         base_url = str(selected["gateway_url"]).rstrip("/")
         target_url = f"{base_url}{suffix}"
+        encoded_body = json.dumps(forwarded_body, ensure_ascii=False).encode("utf-8")
+
+        if want_stream:
+            try:
+                ssl_ctx = _build_ssl_context(self.server.policy, env) if target_url.startswith("https://") else None
+                status, ctype, chunks = self.server.stream_forward_fn(
+                    target_url,
+                    encoded_body,
+                    up_headers,
+                    ssl_ctx,
+                    self.server.timeout_s,
+                )
+            except Exception as exc:
+                _append_audit_record(
+                    self.server.audit_log,
+                    {
+                        "ts": _utc_now_iso(),
+                        "decision": "upstream_error",
+                        "http_status": 502,
+                        "endpoint": path,
+                        "requested_class": requested_class,
+                        "effective_class": effective_class,
+                        "route_id": selected["id"],
+                        "tier": selected["tier"],
+                        "stream": True,
+                    },
+                )
+                self._send_json(
+                    502,
+                    {"error": {"type": "aiwa_upstream_error", "message": f"Gateway stream failed: {type(exc).__name__}"}},
+                    meta_headers,
+                )
+                return
+
+            _append_audit_record(
+                self.server.audit_log,
+                {
+                    "ts": _utc_now_iso(),
+                    "decision": "streamed",
+                    "http_status": status,
+                    "endpoint": path,
+                    "requested_class": requested_class,
+                    "effective_class": effective_class,
+                    "route_id": selected["id"],
+                    "tier": selected["tier"],
+                    "stream": True,
+                    "dlp_findings": [],
+                },
+            )
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            for k, v in meta_headers.items():
+                self.send_header(k, v)
+            self.end_headers()
+            try:
+                for chunk in chunks:
+                    if chunk:
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            self.close_connection = True
+            return
 
         try:
             ssl_ctx = _build_ssl_context(self.server.policy, env) if target_url.startswith("https://") else None
             status, ctype, resp_bytes = self.server.forward_fn(
                 target_url,
-                json.dumps(forwarded_body, ensure_ascii=False).encode("utf-8"),
+                encoded_body,
                 up_headers,
                 ssl_ctx,
                 self.server.timeout_s,
