@@ -96,6 +96,31 @@ python3 modules/corp-edition/corp_edition.py scan draft.md \
 
 Exit code is `0` if clean, `2` if any built-in secret pattern or custom corporate DLP regex matches (raw secrets are never echoed in `redacted_preview`).
 
+## Hybrid Coexistence (Personal + Corporate AIWA on One Machine)
+
+Personal AIWA and Corporate AIWA can safely coexist on a hybrid workstation **only as two strictly isolated contours** sharing just the public MIT code and methodology (and optionally stateless `127.0.0.1` local Ollama).
+
+Scaffold with `--hybrid` to generate isolation templates (`.gitconfig-corp.example`, `corp-shell.env.example`, and project-scoped `.mcp.json`):
+
+```bash
+python3 modules/corp-edition/corp_edition.py init ~/work/aiwa-corp --hybrid --apply
+```
+
+Then audit isolation before starting a corporate session:
+
+```bash
+source ~/work/aiwa-corp/corp-shell.env
+python3 modules/corp-edition/corp_edition.py hybrid-check ~/work/aiwa-corp \
+  --personal-dir ~/personal/aiwa --json
+```
+
+`hybrid-check` fails closed if:
+1. Corporate and personal workspace directories overlap or nest, or `corp_dir` is inside a consumer cloud-sync folder.
+2. `AIWS_ROOT`, `AIWS_PROFILE`, `CLAUDE_CONFIG_DIR`, or `CODEX_HOME` point into the personal directory (and warns when agent config dirs are unset so global personal plugins/MCPs cannot leak into corporate sessions).
+3. Personal connector env vars (`TELEGRAM_BOT_TOKEN`, `GMAIL_*`, `GDRIVE_*`, `AIWA_PERSONAL_*`, `PERSONAL_*_API_KEY`) are present in the corporate shell.
+4. Any consumer/personal MCP server (`gmail`, `gdrive`, `gdocs`, `gcalendar`, `outlook`, `telegram`, `icloud`) appears in `corp-mcp.json` or `.mcp.json`.
+5. A consumer email domain appears in `.gitconfig-corp` or `.git/config` inside the corporate workspace.
+
 ## Security Boundaries
 
 - **Fail-closed:** Unknown data classes, unknown MCP servers, invalid/non-HTTPS remote gateways, non-loopback `local-device` URLs, and ToS-blocked `personal-sub` routes are rejected rather than silently downgraded.

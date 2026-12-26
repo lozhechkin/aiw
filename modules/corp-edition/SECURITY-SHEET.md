@@ -42,7 +42,16 @@ AIWA Corporate Edition is built for organizations that operate an **internal Cor
 - **TLS & Proxy:** Honors standard corporate environment variables (`SSL_CERT_FILE` for internal root CA bundles and `HTTPS_PROXY` / `NO_PROXY`). All non-loopback gateways require `https://` and forbid embedded URL credentials.
 - **Pre-flight DLP & Secret Scanner:** `corp_edition.py scan` checks text/prompts/files for 9 built-in secret classes (GitHub PATs, `sk-` API keys, Google/AWS/Slack keys, PEM private keys, JWTs, `age` keys, Bearer tokens) plus custom regexes in `dlp.blocked_patterns` — reporting findings without echoing raw secret values.
 
-## 6. Clean Removal
+## 6. Hybrid Workstation Coexistence Controls
+
+When an individual uses both a personal AIWA contour and Corporate Edition on the same machine, `corp_edition.py hybrid-check` enforces hard contour separation:
+
+- **Disjoint filesystem roots:** Corporate and personal directories cannot overlap or nest; corporate folders cannot reside in consumer cloud-sync paths.
+- **Isolated CLI agent homes & env:** `corp-shell.env.example` scrubs personal env vars (`TELEGRAM_*`, `GMAIL_*`, `GDRIVE_*`, `PERSONAL_*_API_KEY`) and pins separate `CLAUDE_CONFIG_DIR` / `CODEX_HOME` / `AIWS_ROOT` so global personal plugins cannot leak into corporate sessions.
+- **Zero personal MCP bleed:** `hybrid-check` fails closed if any consumer connector (`gmail`, `gdrive`, `outlook`, `telegram`, `icloud`, etc.) is listed in `corp-mcp.json` or project `.mcp.json`.
+- **Git identity isolation:** `.gitconfig-corp.example` uses `git includeIf` with a dedicated corporate SSH key and email; `hybrid-check` rejects consumer email domains in corporate Git configs.
+
+## 7. Clean Removal
 
 Delete the local workspace directory and `modules/corp-edition/`. No OS services, kernel extensions, browser plugins, or registry keys are installed.
 
