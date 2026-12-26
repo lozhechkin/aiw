@@ -1,0 +1,92 @@
+{
+  "schema": "aiwa.corp.policy.v1",
+  "profile": "corp-strict",
+  "network": {
+    "local_bind_host": "127.0.0.1",
+    "allow_external_tunnels": false,
+    "ca_bundle_env": "SSL_CERT_FILE",
+    "proxy_env": "HTTPS_PROXY"
+  },
+  "dlp": {
+    "blocked_patterns": [
+      "\\bINTERNAL-SECRET-PROJECT\\b"
+    ]
+  },
+  "routes": [
+    {
+      "id": "corp-gw-frontier",
+      "tier": "corp-managed",
+      "via_corp_gateway": true,
+      "gateway_url": "https://llm-gateway.corp.example/v1",
+      "model": "corp-frontier-coding",
+      "api_key_env": "CORP_LLM_GATEWAY_TOKEN",
+      "allowed_classes": [
+        "corp-confidential",
+        "corp-internal",
+        "public"
+      ],
+      "tasks": [
+        "all"
+      ],
+      "priority": 10,
+      "enabled": true
+    },
+    {
+      "id": "local-ollama-device",
+      "tier": "local-device",
+      "via_corp_gateway": false,
+      "gateway_url": "http://127.0.0.1:11434/v1",
+      "model": "qwen3:14b",
+      "api_key_env": "",
+      "allowed_classes": [
+        "corp-confidential",
+        "corp-internal",
+        "public"
+      ],
+      "tasks": [
+        "all"
+      ],
+      "priority": 20,
+      "enabled": true
+    },
+    {
+      "id": "corp-gw-byok-api",
+      "tier": "byok-api",
+      "via_corp_gateway": true,
+      "gateway_url": "https://llm-gateway.corp.example/v1",
+      "model": "byok-zero-retention-api",
+      "api_key_env": "CORP_LLM_GATEWAY_TOKEN",
+      "allowed_classes": [
+        "corp-internal",
+        "public"
+      ],
+      "tasks": [
+        "coding",
+        "analysis",
+        "writing",
+        "general"
+      ],
+      "priority": 30,
+      "enabled": true
+    },
+    {
+      "id": "corp-gw-personal-sub",
+      "tier": "personal-sub",
+      "via_corp_gateway": true,
+      "gateway_url": "https://llm-gateway.corp.example/v1",
+      "model": "personal-sub-alias",
+      "api_key_env": "CORP_LLM_GATEWAY_TOKEN",
+      "tos_allows_corp_use": false,
+      "allowed_classes": [
+        "public"
+      ],
+      "tasks": [
+        "writing",
+        "analysis",
+        "general"
+      ],
+      "priority": 90,
+      "enabled": true
+    }
+  ]
+}
