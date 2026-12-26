@@ -45,6 +45,47 @@ CLOUD_SYNC_PATH_MARKERS = (
     "onedrive",
     "syncthing",
 )
+PERSONAL_MCP_DENYLIST = frozenset({
+    "gmail",
+    "gdrive",
+    "gdocs",
+    "gcalendar",
+    "google-drive",
+    "google-docs",
+    "google-calendar",
+    "outlook",
+    "telegram",
+    "icloud",
+    "whatsapp",
+    "personal-wiki",
+    "personal-mail",
+})
+FORBIDDEN_PERSONAL_ENV_PREFIXES = (
+    "GMAIL_",
+    "GDRIVE_",
+    "AIWA_PERSONAL_",
+    "PERSONAL_OPENAI_",
+    "PERSONAL_ANTHROPIC_",
+    "PERSONAL_GEMINI_",
+)
+FORBIDDEN_PERSONAL_ENV_KEYS = frozenset({
+    "TELEGRAM_BOT_TOKEN",
+    "TELEGRAM_CHAT_ID",
+    "PERSONAL_GITHUB_TOKEN",
+})
+CONSUMER_EMAIL_DOMAINS = frozenset({
+    "gmail.com",
+    "googlemail.com",
+    "outlook.com",
+    "hotmail.com",
+    "live.com",
+    "icloud.com",
+    "me.com",
+    "yahoo.com",
+    "proton.me",
+    "protonmail.com",
+})
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})")
 
 SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("github_pat", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{20,})\b")),
@@ -85,6 +126,128 @@ def _read_regular_text(path: Path, max_bytes: int = _MAX_FILE_BYTES) -> str:
 def _is_cloud_sync_path(path: Path) -> bool:
     low = str(path.expanduser().resolve()).lower()
     return any(marker in low for marker in CLOUD_SYNC_PATH_MARKERS)
+
+
+def _paths_overlap(a: Path, b: Path) -> bool:
+    ra = a.expanduser().resolve()
+    rb = b.expanduser().resolve()
+    if ra == rb:
+        return True
+    return ra in rb.parents or rb in ra.parents
+
+
+def _is_personal_mcp_name(name: str) -> bool:
+    low = (name or "").strip().lower()
+    if not low:
+        return False
+    if low in PERSONAL_MCP_DENYLIST:
+        return True
+    return any(tok in low for tok in ("gmail", "gdrive", "gdocs", "gcalendar", "telegram", "icloud", "personal-"))
+
+
+def _check_git_config_emails(path: Path) -> list[str]:
+    if not path.is_file():
+        return []
+    text = _read_regular_text(path)
+    bad: list[str] = []
+    for m in _EMAIL_RE.finditer(text):
+        domain = m.group(1).strip().lower()
+        if domain in CONSUMER_EMAIL_DOMAINS and domain not in bad:
+            bad.append(domain)
+    return bad
+
+
+def audit_hybrid_isolation(
+    corp_dir: Path,
+    *,
+    personal_dir: Path | None = None,
+    env: dict[str, str] | None = None,
+    mcp_catalog: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Fail-closed coexistence audit for running Corporate and Personal AIWA on one machine."""
+    errors: list[str] = []
+    warnings: list[str] = []
+    env_map = dict(os.environ) if env is None else dict(env)
+
+    corp_resolved = corp_dir.expanduser().resolve()
+    if _is_cloud_sync_path(corp_resolved):
+        errors.append("corp_dir is inside a consumer cloud-sync folder")
+
+    personal_resolved: Path | None = None
+    if personal_dir is not None:
+        personal_resolved = personal_dir.expanduser().resolve()
+        if _paths_overlap(corp_resolved, personal_resolved):
+            errors.append("corp_dir and personal_dir overlap or are nested; keep strictly disjoint paths")
+
+    # 1. Workspace & agent config directory env isolation
+    for var in ("AIWS_ROOT", "AIWS_PROFILE", "AIWA_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"):
+        val = (env_map.get(var) or "").strip()
+        if not val:
+            continue
+        p = Path(val).expanduser().resolve()
+        if personal_resolved is not None and _paths_overlap(p, personal_resolved):
+            errors.append(f"{var} points inside personal_dir during corporate session")
+        elif var in ("AIWS_ROOT", "AIWS_PROFILE") and not _paths_overlap(p, corp_resolved):
+            warnings.append(f"{var} points outside corp_dir; verify it does not reference personal workspace")
+
+    for agent_var in ("CLAUDE_CONFIG_DIR", "CODEX_HOME"):
+        if not (env_map.get(agent_var) or "").strip():
+            warnings.append(f"{agent_var} is unset; global personal plugins/MCPs could leak into corporate CLI sessions")
+
+    # 2. Forbidden personal connector / token environment variables
+    for k, v in sorted(env_map.items()):
+        if not str(v or "").strip():
+            continue
+        ku = k.upper()
+        if ku in FORBIDDEN_PERSONAL_ENV_KEYS or any(ku.startswith(p) for p in FORBIDDEN_PERSONAL_ENV_PREFIXES):
+            errors.append(f"personal environment variable present in corporate shell: {k}")
+
+    # 3. MCP isolation (corp-mcp.json and optional workspace .mcp.json)
+    if mcp_catalog is None and (corp_resolved / "corp-mcp.json").is_file():
+        try:
+            mcp_catalog = _load_json_doc(corp_resolved / "corp-mcp.json")
+        except Exception as exc:
+            errors.append(f"failed to read corp-mcp.json: {exc}")
+
+    if isinstance(mcp_catalog, dict):
+        for srv in mcp_catalog.get("servers") or []:
+            if not isinstance(srv, dict):
+                continue
+            sid = str(srv.get("id") or "").strip()
+            title = str(srv.get("title") or "").strip()
+            if _is_personal_mcp_name(sid) or _is_personal_mcp_name(title):
+                errors.append(f"personal/consumer MCP forbidden in corporate catalog: {sid or title}")
+
+    ws_mcp = corp_resolved / ".mcp.json"
+    if ws_mcp.is_file():
+        try:
+            ws_mcp_doc = _load_json_doc(ws_mcp)
+            srv_map = ws_mcp_doc.get("mcpServers")
+            if isinstance(srv_map, dict):
+                for srv_name in srv_map.keys():
+                    if _is_personal_mcp_name(str(srv_name)):
+                        errors.append(f"personal/consumer MCP forbidden in workspace .mcp.json: {srv_name}")
+        except Exception as exc:
+            errors.append(f"failed to parse workspace .mcp.json: {exc}")
+
+    # 4. Git identity isolation
+    git_configs = [corp_resolved / ".gitconfig-corp", corp_resolved / ".git" / "config"]
+    for gc in git_configs:
+        bad_domains = _check_git_config_emails(gc)
+        if bad_domains:
+            errors.append(f"consumer email domain(s) {bad_domains} found in {gc.name}; use corporate identity")
+
+    if not (corp_resolved / ".gitconfig-corp").is_file() and not (corp_resolved / ".gitconfig-corp.example").is_file():
+        warnings.append("no .gitconfig-corp template found; configure git includeIf for corporate commits")
+
+    return {
+        "ok": len(errors) == 0,
+        "hybrid_isolated": len(errors) == 0,
+        "corp_dir": str(corp_resolved),
+        "personal_dir": str(personal_resolved) if personal_resolved is not None else "",
+        "errors": errors,
+        "warnings": warnings,
+    }
 
 
 def _validate_endpoint_url(raw_url: str, tier: str) -> tuple[bool, str]:
@@ -475,10 +638,52 @@ def _default_corp_agents_md() -> str:
         "3. **Read-Only MCP by Default:** Corporate MCP tools run read-only; any write action requires explicit human confirmation.\n"
         "4. **Zero Secrets in Git / Prompts:** Run `corp_edition.py scan` and `gitleaks` before commits or outbound messages.\n"
         "5. **Loopback Only:** Never expose local AIWA web panels via external tunnels on corporate devices.\n"
+        "6. **Hybrid Isolation:** Never mount personal MCP servers (Gmail/Drive/Telegram/personal wiki) or personal tokens into a corporate agent session.\n"
     )
 
 
-def init_corp_workspace(target_dir: Path, *, apply: bool = False) -> dict[str, Any]:
+def _default_hybrid_gitconfig_example() -> str:
+    return (
+        "# Copy to .gitconfig-corp and include from ~/.gitconfig via:\n"
+        "#   [includeIf \"gitdir:~/work/aiwa-corp/\"]\n"
+        "#       path = ~/work/aiwa-corp/.gitconfig-corp\n"
+        "[user]\n"
+        "    name = Your Corporate Name\n"
+        "    email = you@corp.example\n"
+        "[core]\n"
+        "    sshCommand = ssh -i ~/.ssh/id_ed25519_corp -o IdentitiesOnly=yes\n"
+    )
+
+
+def _default_hybrid_shell_env_example(target_dir: Path) -> str:
+    return (
+        "# Source this file (or copy to .envrc for direnv) when entering your corporate workspace.\n"
+        "# Scrubs personal AIWA/consumer env vars so corporate and personal contours never mix.\n"
+        "unset TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID PERSONAL_GITHUB_TOKEN\n"
+        "unset PERSONAL_OPENAI_API_KEY PERSONAL_ANTHROPIC_API_KEY PERSONAL_GEMINI_API_KEY\n"
+        "unset AIWA_PERSONAL_TOKEN GMAIL_TOKEN GDRIVE_TOKEN\n\n"
+        f"export AIWS_ROOT=\"{target_dir}\"\n"
+        f"export AIWS_PROFILE=\"{target_dir}/corp-policy.json\"\n"
+        f"export CLAUDE_CONFIG_DIR=\"{target_dir}/.agent-home/claude\"\n"
+        f"export CODEX_HOME=\"{target_dir}/.agent-home/codex\"\n"
+        "# export SSL_CERT_FILE=\"/path/to/corp-root-ca.pem\"\n"
+        "# export HTTPS_PROXY=\"http://proxy.corp.example:8080\"\n"
+        "# export CORP_LLM_GATEWAY_TOKEN=\"<load from corporate SSO / keychain>\"\n"
+    )
+
+
+def _default_hybrid_mcp_json() -> str:
+    return json.dumps(
+        {
+            "_comment": "Project-scoped corporate MCP config (read-only). Never add personal Gmail/Drive/Telegram servers here.",
+            "mcpServers": {},
+        },
+        ensure_ascii=False,
+        indent=2,
+    ) + "\n"
+
+
+def init_corp_workspace(target_dir: Path, *, apply: bool = False, hybrid: bool = False) -> dict[str, Any]:
     """Scaffold an individual corporate AIWA workspace (dry-run by default)."""
     if _is_cloud_sync_path(target_dir):
         return {
@@ -493,6 +698,10 @@ def init_corp_workspace(target_dir: Path, *, apply: bool = False) -> dict[str, A
         "corp-policy.json": json.dumps(_default_policy(), ensure_ascii=False, indent=2) + "\n",
         "corp-mcp.json": json.dumps(_default_mcp_catalog(), ensure_ascii=False, indent=2) + "\n",
     }
+    if hybrid:
+        planned[".gitconfig-corp.example"] = _default_hybrid_gitconfig_example()
+        planned["corp-shell.env.example"] = _default_hybrid_shell_env_example(target_dir)
+        planned[".mcp.json"] = _default_hybrid_mcp_json()
 
     written: list[str] = []
     skipped: list[str] = []
@@ -509,6 +718,7 @@ def init_corp_workspace(target_dir: Path, *, apply: bool = False) -> dict[str, A
     return {
         "ok": True,
         "applied": bool(apply),
+        "hybrid": bool(hybrid),
         "target_dir": str(target_dir),
         "planned_files": sorted(planned.keys()),
         "written": written,
@@ -520,10 +730,22 @@ def run_demo(*, as_json: bool = False) -> int:
     """Zero-network end-to-end rehearsal of AIWA Corporate Edition."""
     with tempfile.TemporaryDirectory() as td:
         ws = Path(td) / "corp-aiwa"
-        init_res = init_corp_workspace(ws, apply=True)
+        personal_ws = Path(td) / "personal-aiwa"
+        personal_ws.mkdir(parents=True, exist_ok=True)
+        init_res = init_corp_workspace(ws, apply=True, hybrid=True)
         policy = _load_json_doc(ws / "corp-policy.json")
         mcp = _load_json_doc(ws / "corp-mcp.json")
         doc_res = audit_policy(policy, mcp, ws)
+        hybrid_res = audit_hybrid_isolation(
+            ws,
+            personal_dir=personal_ws,
+            env={
+                "AIWS_ROOT": str(ws),
+                "CLAUDE_CONFIG_DIR": str(ws / ".agent-home" / "claude"),
+                "CODEX_HOME": str(ws / ".agent-home" / "codex"),
+            },
+            mcp_catalog=mcp,
+        )
         route_conf = select_route(policy, data_class="corp-confidential", task="coding", mcp_catalog=mcp)
         route_mcp_elevated = select_route(
             policy,
@@ -544,6 +766,7 @@ def run_demo(*, as_json: bool = False) -> int:
             "ok": bool(
                 init_res["ok"]
                 and doc_res["ok"]
+                and hybrid_res["ok"]
                 and route_conf["ok"]
                 and route_conf["selected"]["tier"] == "corp-managed"
                 and route_mcp_elevated["ok"]
@@ -553,6 +776,7 @@ def run_demo(*, as_json: bool = False) -> int:
             ),
             "demo": True,
             "doctor_ok": doc_res["ok"],
+            "hybrid_isolated": hybrid_res["ok"],
             "corp_confidential_route": route_conf.get("selected", {}).get("id"),
             "mcp_elevated_class": route_mcp_elevated.get("effective_class"),
             "personal_sub_fail_closed": not route_blocked["ok"],
@@ -571,12 +795,18 @@ def main(argv: list[str] | None = None) -> int:
 
     p_init = sub.add_parser("init", help="Scaffold a corp-strict AIWA workspace (dry-run by default).")
     p_init.add_argument("target_dir", help="Target local directory outside cloud sync folders.")
+    p_init.add_argument("--hybrid", action="store_true", help="Include hybrid coexistence isolation templates (.gitconfig-corp, corp-shell.env, .mcp.json).")
     p_init.add_argument("--apply", action="store_true", help="Actually create missing files.")
     p_init.add_argument("--json", action="store_true")
 
     p_doc = sub.add_parser("doctor", help="Audit corp-policy.json and corp-mcp.json for fail-closed compliance.")
     p_doc.add_argument("config_dir", help="Directory containing corp-policy.json (and optional corp-mcp.json).")
     p_doc.add_argument("--json", action="store_true")
+
+    p_hyb = sub.add_parser("hybrid-check", help="Verify fail-closed isolation between Corporate and Personal AIWA contours.")
+    p_hyb.add_argument("corp_dir", help="Corporate AIWA workspace directory.")
+    p_hyb.add_argument("--personal-dir", default="", help="Optional Personal AIWA workspace directory to verify disjointness.")
+    p_hyb.add_argument("--json", action="store_true")
 
     p_route = sub.add_parser("route", help="Select highest-priority compliant Corporate LLM Gateway route.")
     p_route.add_argument("policy_file", help="Path to corp-policy.json.")
@@ -600,7 +830,7 @@ def main(argv: list[str] | None = None) -> int:
         return run_demo(as_json=bool(args.json))
 
     if args.cmd == "init":
-        res = init_corp_workspace(Path(args.target_dir), apply=bool(args.apply))
+        res = init_corp_workspace(Path(args.target_dir), apply=bool(args.apply), hybrid=bool(args.hybrid))
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res["ok"] else 1
 
@@ -610,6 +840,13 @@ def main(argv: list[str] | None = None) -> int:
         mcp_path = cdir / "corp-mcp.json"
         mcp = _load_json_doc(mcp_path) if mcp_path.is_file() else None
         res = audit_policy(policy, mcp, cdir)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res["ok"] else 1
+
+    if args.cmd == "hybrid-check":
+        cdir = Path(args.corp_dir)
+        pdir = Path(args.personal_dir) if args.personal_dir else None
+        res = audit_hybrid_isolation(cdir, personal_dir=pdir)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res["ok"] else 1
 
