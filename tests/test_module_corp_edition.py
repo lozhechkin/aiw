@@ -429,6 +429,128 @@ class CorpEditionTests(unittest.TestCase):
         upstream.shutdown()
         upstream.server_close()
 
+    def test_corp_proxy_sse_streaming_and_anthropic_messages(self) -> None:
+        base_policy = json.loads(POLICY_EXAMPLE.read_text(encoding="utf-8"))
+        base_mcp = json.loads(MCP_EXAMPLE.read_text(encoding="utf-8"))
+        hits: list[dict] = []
+
+        class StreamAndAnthropicUpstream(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args) -> None:  # noqa: A002
+                return
+
+            def do_POST(self) -> None:  # noqa: N802
+                ln = int(self.headers.get("Content-Length") or "0")
+                body = json.loads(self.rfile.read(ln).decode("utf-8"))
+                hits.append(
+                    {
+                        "path": self.path,
+                        "auth": self.headers.get("Authorization"),
+                        "x_api_key": self.headers.get("x-api-key"),
+                        "anthropic_version": self.headers.get("anthropic-version"),
+                        "stream": bool(body.get("stream", False)),
+                    }
+                )
+                if body.get("stream"):
+                    chunks = (
+                        b'data: {"choices":[{"delta":{"content":"Hello "}}]}\n\n',
+                        b'data: {"choices":[{"delta":{"content":"corp"}}]}\n\n',
+                        b"data: [DONE]\n\n",
+                    )
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                    self.end_headers()
+                    for c in chunks:
+                        self.wfile.write(c)
+                        self.wfile.flush()
+                    return
+                resp = json.dumps(
+                    {
+                        "id": "msg_mock",
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"type": "text", "text": "Anthropic OK"}],
+                    }
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp)))
+                self.end_headers()
+                self.wfile.write(resp)
+
+        up = ThreadingHTTPServer(("127.0.0.1", 0), StreamAndAnthropicUpstream)
+        up_port = up.server_address[1]
+        threading.Thread(target=up.serve_forever, daemon=True).start()
+
+        local_policy = copy.deepcopy(base_policy)
+        local_policy["routes"][0]["enabled"] = False
+        local_policy["routes"][1]["gateway_url"] = f"http://127.0.0.1:{up_port}/v1"
+        local_policy["routes"][1]["api_key_env"] = "MOCK_CORP_GW_TOKEN"
+
+        proxy = corp_proxy.CorpProxyServer(
+            ("127.0.0.1", 0),
+            policy=local_policy,
+            mcp_catalog=base_mcp,
+            env_provider=lambda: {"MOCK_CORP_GW_TOKEN": "gw-secret-session"},
+        )
+        p_port = proxy.server_address[1]
+        threading.Thread(target=proxy.serve_forever, daemon=True).start()
+        try:
+            # 1. Real SSE stream forwarding on /v1/chat/completions
+            req_sse = urllib.request.Request(
+                f"http://127.0.0.1:{p_port}/v1/chat/completions",
+                data=json.dumps({"model": "x", "stream": True, "messages": [{"role": "user", "content": "Hi"}]}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req_sse, timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertIn("text/event-stream", resp.headers.get("Content-Type") or "")
+                self.assertEqual(resp.headers.get("X-AIWA-DLP"), "clean")
+                raw_sse = resp.read().decode("utf-8")
+            self.assertIn("Hello ", raw_sse)
+            self.assertIn("data: [DONE]", raw_sse)
+            self.assertEqual(hits[0]["auth"], "Bearer gw-secret-session")
+
+            # 2. Anthropic /v1/messages (Claude Code): injects x-api-key from env & strips client key
+            req_anth = urllib.request.Request(
+                f"http://127.0.0.1:{p_port}/v1/messages",
+                data=json.dumps({"model": "claude-sonnet", "max_tokens": 64, "messages": [{"role": "user", "content": "Ping"}]}).encode("utf-8"),
+                headers={"Content-Type": "application/json", "x-api-key": "client-ignored-key", "anthropic-version": "2023-06-01"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req_anth, timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                anth_body = json.loads(resp.read().decode("utf-8"))
+            self.assertEqual(anth_body["type"], "message")
+            self.assertEqual(hits[1]["path"], "/v1/messages")
+            self.assertEqual(hits[1]["x_api_key"], "gw-secret-session")
+            self.assertEqual(hits[1]["anthropic_version"], "2023-06-01")
+
+            # 3. Anthropic dry-run SSE stream shape
+            dry_proxy = corp_proxy.CorpProxyServer(("127.0.0.1", 0), policy=base_policy, mcp_catalog=base_mcp, dry_run_proxy=True)
+            dp_port = dry_proxy.server_address[1]
+            threading.Thread(target=dry_proxy.serve_forever, daemon=True).start()
+            try:
+                req_dry = urllib.request.Request(
+                    f"http://127.0.0.1:{dp_port}/v1/messages",
+                    data=json.dumps({"model": "claude", "stream": True, "messages": [{"role": "user", "content": "Test"}]}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_dry, timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    dry_sse = resp.read().decode("utf-8")
+                self.assertIn("event: message_start", dry_sse)
+                self.assertIn("event: message_stop", dry_sse)
+            finally:
+                dry_proxy.shutdown()
+                dry_proxy.server_close()
+        finally:
+            proxy.shutdown()
+            proxy.server_close()
+            up.shutdown()
+            up.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()
