@@ -14,7 +14,7 @@ requires-python = ">=3.9"
 aiwa = "aiworkspace:main"
 
 [tool.setuptools]
-py-modules = ["aiworkspace", "aiwa_cli_main", "aiwa_deploy_ops", "aiwa_session_ops", "aiwa_voice_reports", "deploy", "integrations", "integrations_handoff", "markdown_docs", "release_dist", "release_dist_ops", "status_cards", "skills_bundle", "skills_mirror", "skills_mirror_ops", "workspace_ops"]
+py-modules = ["aiworkspace", "aiwa_archive_ops", "aiwa_cli_main", "aiwa_cli_parser", "aiwa_deploy_ops", "aiwa_doctor_ops", "aiwa_project_ops", "aiwa_session_ops", "aiwa_voice_reports", "deploy", "integrations", "integrations_handoff", "markdown_docs", "release_dist", "release_dist_ops", "status_cards", "skills_bundle", "skills_bundle_install", "skills_mirror", "skills_mirror_ops", "workspace_ops"]
 packages = ["aiwa_templates", "aiwa_eval"]
 include-package-data = true
 

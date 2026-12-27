@@ -4,7 +4,7 @@ AIWA follows an **Arduino-style modular architecture**: start in 2 minutes with 
 
 The machine-readable source of truth for all modules, starter presets, user scenarios, and horizons is [`catalog/modules.json`](../catalog/modules.json) (checked in CI by [`tests/test_modules_catalog.py`](../tests/test_modules_catalog.py)).
 
-## Available Today (15 Components: Core + 14 DIY Modules)
+## Available Today (17 Components: Core + 16 DIY Modules)
 
 | Module | Directory | What it solves | Runtime stack | Founder's workspace |
 | --- | --- | --- | --- | --- |
@@ -23,6 +23,8 @@ The machine-readable source of truth for all modules, starter presets, user scen
 | **Dynamic Workflows (Beta)** | [`modules/dynamic-workflows/`](dynamic-workflows/README.md) | Multi-provider DAG orchestrator with Shadow Mode default, No-PAYG, `$0` local offload, parallel execution & cross-model critic | Pure Python 3.9+ stdlib + SQLite | Running (opt-in) |
 | **Mobile Companion Bridge (Beta)** | [`modules/mobile-companion/`](mobile-companion/README.md) | Bring-Your-Own-Server Mobile Protocol v1 bridge with `aiwa://pair` QR onboarding, Inbox capture, offline wiki & plugin manifests | Pure Python 3.9+ stdlib | Running |
 | **Corporate Edition (Beta)** | [`modules/corp-edition/`](corp-edition/README.md) | Individual enterprise mode for internal Corporate LLM Gateways (corp/local/BYOK/ToS-gated personal), MCP class elevation, DLP & Security Sheet | Pure Python 3.9+ stdlib | New (Beta) |
+| **Session Hub & Multi-Backend Chat (Beta)** | [`modules/session-hub/`](session-hub/README.md) | Portable SQLite WAL thread store, backend switcher (Codex, Claude, Gemini, OpenCode, Ollama, SSH), streaming & Stop/Cancel control | Pure Python 3.9+ stdlib + SQLite | Running |
+| **Portable GWS Bridge (Beta)** | [`modules/gws-bridge/`](gws-bridge/README.md) | Provider-independent 3-tier Google Drive/Docs/Gmail/Calendar CLI bridge (`standalone-oauth` -> `gog-cli` -> IDE plugin) | Pure Python 3.9+ stdlib | Running |
 
 ## Companion Tooling
 

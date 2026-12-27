@@ -1,7 +1,7 @@
 {
   "schema": "aiwa-modules-catalog-v1",
-  "catalog_version": "1.1.0",
-  "last_verified": "2026-12-23",
+  "catalog_version": "1.2.0",
+  "last_verified": "2026-12-27",
   "repository": "https://github.com/lozhechkin/aiw",
   "site_origin": "https://aiwa.build",
   "horizons": [
@@ -507,6 +507,72 @@
         "python3 modules/corp-edition/corp_edition.py init ~/work/aiwa-corp"
       ],
       "last_verified": "2026-12-26"
+    },
+    {
+      "id": "session-hub",
+      "name": "Session Hub & Multi-Backend Chat (Beta)",
+      "summary": "Zero-dependency SQLite WAL thread store, portable backend registry (Codex, Claude, Gemini, OpenCode, Ollama, custom CLI/SSH), incremental streaming, and Stop/Cancel control for owning your AI conversations across Web, Mobile, Desktop, and Telegram.",
+      "user_problem": "Switching between AI providers or chat UIs fractures conversation history and locks you into one vendor's interface and session format.",
+      "demonstrable_outcome": "Run `session_hub.py demo --json` to create a portable thread, switch backends mid-conversation with automatic context handoff, and inspect SQLite-backed thread state without external dependencies.",
+      "horizon": "available_today",
+      "status": "available",
+      "maturity": "beta",
+      "running_in_founder_workspace": true,
+      "founder_notes": "Runs in the founder's workspace powering AIWA Chat Studio across Mission Control Web, Mobile Companion, Desktop shell, and Telegram topics with SSE streaming and cross-node SSH routing.",
+      "founder_section_anchor": "founder-core",
+      "dependencies": [
+        "aiwa-core"
+      ],
+      "runtime_requirements": "Python 3.9+ standard library only (SQLite WAL included)",
+      "infrastructure_requirements": "Local workstation only (optional SSH to user-owned nodes)",
+      "supported_platforms": [
+        "macOS",
+        "Linux",
+        "Windows"
+      ],
+      "code_path": "modules/session-hub",
+      "code_url": "https://github.com/lozhechkin/aiw/tree/main/modules/session-hub",
+      "docs_url": "https://github.com/lozhechkin/aiw/blob/main/modules/session-hub/README.md",
+      "discussions_url": "https://github.com/lozhechkin/aiw/discussions/105",
+      "issues_url": "https://github.com/lozhechkin/aiw/issues/new?template=feature_request.yml&title=%5BModule%5D+Session+Hub",
+      "install_commands": [
+        "python3 modules/session-hub/session_hub.py demo --json",
+        "python3 modules/session-hub/session_hub.py backends --json"
+      ],
+      "last_verified": "2026-12-27"
+    },
+    {
+      "id": "gws-bridge",
+      "name": "Portable Google Workspace Bridge (Beta)",
+      "summary": "Provider-independent 3-tier Google Drive, Docs, Gmail, and Calendar CLI bridge (`standalone-oauth` -> `gog-cli` -> IDE plugin fallback) with secret scrubbing and zero vendor lock-in.",
+      "user_problem": "Google Workspace integrations tied to a single AI IDE plugin break the moment you switch assistants or run headless automations.",
+      "demonstrable_outcome": "Run `gws_bridge.py status --json` or `gws_bridge.py demo --json` to probe available tiers and execute portable Drive/Docs/Gmail/Calendar commands across any AI CLI.",
+      "horizon": "available_today",
+      "status": "available",
+      "maturity": "beta",
+      "running_in_founder_workspace": true,
+      "founder_notes": "Runs in the founder's workspace to decouple Google Drive, Docs, Gmail, and Calendar access from any single IDE vendor.",
+      "founder_section_anchor": "founder-core",
+      "dependencies": [
+        "aiwa-core"
+      ],
+      "runtime_requirements": "Python 3.9+ standard library only (optional gog CLI or Google OAuth credentials)",
+      "infrastructure_requirements": "Local workstation only (user-owned OAuth credentials or local CLI)",
+      "supported_platforms": [
+        "macOS",
+        "Linux",
+        "Windows"
+      ],
+      "code_path": "modules/gws-bridge",
+      "code_url": "https://github.com/lozhechkin/aiw/tree/main/modules/gws-bridge",
+      "docs_url": "https://github.com/lozhechkin/aiw/blob/main/modules/gws-bridge/README.md",
+      "discussions_url": "https://github.com/lozhechkin/aiw/discussions/105",
+      "issues_url": "https://github.com/lozhechkin/aiw/issues/new?template=feature_request.yml&title=%5BModule%5D+GWS+Bridge",
+      "install_commands": [
+        "python3 modules/gws-bridge/gws_bridge.py demo --json",
+        "python3 modules/gws-bridge/gws_bridge.py status --json"
+      ],
+      "last_verified": "2026-12-27"
     }
   ],
   "presets": [

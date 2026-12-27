@@ -1,0 +1,781 @@
+"""Workspace summary, inbox config, status cards, start, notes, status, and demo operations for AIWA CLI."""
+
+import datetime
+from pathlib import Path
+import re
+import tempfile
+
+import deploy
+import status_cards
+import workspace_ops
+
+import aiworkspace as _aw
+from aiworkspace import (
+    PROJECT_FILES,
+    VERSION,
+    _extract_project_goal,
+    _summarize_deploy_status,
+    _validate_multiline_body,
+    _validate_single_line_text,
+    _validate_workspace,
+    _validate_workspace_layout,
+    active_project,
+    format_project_config,
+    is_valid_checkout,
+    iter_project_dirs,
+    lookup_checkout,
+    owner_repo_slug,
+    parse_handoff,
+    parse_tasks,
+    project_repository,
+    project_slug,
+    read_project_config,
+    repository_url,
+    require_directory,
+    require_file,
+    select_project,
+    setup,
+    validate_inbox_config,
+    validate_iso_date,
+    write_verified_text,
+)
+
+
+def collect_repository_targets(root=None, explicit_repos=None):
+    mapping = {}
+    if root is not None:
+        _validate_workspace(root)
+        for project in iter_project_dirs(root):
+            url = project_repository(project)
+            if url is not None:
+                repo = url[len("https://github.com/"):]
+                mapping.setdefault(repo, []).append(project.name)
+    for raw in explicit_repos or ():
+        repo = owner_repo_slug(raw)
+        mapping.setdefault(repo, [])
+    if not mapping:
+        raise ValueError("No linked GitHub repositories found. Pass a workspace with linked projects or --repo.")
+    return mapping
+
+
+def workspace_summary(root, *, selected_slugs=None):
+    if selected_slugs is None:
+        _validate_workspace(root)
+        selected = active_project(root)
+        project_dirs = list(iter_project_dirs(root))
+    else:
+        workspace_ops._check_path_ancestors(root)
+        _validate_workspace_layout(root)
+        marker = root / "99 System" / "ACTIVE_PROJECT"
+        selected = None
+        if marker.exists() or marker.is_symlink():
+            require_file(marker)
+            candidate_slug = project_slug(marker.read_text(encoding="utf-8").strip())
+            if candidate_slug in selected_slugs:
+                selected = candidate_slug
+        project_dirs = []
+        for slug in sorted(selected_slugs):
+            project_slug(slug)
+            proj_dir = root / "10 Projects" / slug
+            workspace_ops._check_path_ancestors(proj_dir)
+            require_directory(proj_dir)
+            for name in PROJECT_FILES:
+                require_file(proj_dir / name)
+            project_repository(proj_dir)
+            deploy.read_deploy_record(proj_dir)
+            project_dirs.append(proj_dir)
+    projects_data = []
+    totals = {"open": 0, "in_progress": 0, "in_review": 0, "done": 0, "other": 0}
+    for project in project_dirs:
+        tasks, counts = parse_tasks(project / "TASKS.md")
+        for key in totals:
+            totals[key] += counts[key]
+        handoff = parse_handoff(project / "HANDOFF.md")
+        repo_url = project_repository(project)
+        if selected_slugs is not None:
+            checkout_info = {"status": "not_checked", "path": None}
+        else:
+            recorded = lookup_checkout(root, project.name)
+            if recorded is None:
+                checkout_info = {"status": "unregistered", "path": None}
+            elif is_valid_checkout(recorded, repo_url):
+                checkout_info = {"status": "verified", "path": str(recorded)}
+            else:
+                checkout_info = {"status": "invalid", "path": str(recorded)}
+        projects_data.append({
+            "slug": project.name,
+            "active": project.name == selected,
+            "repository": repo_url,
+            "checkout": checkout_info,
+            "deploy": _summarize_deploy_status(project, inspect_local=selected_slugs is None),
+            "taskCounts": counts,
+            "openTasks": [item for item in tasks if item["status"].lower() != "done"],
+            "handoff": handoff,
+        })
+    return {
+        "workspace": str(root),
+        "activeProject": selected,
+        "projectCount": len(projects_data),
+        "taskTotals": totals,
+        "projects": projects_data,
+    }
+
+
+def format_inbox_text(data):
+    lines = [
+        f"Handoff inbox ({data['repository']} -> {data['receiver']}): "
+        f"pending={data['pendingCount']} acknowledged={data['acknowledgedCount']} completed={data['completedCount']}"
+    ]
+    if not data["handoffs"]:
+        lines.append("- None.")
+    for item in data["handoffs"]:
+        lines.append(
+            f"- PR #{item['number']} [{item['status']}] ({item['headSha']}): {item['title']} ({item['url']})"
+        )
+        for receipt in item["unverifiedResultComments"]:
+            lines.append(f"  Unverified RESULT {receipt['resultCommitSha']}: {receipt['error']}")
+    return "\n".join(lines)
+
+
+def format_handoff_lookup_text(data):
+    lines = [
+        f"Handoff PR #{data['number']} ({data['repository']} -> {data['receiver']}): {data['status']}",
+        f"- Expected head: {data['expectedHeadSha']}",
+        f"- Current head: {data['currentHeadSha']}",
+        f"- PR URL: {data['url']}",
+    ]
+    if data["status"] == "verified_result":
+        lines.append(f"- Result commit: {data['resultCommitSha']} ({data['resultCommitUrl']})")
+        if data["resultCommentUrl"]:
+            lines.append(f"- Result receipt: {data['resultCommentUrl']}")
+    elif data["status"] == "unavailable_result":
+        for receipt in data["unverifiedResultComments"]:
+            lines.append(f"- Unverified result {receipt['resultCommitSha']}: {receipt['error']}")
+    elif data["status"] == "acknowledged":
+        lines.append(f"- ACK receipts: {len(data['ackComments'])}")
+    return "\n".join(lines)
+
+
+def resolve_inbox_settings(
+    repo=None,
+    workspace=None,
+    project_slug_arg=None,
+    sender=None,
+    receiver=None,
+    receiver_login=None,
+    base_branch=None,
+):
+    saved = None
+    linked_repo = None
+    if workspace is not None:
+        slug = resolve_target_project(workspace, project_slug_arg)
+        project = workspace / "10 Projects" / slug
+        if (project / "project.json").exists():
+            saved = read_project_config(project).get("inbox")
+        url = project_repository(project)
+        if url is not None:
+            linked_repo = url[len("https://github.com/"):]
+    elif project_slug_arg is not None:
+        raise ValueError("--project requires --workspace.")
+
+    if repo is not None:
+        target_repo = owner_repo_slug(repo)
+    elif saved is not None:
+        target_repo = saved["repository"]
+    elif linked_repo is not None:
+        target_repo = linked_repo
+    else:
+        raise ValueError("Pass --repo owner/repository or --workspace <root> with a linked or configured project.")
+
+    final_sender = sender if sender is not None else (saved["sender"] if saved else None)
+    final_receiver = receiver if receiver is not None else (saved["receiver"] if saved else None)
+    if final_sender is None or final_receiver is None:
+        raise ValueError(
+            "Pass --sender and --receiver, or configure a project inbox first with 'inbox-config'."
+        )
+    if receiver_login is not None:
+        final_receiver_login = receiver_login
+    elif saved is not None and final_sender == saved["sender"]:
+        final_receiver_login = saved["receiverLogin"]
+    else:
+        final_receiver_login = final_sender
+    final_base = base_branch if base_branch is not None else (saved["baseBranch"] if saved else "main")
+    return {
+        "repository": target_repo,
+        "sender": final_sender,
+        "receiver": final_receiver,
+        "receiverLogin": final_receiver_login,
+        "baseBranch": final_base,
+    }
+
+
+def configure_project_inbox(
+    root,
+    slug=None,
+    repo=None,
+    sender=None,
+    receiver=None,
+    receiver_login=None,
+    base_branch=None,
+    dry_run=False,
+    disable=False,
+    show=False,
+):
+    target_slug = resolve_target_project(root, slug)
+    project = root / "10 Projects" / target_slug
+    config_file = project / "project.json"
+    existing_repo_url = project_repository(project)
+    existing_cfg = read_project_config(project) if config_file.exists() else None
+    before_inbox = existing_cfg.get("inbox") if existing_cfg is not None else None
+
+    if show:
+        return {
+            "project": target_slug,
+            "configFile": str(config_file),
+            "configured": before_inbox is not None,
+            "inbox": before_inbox,
+            "dryRun": False,
+            "updated": False,
+            "changes": [],
+        }
+
+    if disable:
+        after_inbox = None
+    else:
+        linked_repo = existing_repo_url[len("https://github.com/"):] if existing_repo_url else None
+        chosen_repo = (
+            owner_repo_slug(repo)
+            if repo is not None
+            else (before_inbox["repository"] if before_inbox else linked_repo)
+        )
+        if chosen_repo is None:
+            raise ValueError("Pass --repo owner/repository or link a GitHub repository to the project first.")
+        chosen_sender = sender if sender is not None else (before_inbox["sender"] if before_inbox else None)
+        chosen_receiver = receiver if receiver is not None else (before_inbox["receiver"] if before_inbox else None)
+        if chosen_sender is None or chosen_receiver is None:
+            raise ValueError("Configuring a project inbox requires --sender and --receiver.")
+        if receiver_login is not None:
+            chosen_receiver_login = receiver_login
+        elif before_inbox is not None and chosen_sender == before_inbox["sender"]:
+            chosen_receiver_login = before_inbox["receiverLogin"]
+        else:
+            chosen_receiver_login = chosen_sender
+        chosen_base = base_branch if base_branch is not None else (before_inbox["baseBranch"] if before_inbox else "main")
+        after_inbox = validate_inbox_config({
+            "repository": chosen_repo,
+            "sender": chosen_sender,
+            "receiver": chosen_receiver,
+            "receiverLogin": chosen_receiver_login,
+            "baseBranch": chosen_base,
+        })
+
+    changes = []
+    if before_inbox != after_inbox:
+        for key in ("repository", "sender", "receiver", "receiverLogin", "baseBranch"):
+            old_val = before_inbox.get(key) if before_inbox else None
+            new_val = after_inbox.get(key) if after_inbox else None
+            if old_val != new_val:
+                changes.append({"field": key, "before": old_val, "after": new_val})
+
+    if dry_run or not changes:
+        return {
+            "project": target_slug,
+            "configFile": str(config_file),
+            "configured": after_inbox is not None,
+            "before": before_inbox,
+            "after": after_inbox,
+            "inbox": after_inbox if not dry_run else before_inbox,
+            "dryRun": dry_run,
+            "updated": False,
+            "changes": changes,
+        }
+
+    write_verified_text(
+        config_file,
+        format_project_config(target_slug, existing_repo_url, inbox=after_inbox, existing=existing_cfg),
+        overwrite=True,
+    )
+    _validate_workspace(root)
+    return {
+        "project": target_slug,
+        "configFile": str(config_file),
+        "configured": after_inbox is not None,
+        "before": before_inbox,
+        "after": after_inbox,
+        "inbox": after_inbox,
+        "dryRun": False,
+        "updated": True,
+        "changes": changes,
+    }
+
+
+def resolve_inbox_repository(repo=None, workspace=None, project_slug_arg=None):
+    if repo is not None and workspace is not None:
+        raise ValueError("Pass either --repo or --workspace, not both.")
+    if repo is not None:
+        return owner_repo_slug(repo)
+    if workspace is None:
+        raise ValueError("Pass --repo owner/repository or --workspace <root> [--project <slug>].")
+    _validate_workspace(workspace)
+    slug = project_slug(project_slug_arg) if project_slug_arg is not None else active_project(workspace)
+    if slug is None:
+        raise ValueError("--workspace requires --project or an active project in 99 System/ACTIVE_PROJECT.")
+    project = workspace / "10 Projects" / slug
+    if not project.exists():
+        raise ValueError(f"Project does not exist: {slug}")
+    require_directory(project)
+    url = repository_url(project)
+    return url[len("https://github.com/"):]
+
+
+def format_summary_text(data):
+    lines = [f"Workspace summary ({data['projectCount']} project(s))"]
+    if data["activeProject"]:
+        lines.append(f"Active project: {data['activeProject']}")
+    for proj in data["projects"]:
+        marker = " [active]" if proj["active"] else ""
+        counts = proj["taskCounts"]
+        last = proj["handoff"]["Last verified result"] or "pending"
+        next_step = proj["handoff"]["Next action"] or "none"
+        deploy_info = proj.get("deploy")
+        deploy_suffix = ""
+        if deploy_info and deploy_info.get("configured"):
+            preview = deploy_info.get("preview")
+            prod = deploy_info.get("production")
+            if deploy_info.get("pendingHandoff"):
+                deploy_suffix = f" | deploy=recovery-pending({deploy_info['pendingHandoff']})"
+            elif (preview and preview["localStatus"] in ("drifted", "invalid")) or (
+                prod and prod["localStatus"] in ("drifted", "invalid")
+            ):
+                deploy_suffix = " | deploy=drifted"
+            elif prod is not None and deploy_info.get("inSync"):
+                deploy_suffix = f" | deploy=prod:{prod['buildDigest'][:12]}"
+            elif prod is not None and deploy_info["recordedDigestsMatch"]:
+                deploy_suffix = f" | deploy=recorded-prod:{prod['buildDigest'][:12]}"
+            elif prod is not None and preview is not None:
+                deploy_suffix = f" | deploy=preview:{preview['buildDigest'][:12]}->prod:{prod['buildDigest'][:12]}"
+            elif preview is not None:
+                deploy_suffix = f" | deploy=preview-only:{preview['buildDigest'][:12]}"
+        lines.append(
+            f"- {proj['slug']}{marker}: open={counts['open']} in_progress={counts['in_progress']} "
+            f"in_review={counts['in_review']} done={counts['done']} | last={last} | next={next_step}{deploy_suffix}"
+        )
+    return "\n".join(lines)
+
+
+def resolve_target_project(root, slug=None):
+    _validate_workspace(root)
+    return _select_target_project(root, slug)
+
+
+def _select_target_project(root, slug):
+    if slug is not None:
+        project_slug(slug)
+        target = root / "10 Projects" / slug
+        if not target.exists():
+            raise ValueError(f"Project does not exist: {slug}")
+        require_directory(target)
+        return slug
+    selected = active_project(root)
+    if selected is not None:
+        return selected
+    project_names = [project.name for project in iter_project_dirs(root)]
+    if len(project_names) == 1:
+        return project_names[0]
+    if not project_names:
+        raise ValueError("Workspace has no projects yet. Create one with 'new' or 'setup'.")
+    raise ValueError(
+        f"Multiple projects exist ({', '.join(project_names)}). "
+        "Pass a project slug or run 'select <workspace> <slug>'."
+    )
+
+
+def project_status_card(root, slug=None):
+    _validate_workspace_layout(root)
+    target_slug = _select_target_project(root, slug)
+    project = root / "10 Projects" / target_slug
+    for filename in PROJECT_FILES:
+        require_file(project / filename)
+    project_text = (project / "PROJECT.md").read_text(encoding="utf-8")
+    tasks, counts = parse_tasks(project / "TASKS.md")
+    handoff = parse_handoff(project / "HANDOFF.md")
+    repo_url = project_repository(project)
+    card = status_cards.build_status_card(
+        target_slug,
+        _extract_project_goal(project_text),
+        project_text,
+        tasks,
+        counts,
+        handoff,
+        repository_url=repo_url,
+    )
+    return card, status_cards.render_status_card_markdown(card)
+
+
+def project_status_index(root, slugs, observed_date=None, stale_days=status_cards.DEFAULT_STALE_DAYS, card_base_url=None):
+    if not slugs:
+        raise ValueError("Specify at least one project slug with --project.")
+    observed = validate_iso_date(observed_date) if observed_date is not None else datetime.date.today().isoformat()
+    ordered_slugs = []
+    seen = set()
+    for raw_slug in slugs:
+        slug = project_slug(raw_slug)
+        if slug not in seen:
+            seen.add(slug)
+            ordered_slugs.append(slug)
+    cards = []
+    for slug in ordered_slugs:
+        card, _ = project_status_card(root, slug)
+        cards.append(card)
+    index_data = status_cards.build_status_index(
+        cards,
+        observed_date_str=observed,
+        stale_days=stale_days,
+        card_base_url=card_base_url,
+    )
+    return index_data, status_cards.render_status_index_markdown(index_data)
+
+
+def start_session(root, slug=None):
+    target_slug = resolve_target_project(root, slug)
+    selected = active_project(root)
+    project = root / "10 Projects" / target_slug
+    project_text = (project / "PROJECT.md").read_text(encoding="utf-8")
+    tasks, counts = parse_tasks(project / "TASKS.md")
+    handoff = parse_handoff(project / "HANDOFF.md")
+    repo_url = project_repository(project)
+    recorded = lookup_checkout(root, target_slug)
+    if recorded is None:
+        checkout_info = {"status": "unregistered", "path": None}
+    elif is_valid_checkout(recorded, repo_url):
+        checkout_info = {"status": "verified", "path": str(recorded)}
+    else:
+        checkout_info = {"status": "invalid", "path": str(recorded)}
+    return {
+        "workspace": str(root),
+        "project": target_slug,
+        "active": target_slug == selected,
+        "goal": _extract_project_goal(project_text),
+        "repository": repo_url,
+        "checkout": checkout_info,
+        "taskCounts": counts,
+        "openTasks": [item for item in tasks if item["status"].lower() != "done"],
+        "handoff": handoff,
+        "files": {
+            "project": str(project / "PROJECT.md"),
+            "tasks": str(project / "TASKS.md"),
+            "handoff": str(project / "HANDOFF.md"),
+        },
+    }
+
+
+def format_start_text(data):
+    marker = " [active]" if data["active"] else ""
+    lines = [f"Project: {data['project']}{marker}"]
+    if data["goal"]:
+        lines.append(f"Goal: {data['goal'].splitlines()[0]}")
+    if data["repository"]:
+        lines.append(f"Repository: {data['repository']} (checkout: {data['checkout']['status']})")
+    handoff = data["handoff"]
+    lines.append(f"Last verified result: {handoff['Last verified result'] or 'pending'}")
+    if handoff["Evidence"]:
+        lines.append(f"Evidence: {handoff['Evidence']}")
+    if handoff["Open questions or blockers"]:
+        lines.append(f"Blockers: {handoff['Open questions or blockers']}")
+    lines.append(f"Next action: {handoff['Next action'] or 'none'}")
+    counts = data["taskCounts"]
+    lines.append(
+        f"Tasks: open={counts['open']} in_progress={counts['in_progress']} "
+        f"in_review={counts['in_review']} done={counts['done']}"
+    )
+    for item in data["openTasks"]:
+        lines.append(f"- [{item['status']}] {item['task']} -> {item['nextAction']}")
+    return "\n".join(lines)
+
+
+def create_note(root, slug, title, body, project=None, date_str=None):
+    project_slug(slug)
+    clean_title = _validate_single_line_text(title, "--title")
+    clean_body = _validate_multiline_body(body, "--body")
+    chosen_date = validate_iso_date(date_str) if date_str is not None else datetime.date.today().isoformat()
+    _validate_workspace(root)
+    if project is not None:
+        project_slug(project)
+        project_dir = root / "10 Projects" / project
+        if not project_dir.exists():
+            raise ValueError(f"Project does not exist: {project}")
+        require_directory(project_dir)
+
+    meta_lines = [f"- Date: {chosen_date}"]
+    if project is not None:
+        meta_lines.append(f"- Project: {project}")
+    content = f"# {clean_title}\n\n" + "\n".join(meta_lines) + f"\n\n{clean_body}\n"
+
+    target = root / "00 Inbox" / f"{chosen_date}-{slug}.md"
+    if target.is_symlink():
+        raise ValueError(f"Refusing to write through a symlink: {target}")
+    if target.exists():
+        require_file(target)
+        if target.read_text(encoding="utf-8") == content:
+            return {
+                "path": str(target),
+                "date": chosen_date,
+                "slug": slug,
+                "project": project,
+                "updated": False,
+            }
+        raise ValueError(f"Inbox note already exists with different content: {target}")
+    write_verified_text(target, content)
+    return {
+        "path": str(target),
+        "date": chosen_date,
+        "slug": slug,
+        "project": project,
+        "updated": True,
+    }
+
+
+def list_notes(root, *, project=None, limit=None):
+    _validate_workspace(root)
+    if project is not None:
+        project_slug(project)
+    if limit is not None and limit < 1:
+        raise ValueError("--limit must be a positive integer.")
+
+    inbox_dir = root / "00 Inbox"
+    if not inbox_dir.is_dir():
+        return {"workspace": str(root), "total": 0, "count": 0, "notes": []}
+
+    date_prefix_re = re.compile(r"^(\d{4}-\d{2}-\d{2})-")
+    items = []
+    for path in sorted(inbox_dir.iterdir()):
+        if path.name.startswith(".") or path.suffix.lower() != ".md":
+            continue
+        if path.is_symlink():
+            continue
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        title = None
+        note_date = None
+        note_project = None
+        for line in text.splitlines():
+            stripped = line.strip()
+            if title is None and stripped.startswith("# "):
+                title = stripped[2:].strip()
+            elif note_date is None and stripped.startswith("- Date:"):
+                candidate = stripped.split(":", 1)[1].strip()
+                if re.fullmatch(r"\d{4}-\d{2}-\d{2}", candidate):
+                    note_date = candidate
+            elif note_project is None and stripped.startswith("- Project:"):
+                candidate = stripped.split(":", 1)[1].strip()
+                if candidate:
+                    note_project = candidate
+        if note_date is None:
+            match = date_prefix_re.match(path.name)
+            if match:
+                note_date = match.group(1)
+        if project is not None and note_project != project:
+            continue
+        items.append({
+            "file": path.name,
+            "title": title or path.stem,
+            "date": note_date,
+            "project": note_project,
+            "bytes": path.stat().st_size,
+        })
+
+    items.sort(key=lambda item: (item["date"] or "", item["file"]), reverse=True)
+    total = len(items)
+    if limit is not None:
+        items = items[:limit]
+    return {
+        "workspace": str(root),
+        "total": total,
+        "count": len(items),
+        "notes": items,
+    }
+
+
+def format_note_list_text(data):
+    if not data["notes"]:
+        return "No inbox notes found."
+    header = f"Inbox notes ({data['count']} of {data['total']}):"
+    lines = [header]
+    for item in data["notes"]:
+        date_part = item["date"] or "undated"
+        project_part = f" [{item['project']}]" if item["project"] else ""
+        lines.append(f"- {date_part} · {item['title']}{project_part} ({item['file']})")
+    return "\n".join(lines)
+
+
+def workspace_status(root):
+    try:
+        _validate_workspace(root)
+    except (OSError, ValueError) as exc:
+        return {
+            "workspace": str(root),
+            "version": VERSION,
+            "checkOk": False,
+            "checkMessage": str(exc),
+            "activeProject": None,
+            "projectCount": 0,
+            "noteCount": 0,
+            "taskTotals": {"open": 0, "in_progress": 0, "in_review": 0, "done": 0, "other": 0},
+            "latestHandoff": None,
+        }
+
+    project_dirs = list(iter_project_dirs(root))
+    selected = active_project(root)
+    inbox_dir = root / "00 Inbox"
+    note_count = 0
+    if inbox_dir.is_dir():
+        for path in inbox_dir.iterdir():
+            if not path.name.startswith(".") and path.suffix.lower() == ".md" and not path.is_symlink() and path.is_file():
+                note_count += 1
+
+    totals = {"open": 0, "in_progress": 0, "in_review": 0, "done": 0, "other": 0}
+    latest_handoff = None
+    for project in project_dirs:
+        _, counts = parse_tasks(project / "TASKS.md")
+        for key in totals:
+            totals[key] += counts[key]
+        if project.name == selected:
+            ho = parse_handoff(project / "HANDOFF.md")
+            latest_handoff = {
+                "project": project.name,
+                "date": ho.get("Date") or None,
+                "result": ho.get("Last verified result") or None,
+            }
+
+    return {
+        "workspace": str(root),
+        "version": VERSION,
+        "checkOk": True,
+        "checkMessage": f"Workspace layout is valid ({len(project_dirs)} project(s)).",
+        "activeProject": selected,
+        "projectCount": len(project_dirs),
+        "noteCount": note_count,
+        "taskTotals": totals,
+        "latestHandoff": latest_handoff,
+    }
+
+
+def format_status_text(data):
+    check_label = "ok" if data["checkOk"] else "failed"
+    lines = [
+        f"Workspace: {data['workspace']}",
+        f"Version: {data['version']}",
+        f"Check: {check_label} ({data['checkMessage']})",
+    ]
+    if data["checkOk"]:
+        totals = data["taskTotals"]
+        lines.append(f"Active project: {data['activeProject'] or 'none'}")
+        lines.append(f"Projects: {data['projectCount']}")
+        lines.append(f"Inbox notes: {data['noteCount']}")
+        lines.append(
+            f"Tasks: open={totals['open']} in_progress={totals['in_progress']} "
+            f"in_review={totals['in_review']} done={totals['done']}"
+        )
+        if data["latestHandoff"]:
+            ho = data["latestHandoff"]
+            lines.append(f"Latest handoff ({ho['project']}): {ho['date'] or 'undated'} — {ho['result'] or 'none'}")
+    return "\n".join(lines)
+
+
+def run_demo(keep_dir=None):
+    """Run a self-contained 10-second offline walkthrough of the AIWA Core handoff loop."""
+    from contextlib import redirect_stdout
+    import io
+
+    if keep_dir is not None:
+        ws = Path(keep_dir).expanduser()
+        if ws.is_symlink():
+            raise ValueError(f"Refusing to write demo workspace through a symlink: {ws}")
+        if ws.exists():
+            raise ValueError(f"Demo destination already exists (choose a new path): {ws}")
+        if not ws.parent.exists():
+            raise ValueError(f"Parent directory does not exist: {ws.parent}")
+        workspace_ops._check_path_ancestors(ws.parent)
+        kept = True
+        tmp_ctx = None
+    else:
+        tmp_ctx = tempfile.TemporaryDirectory(prefix="aiwa-demo-")
+        ws = Path(tmp_ctx.name) / "AIWorkspace-demo"
+        kept = False
+
+    try:
+        with redirect_stdout(io.StringIO()):
+            setup(ws, "demo")
+            select_project(ws, "demo")
+        task_res = _aw.task_add(
+            ws,
+            "demo",
+            task="Draft cross-model API spec",
+            owner="model-a",
+            evidence="10 Projects/demo/PROJECT.md",
+            next_action="Review spec and implement tests in Model B",
+            status="in_progress",
+        )
+        note_res = create_note(
+            ws,
+            "kickoff",
+            title="Kickoff decisions",
+            body="Agreed to keep project state in plain Markdown + Git so any model can continue cleanly.",
+            project="demo",
+        )
+        close_res = _aw.close_session(
+            ws,
+            "demo",
+            result="API spec drafted and checked in Model A",
+            evidence="10 Projects/demo/TASKS.md",
+            next_action="Implement tests in Model B (Claude, Codex, Gemini, or local Ollama)",
+            decision="Plain Markdown handoffs without vendor lock-in.",
+        )
+        start_res = start_session(ws, "demo")
+        status_res = workspace_status(ws)
+        notes_res = list_notes(ws)
+        ho = start_res["handoff"]
+        return {
+            "ok": bool(status_res["checkOk"]),
+            "kept": kept,
+            "workspace": str(ws) if kept else None,
+            "project": "demo",
+            "steps": [
+                {"step": "setup", "detail": "Initialized workspace and created project 'demo'"},
+                {"step": "task-add", "detail": task_res["item"]["task"]},
+                {"step": "note", "detail": Path(note_res["path"]).name},
+                {"step": "close", "detail": ho["Last verified result"]},
+                {"step": "start", "detail": ho["Next action"]},
+                {"step": "status", "detail": status_res["checkMessage"]},
+            ],
+            "status": status_res,
+            "noteCount": notes_res["count"],
+            "handoff": ho,
+        }
+    finally:
+        if tmp_ctx is not None:
+            tmp_ctx.cleanup()
+
+
+def format_demo_text(data):
+    lines = [
+        "AIWA 10-Second Offline Demo (Model A -> HANDOFF.md -> Model B)",
+        "",
+        "1. Setup workspace & active project: demo",
+        f"2. Recorded task: {data['steps'][1]['detail']}",
+        f"3. Saved inbox note: 00 Inbox/{data['steps'][2]['detail']}",
+        f"4. Model A closed session (aiwa close): {data['handoff']['Last verified result']}",
+        f"5. Model B picked up exact state (aiwa start): Next action -> {data['handoff']['Next action']}",
+        f"6. Workspace check (aiwa status): {data['status']['checkMessage']} ({data['noteCount']} inbox note)",
+        "",
+    ]
+    if data["kept"] and data["workspace"]:
+        lines.append(f"Demo workspace kept at: {data['workspace']}")
+    else:
+        lines.append("Temporary demo files cleaned up automatically (pass --keep DIR to inspect them).")
+    lines.append("Next step: aiwa setup ~/AIWorkspace my-project")
+    return "\n".join(lines)
