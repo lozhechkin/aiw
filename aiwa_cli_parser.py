@@ -10,8 +10,22 @@ import workspace_ops
 from aiworkspace import VERSION
 
 
+CORE_COMMANDS_EPILOG = """Core daily commands (start here — 5 commands cover 90% of daily work):
+  demo     Run a 10-second offline walkthrough (zero setup, auto-cleans)
+  setup    Initialize a workspace and create or reuse a project
+  status   Show a concise read-only workspace overview (--json supported)
+  start    Load verified project brief, tasks, and latest handoff
+  close    Record a verified handoff checkpoint and run layout checks
+
+Run `aiwa <command> --help` for flags, or see docs/CLI-REFERENCE.md for all commands."""
+
+
 def build_parser(description=None):
-    parser = argparse.ArgumentParser(description=description)
+    parser = argparse.ArgumentParser(
+        description=description,
+        epilog=CORE_COMMANDS_EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument("--version", action="version", version=VERSION)
     sub = parser.add_subparsers(dest="command", required=True)
     for command, help_text in (

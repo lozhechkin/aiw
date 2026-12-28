@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Added **Portable Integration Hub (Beta)** (`modules/integration-hub/`) and **Dynamic Workflows (Beta)** (`modules/dynamic-workflows/`) with Shadow Mode default, No-PAYG local offload, and cross-model critic (PR #117).
+- Added `check-expiry` renewal cards and `renew_url`/`scopes` metadata to **Vault & Secrets Guard** (PR #118).
+- Added **Mobile Companion Bridge (Beta)** (`modules/mobile-companion/`) with Protocol v1 bridge, `aiwa://pair` QR onboarding, offline wiki snapshot, and offline example mini-apps (Chess Board, Travel Card, Focus Scratchpad; PR #119, #120, #121).
+- Added read-only **`aiwa status`** and **`aiwa note-list`** CLI subcommands (PR #122).
+- Added 10-second zero-setup **`aiwa demo`** walkthrough, removed internal jargon from public `--help` and `docs/CLI-REFERENCE.md`, and fixed `latestHandoff` date/result parsing in `aiwa status` (PR #123).
+- Added **AIWA Corporate Edition (Beta)** (`modules/corp-edition/`) for Corporate LLM Gateways with hybrid personal+corporate coexistence (`hybrid-check`) and loopback OpenAI/Anthropic-compatible DLP & policy proxy (`corp_proxy.py`) with incremental SSE streaming (PR #124, #125, #126, #128).
+- Added **Session Hub & Multi-Backend Chat (Beta)** (`modules/session-hub/`) and **Portable GWS Bridge (Beta)** (`modules/gws-bridge/`), and modularized core Python modules (`aiworkspace.py`, `skills_mirror`, `release_dist`, `integrations`, `llm_router`) into clean, maintainable files (PR #127, #129, #130, #131).
+- Highlighted the 5 core daily commands (`demo`, `setup`, `status`, `start`, `close`) in `aiwa --help` and `docs/CLI-REFERENCE.md`, and synced `README.md` with all 16 DIY modules.
+
 ## 1.1.0 (2026-12-22)
 
 - Added machine-readable modules catalog (`catalog/modules.json`), extraction roadmap backlog (`docs/ROADMAP-MODULES.md`), and `CONTRIBUTING.md` (PR #103, #104).

@@ -4,6 +4,18 @@
 
 The mode column describes the default side effects and any flags that enable writes.
 
+## Start Here — 5 Core Daily Commands
+
+New to AIWA? Ignore the rest of this reference until you need it — these five commands cover 90% of everyday cross-model work:
+
+- `aiwa demo` — try the full Model A → `HANDOFF.md` → Model B loop offline in 10 seconds (zero setup).
+- `aiwa setup <root> <slug>` — initialize a workspace and create or reuse a project.
+- `aiwa status <root>` — see a concise read-only overview (health check, active project, tasks, notes, latest handoff).
+- `aiwa start <root> [slug]` — load verified state before starting a chat in any model.
+- `aiwa close <root> [slug] --result ... --evidence ... --next-action ...` — archive and save a verified handoff checkpoint.
+
+Everything below is optional operational, sync, deploy, skills, or evaluation tooling.
+
 ## Bootstrap, Layout, and Diagnostics
 
 See [QUICKSTART.md](QUICKSTART.md), [ONBOARDING.md](ONBOARDING.md), [MULTI-HOST-SYNC.md](MULTI-HOST-SYNC.md), and [ARCHITECTURE.md](ARCHITECTURE.md).
