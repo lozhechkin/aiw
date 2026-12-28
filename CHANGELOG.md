@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Removed off-topic `chess-offline` and `travel-card-offline` mobile-companion examples, keeping `focus-scratchpad-offline` as the single workspace plugin example.
+- Removed off-topic `chess-offline` and `travel-card-offline` mobile-companion examples, keeping `focus-scratchpad-offline` as the single workspace plugin example (PR #134).
+- Added explicit **Product Scope & Non-Goals** charter (`CONTRIBUTING.md`, `modules/README.md`), automated CI example budget & off-topic guard (`tests/test_public_hygiene.py`), and **Pre-Release Scope Audit** checklist (`docs/RELEASE-DISTRIBUTION.md`).
 
 ## 1.2.0 (2026-12-28)
 

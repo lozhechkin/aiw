@@ -48,5 +48,6 @@ Every module under `modules/<name>/` follows five invariants:
 3. **Offline tests:** Deterministic unit tests runnable without live cloud credentials.
 4. **Core independence:** Failing to configure or remove any module must never break AIWA Core (`aiwa check`, `aiwa doctor`, `aiwa start`, `aiwa close`).
 5. **One reproducible user scenario:** Every public module must deliver at least one complete, verifiable user outcome.
+6. **Strict workspace scope & example budget:** Modules and bundled examples must stay strictly on-topic for AI workspaces (no games, lifestyle widgets, or off-topic showcase apps; at most 1 interactive HTML/UI plugin example per module, enforced by `tests/test_public_hygiene.py` and documented in [`CONTRIBUTING.md`](../CONTRIBUTING.md)).
 
 Return to the [main README](../README.md) or the [CLI reference](../docs/CLI-REFERENCE.md).
