@@ -10,6 +10,19 @@ AIWA supports deterministic SHA-256 release manifests (`SHA256SUMS`) and detache
 - **Exact directory inventory (no unsigned drop-in artifacts):** `release-verify` inspects the entire distribution directory and fails if any unlisted `.whl`, `.tar.gz`, `.tgz`, `.zip`, extra file, subdirectory, or symlink is present alongside the signed artifacts. This prevents an unsigned wheel in the same folder from being selected by `pip install --find-links`.
 - **Internal archive and wheel `RECORD` checks:** Both `release-manifest` and `release-verify` inspect every archive on a pinned open file descriptor before accepting it—rejecting path traversal (`..`, leading `/`), archive symlinks/devices, PEP 427 wheel filename/version mismatches against `.dist-info`, and any `.whl` whose `.dist-info/RECORD` digests or member list do not match the archive contents byte-for-byte.
 
+## 0. Pre-Release Scope Audit (before tagging `vX.Y.Z`)
+
+Before cutting a public tag or publishing GitHub Release notes, run a mandatory scope audit over everything added since the previous release tag:
+
+```bash
+git diff --stat <prev-tag>..main
+```
+
+Review every new module, CLI subcommand, and directory under `modules/*/examples/` against the **5-second Product Scope test** (see [`CONTRIBUTING.md`](../CONTRIBUTING.md)):
+1. **Product fit:** If an external developer opens this file on GitHub, is it immediately clear within 5 seconds why it belongs in an AI Workspace toolkit?
+2. **Non-Goals check:** Remove any off-topic showcase apps, games, lifestyle widgets, or duplicate examples **before** creating the tag.
+3. **CI & hygiene:** Confirm `python3 -m unittest discover -s tests` (including `tests/test_public_hygiene.py`) and `gitleaks` pass with zero findings.
+
 ## 1. Build and sign a release directory (`release-manifest`)
 
 Signing requires a POSIX host with inherited file descriptors available through `/dev/fd` or `/proc/self/fd`. The signer opens the same file that AIWA validated. It makes no named temporary copy of the private key. On hosts without that mechanism use a supported host to sign; unsigned manifest generation and signature verification remain available.

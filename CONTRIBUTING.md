@@ -10,6 +10,13 @@ Thank you for helping build an open, modular, vendor-independent personal AI Wor
 4. **Honesty & Transparency:** Separate measured data, estimates, and unavailable metrics. Never invent release dates or advertise planned modules as available.
 5. **Public Hygiene & Security:** Zero personal data, emails, private hostnames, secrets, or hardcoded local paths (`/home/...`, `/Users/...`).
 
+## Product Scope & Non-Goals
+
+AIWA is a focused, vendor-independent **AI Workspace** toolkit. Every core command, module, and bundled example MUST directly serve the workspace workflow:
+- **In scope:** cross-model handoffs & session continuity, Markdown knowledge/wiki bases, inbox/task capture, privacy-gated LLM routing, FinOps & subscription telemetry, secrets/vault hygiene, corporate LLM gateways, multi-device sync, and portable workspace bridges.
+- **Explicit Non-Goals:** games, lifestyle widgets, travel cards, or general-purpose showcase mini-apps unrelated to managing an AI workspace.
+- **Example budget (enforced in CI):** keep synthetic fixtures minimal. Interactive HTML/UI plugin examples under `modules/*/examples/` are capped at **at most 1 focused workspace example per module** (checked by `tests/test_public_hygiene.py`).
+
 ## 5-Point Community Module Contract
 
 Before opening a PR for a new module (or proposing one in [GitHub Discussions](https://github.com/lozhechkin/aiw/discussions/categories/ideas)), verify all five requirements from [`catalog/modules.json`](catalog/modules.json):

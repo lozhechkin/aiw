@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import re
 import unittest
@@ -20,6 +21,14 @@ FORBIDDEN_PERSONAL_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("Local Linux user home path", re.compile(r"/home/[a-z0-9_-]+/workspace/", re.IGNORECASE)),
     ("Personal gmail address", re.compile(r"[A-Za-z0-9._%+-]+@gmail\.com\b", re.IGNORECASE)),
 ]
+
+MAX_UI_EXAMPLES_PER_MODULE = 1
+MAX_UI_EXAMPLE_HTML_BYTES = 20 * 1024
+OFFTOPIC_EXAMPLE_PATTERN = re.compile(
+    r"(?:^|[^a-z0-9])(chess|sudoku|tetris|snake|tic[-_]?tac[-_]?toe|travel[-_]?card|"
+    r"weather[-_]?widget|horoscope|trivia|poker|blackjack|flappy)(?:[^a-z0-9]|$)",
+    re.IGNORECASE,
+)
 
 
 def _public_markdown_files() -> list[Path]:
@@ -75,6 +84,58 @@ class PublicHygieneTests(unittest.TestCase):
                     resolved.exists(),
                     msg=f"Broken link {target!r} in {md_path.relative_to(REPO_ROOT)}",
                 )
+
+    def test_module_examples_respect_scope_budget(self) -> None:
+        modules_dir = REPO_ROOT / "modules"
+        self.assertTrue(modules_dir.is_dir())
+        for mod_dir in sorted(p for p in modules_dir.iterdir() if p.is_dir()):
+            examples_dir = mod_dir / "examples"
+            if not examples_dir.is_dir():
+                continue
+
+            ui_example_dirs: set[Path] = set()
+            for path in sorted(examples_dir.rglob("*")):
+                if not path.is_file():
+                    continue
+                rel = path.relative_to(REPO_ROOT)
+                rel_posix = rel.as_posix()
+                self.assertIsNone(
+                    OFFTOPIC_EXAMPLE_PATTERN.search(rel_posix),
+                    msg=f"Off-topic example path {rel_posix!r} violates Product Scope & Non-Goals",
+                )
+                if path.name == "index.html":
+                    ui_example_dirs.add(path.parent)
+                    size = path.stat().st_size
+                    self.assertLessEqual(
+                        size,
+                        MAX_UI_EXAMPLE_HTML_BYTES,
+                        msg=f"HTML example {rel_posix} is {size} bytes (max {MAX_UI_EXAMPLE_HTML_BYTES})",
+                    )
+                elif path.name == "manifest.json":
+                    ui_example_dirs.add(path.parent)
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                    for field in ("id", "title", "description"):
+                        val = str(data.get(field, ""))
+                        self.assertIsNone(
+                            OFFTOPIC_EXAMPLE_PATTERN.search(val),
+                            msg=f"Off-topic manifest {field}={val!r} in {rel_posix}",
+                        )
+
+            self.assertLessEqual(
+                len(ui_example_dirs),
+                MAX_UI_EXAMPLES_PER_MODULE,
+                msg=(
+                    f"Module {mod_dir.name} ships {len(ui_example_dirs)} interactive UI examples "
+                    f"(budget: <= {MAX_UI_EXAMPLES_PER_MODULE} per module): "
+                    f"{[d.name for d in sorted(ui_example_dirs)]}"
+                ),
+            )
+
+    def test_scope_charter_and_release_audit_documented(self) -> None:
+        contributing = (REPO_ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        self.assertIn("## Product Scope & Non-Goals", contributing)
+        release_doc = (REPO_ROOT / "docs" / "RELEASE-DISTRIBUTION.md").read_text(encoding="utf-8")
+        self.assertIn("Pre-Release Scope Audit", release_doc)
 
 
 if __name__ == "__main__":
