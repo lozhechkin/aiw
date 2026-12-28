@@ -53,7 +53,7 @@ class MobileCompanionModuleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td) / "ws"
             wiki = root / "wiki"
-            plugins = root / "plugins" / "chess-demo"
+            plugins = root / "plugins" / "scratchpad-demo"
             wiki.mkdir(parents=True)
             plugins.mkdir(parents=True)
             (root / "TASKS.md").write_text("- [ ] Ship mobile companion\n- [x] Done item\n", encoding="utf-8")
@@ -62,10 +62,10 @@ class MobileCompanionModuleTests(unittest.TestCase):
                 encoding="utf-8",
             )
             (plugins / "manifest.json").write_text(
-                json.dumps({"id": "chess-demo", "title": "Offline Chess", "version": "1.0.0", "offline": True}),
+                json.dumps({"id": "scratchpad-demo", "title": "Offline Scratchpad", "version": "1.0.0", "offline": True}),
                 encoding="utf-8",
             )
-            (plugins / "index.html").write_text("<!doctype html><h1>Chess</h1>", encoding="utf-8")
+            (plugins / "index.html").write_text("<!doctype html><h1>Scratchpad</h1>", encoding="utf-8")
 
             token = "a" * 32
             be = self.mod.WorkspaceMobileBackend(root, token=token, wiki_dir=wiki, plugins_dir=root / "plugins")
@@ -83,7 +83,7 @@ class MobileCompanionModuleTests(unittest.TestCase):
             self.assertIn("wiki", caps["modules"])
             self.assertIn("plugins", caps["modules"])
             self.assertEqual(len(caps["plugins"]), 1)
-            self.assertEqual(caps["plugins"][0]["id"], "chess-demo")
+            self.assertEqual(caps["plugins"][0]["id"], "scratchpad-demo")
 
             # Bootstrap reads open tasks
             bcode, boot = be.get_bootstrap()
@@ -138,7 +138,7 @@ class MobileCompanionModuleTests(unittest.TestCase):
     def test_demo_rehearsal_passes(self) -> None:
         self.assertEqual(self.mod.run_demo(), 0)
 
-    def test_bundled_chess_offline_plugin_loads(self) -> None:
+    def test_bundled_focus_scratchpad_plugin_loads(self) -> None:
         examples_dir = REPO_ROOT / "modules" / "mobile-companion" / "examples"
         with tempfile.TemporaryDirectory() as td:
             be = self.mod.WorkspaceMobileBackend(Path(td), token="b" * 32, plugins_dir=examples_dir)
@@ -146,8 +146,7 @@ class MobileCompanionModuleTests(unittest.TestCase):
             self.assertEqual(code, 200)
             self.assertIn("plugins", caps["modules"])
             ids = [p["id"] for p in caps["plugins"]]
-            for expected in ("chess-offline", "travel-card-offline", "focus-scratchpad-offline"):
-                self.assertIn(expected, ids)
+            self.assertEqual(ids, ["focus-scratchpad-offline"])
 
 
 if __name__ == "__main__":

@@ -2,11 +2,13 @@
 
 ## Unreleased
 
+- Removed off-topic `chess-offline` and `travel-card-offline` mobile-companion examples, keeping `focus-scratchpad-offline` as the single workspace plugin example.
+
 ## 1.2.0 (2026-12-28)
 
 - Added **Portable Integration Hub (Beta)** (`modules/integration-hub/`) and **Dynamic Workflows (Beta)** (`modules/dynamic-workflows/`) with Shadow Mode default, No-PAYG local offload, and cross-model critic (PR #117).
 - Added `check-expiry` renewal cards and `renew_url`/`scopes` metadata to **Vault & Secrets Guard** (PR #118).
-- Added **Mobile Companion Bridge (Beta)** (`modules/mobile-companion/`) with Protocol v1 bridge, `aiwa://pair` QR onboarding, offline wiki snapshot, and offline example mini-apps (Chess Board, Travel Card, Focus Scratchpad; PR #119, #120, #121).
+- Added **Mobile Companion Bridge (Beta)** (`modules/mobile-companion/`) with Protocol v1 bridge, `aiwa://pair` QR onboarding, offline wiki snapshot, and an offline workspace plugin example (Focus Scratchpad; PR #119, #121).
 - Added read-only **`aiwa status`** and **`aiwa note-list`** CLI subcommands (PR #122).
 - Added 10-second zero-setup **`aiwa demo`** walkthrough, removed internal jargon from public `--help` and `docs/CLI-REFERENCE.md`, and fixed `latestHandoff` date/result parsing in `aiwa status` (PR #123).
 - Added **AIWA Corporate Edition (Beta)** (`modules/corp-edition/`) for Corporate LLM Gateways with hybrid personal+corporate coexistence (`hybrid-check`) and loopback OpenAI/Anthropic-compatible DLP & policy proxy (`corp_proxy.py`) with incremental SSE streaming (PR #124, #125, #126, #128).
