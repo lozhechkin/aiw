@@ -79,6 +79,13 @@ class TestDemoAndCliHygiene(unittest.TestCase):
             "Internal WP/T-NNN ID leaked in docs/CLI-REFERENCE.md",
         )
 
+    def test_help_highlights_five_core_daily_commands(self) -> None:
+        res = _run("--help")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("Core daily commands", res.stdout)
+        for cmd in ("demo", "setup", "status", "start", "close"):
+            self.assertIn(cmd, res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
