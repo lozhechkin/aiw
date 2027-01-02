@@ -126,39 +126,59 @@ class GtdStore:
 
 def _status_to_bucket(status_text: str) -> str:
     low = status_text.strip().lower()
-    if any(tok in low for tok in DONE_STATUSES):
+    norm = low.replace(" ", "_")
+    if any(tok in low or tok in norm for tok in DONE_STATUSES):
         return "done"
-    if any(tok in low for tok in FOCUS_STATUSES):
+    if any(tok in low or tok in norm for tok in FOCUS_STATUSES) or "in progress" in low or "in_progress" in norm:
         return "focus"
-    if any(tok in low for tok in WAITING_STATUSES):
+    if any(tok in low or tok in norm for tok in WAITING_STATUSES):
         return "waiting"
     return "next"
 
 
 def parse_tasks_markdown(path: Path, project_slug: str) -> list[dict[str, Any]]:
-    """Parse standard AIWA 5-column Markdown TASKS.md tables (or checkbox lists)."""
+    """Parse standard AIWA Core 5-column TASKS.md tables (Task | Owner | Evidence | Status | Next action),
+    legacy ID-prefixed 5-column tables (ID | Task | Status | Owner | Notes), or checkbox lists."""
     _guard_path(path)
     items: list[dict[str, Any]] = []
     text = path.read_text(encoding="utf-8", errors="ignore")
     date_re = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
+    table_mode = "legacy"  # "core" when header starts with Task | Owner | ...
 
     for line_no, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
-        # Standard AIWA 5-column Markdown table: | ID | Task | Status | Owner | Notes/Due |
         if line.startswith("|") and line.endswith("|"):
             cells = [c.strip() for c in line.strip("|").split("|")]
             if len(cells) < 3:
                 continue
             if all(set(c) <= {"-", ":", " "} for c in cells):
                 continue
-            if cells[0].lower() in ("id", "task", "#"):
+            first_low = cells[0].lower()
+            if first_low in ("id", "task", "#"):
+                if first_low == "task" and len(cells) >= 4 and "owner" in cells[1].lower():
+                    table_mode = "core"
+                else:
+                    table_mode = "legacy"
                 continue
-            tid = cells[0]
-            title = cells[1]
-            status_cell = cells[2] if len(cells) > 2 else "next"
-            owner_cell = cells[3] if len(cells) > 3 and cells[3] else "owner"
-            notes_cell = cells[4] if len(cells) > 4 else ""
-            dm = date_re.search(notes_cell) or date_re.search(status_cell)
+            if table_mode == "core":
+                # AIWA Core schema: Task | Owner | Evidence of completion | Status | Blocker or next action
+                title = cells[0]
+                owner_cell = cells[1] if len(cells) > 1 and cells[1] else "owner"
+                evidence_cell = cells[2] if len(cells) > 2 else ""
+                status_cell = cells[3] if len(cells) > 3 else "open"
+                notes_cell = cells[4] if len(cells) > 4 else ""
+                # Skip shipped Core placeholder row
+                if title.lower() == "example" and owner_cell.lower() in ("name", "owner") and status_cell.lower() in ("open", ""):
+                    continue
+                tid = f"L{line_no}"
+                dm = date_re.search(notes_cell) or date_re.search(evidence_cell)
+            else:
+                tid = cells[0]
+                title = cells[1]
+                status_cell = cells[2] if len(cells) > 2 else "next"
+                owner_cell = cells[3] if len(cells) > 3 and cells[3] else "owner"
+                notes_cell = cells[4] if len(cells) > 4 else ""
+                dm = date_re.search(notes_cell) or date_re.search(status_cell)
             items.append(
                 {
                     "id": f"{project_slug}:{tid}",

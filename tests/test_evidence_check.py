@@ -176,7 +176,13 @@ class EvidenceCheckTests(unittest.TestCase):
             self.assertTrue(payload["evidenceCheck"]["verified"])
             self.assertIn("[checked: git commit exists]", (ws / "10 Projects" / "demo" / "HANDOFF.md").read_text(encoding="utf-8"))
 
-            # File inside separate checkout also resolves cleanly
+            # File inside separate checkout also resolves cleanly with checkout precedence
+            (checkout / "LICENSE").write_text("MIT\n", encoding="utf-8")
+            (checkout / "docs").mkdir()
+            (checkout / "docs" / "API spec.md").write_text("# API\n", encoding="utf-8")
+            # Same-name collision: README.md in BOTH workspace root AND checkout -> checkout MUST win!
+            (ws / "README.md").write_text("workspace copy\n", encoding="utf-8")
+
             res_file = self._run(
                 "close", str(ws), "demo",
                 "--result", "Checked checkout file",
@@ -187,7 +193,53 @@ class EvidenceCheckTests(unittest.TestCase):
                 env=env,
             )
             self.assertEqual(res_file.returncode, 0, res_file.stderr)
-            self.assertEqual(json.loads(res_file.stdout)["evidenceCheck"]["status"], "verified_file")
+            fp = json.loads(res_file.stdout)
+            self.assertEqual(fp["evidenceCheck"]["status"], "verified_file")
+            self.assertEqual(fp["evidenceCheck"]["matchedRoot"], "checkout")
+
+            # Bare filename without extension (LICENSE) and spaced path (docs/API spec.md)
+            for ev_path in ("LICENSE", "docs/API spec.md", "20 Library"):
+                r = self._run(
+                    "close", str(ws), "demo",
+                    "--result", f"Checked {ev_path}",
+                    "--evidence", ev_path,
+                    "--next-action", "Next",
+                    "--strict-evidence",
+                    "--dry-run",
+                    "--json",
+                    env=env,
+                )
+                self.assertEqual(r.returncode, 0, r.stderr)
+                p = json.loads(r.stdout)
+                self.assertTrue(p["dryRun"])
+                self.assertFalse(p["updated"])
+                self.assertTrue(p["evidenceCheck"]["verified"], f"Failed for {ev_path}: {p}")
+
+    def test_chief_of_staff_parses_core_five_column_tasks_and_skips_example(self):
+        sys.path.insert(0, str(ROOT / "modules" / "personal-chief-of-staff"))
+        from cos import gtd
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp) / "ws"
+            env = dict(os.environ, AIWORKSPACE_STATE_HOME=str(Path(tmp) / "state"))
+            self.assertEqual(self._run("setup", str(ws), "demo", env=env).returncode, 0)
+            self.assertEqual(
+                self._run(
+                    "task-add", str(ws), "demo",
+                    "--task", "Ship v1.3.1",
+                    "--owner", "Alice",
+                    "--evidence", "tests green",
+                    "--status", "In Progress",
+                    "--next-action", "Tag release 2027-01-05",
+                    env=env,
+                ).returncode,
+                0,
+            )
+            parsed = gtd.parse_tasks_markdown(ws / "10 Projects" / "demo" / "TASKS.md", "demo")
+            self.assertEqual(len(parsed), 1)
+            self.assertEqual(parsed[0]["title"], "Ship v1.3.1")
+            self.assertEqual(parsed[0]["owner"], "Alice")
+            self.assertEqual(parsed[0]["bucket"], "focus")
+            self.assertEqual(parsed[0]["due_date"], "2027-01-05")
 
 
 if __name__ == "__main__":

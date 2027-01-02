@@ -16,7 +16,10 @@ import sys
 import tempfile
 import unicodedata
 
-import aiwa_eval
+try:
+    import aiwa_eval
+except ImportError:
+    aiwa_eval = None
 from . import deploy
 from . import integrations
 from . import markdown_docs
@@ -325,13 +328,16 @@ def main(argv=None):
                 date_str=args.date,
                 strict_evidence=args.strict_evidence,
                 allow_external_evidence=args.allow_external_evidence,
+                dry_run=args.dry_run,
             )
             if args.json:
                 print(json.dumps(result, indent=2, ensure_ascii=False))
             else:
                 ev = result["evidenceCheck"]
                 status_tag = f" [evidence: {ev['status']}]"
-                if result["updated"]:
+                if result.get("dryRun"):
+                    print(f"Close dry-run ({result['project']}): would_update_handoff={result['wouldUpdateHandoff']} would_update_task={result['wouldUpdateTask']}{status_tag}")
+                elif result["updated"]:
                     print(f"Session closed ({result['project']}): {result['handoffFile']}{status_tag}")
                 else:
                     print(f"Session already closed ({result['project']}): {result['handoffFile']}{status_tag}")

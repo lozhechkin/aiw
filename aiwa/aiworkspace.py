@@ -17,7 +17,10 @@ import subprocess
 import sys
 import unicodedata
 
-import aiwa_eval
+try:
+    import aiwa_eval
+except ImportError:
+    aiwa_eval = None
 from . import deploy
 from . import integrations
 from . import markdown_docs
@@ -26,7 +29,7 @@ from . import status_cards
 from . import skills_bundle
 from . import workspace_ops
 
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 PROJECT_SCHEMA_VERSION = 1
 CHECKOUTS_SCHEMA_VERSION = 1
 
@@ -85,11 +88,25 @@ def write_verified_text(path, content, overwrite=False, *, newline=None):
     if overwrite:
         if path.exists() and not path.is_file():
             raise ValueError(f"Expected a regular file: {path}")
-        with path.open("w", encoding="utf-8", newline=newline) as handle:
-            handle.write(content)
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+        tmp_path = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline=newline) as handle:
+                handle.write(content)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp_path, path)
+        except Exception:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
     else:
         with path.open("x", encoding="utf-8", newline=newline) as handle:
             handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
     if path.is_symlink():
         raise ValueError(f"Readback verification failed: {path}")
     with path.open(encoding="utf-8", newline=newline) as handle:

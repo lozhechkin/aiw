@@ -3,7 +3,10 @@
 import argparse
 from pathlib import Path
 
-import aiwa_eval
+try:
+    import aiwa_eval
+except ImportError:
+    aiwa_eval = None
 from . import release_dist
 from . import status_cards
 from . import workspace_ops
@@ -265,6 +268,7 @@ def build_parser(description=None):
     cli.add_argument("--date", help="ISO date YYYY-MM-DD")
     cli.add_argument("--strict-evidence", action="store_true", help="fail if --evidence does not resolve to an existing file, directory, or git commit")
     cli.add_argument("--allow-external-evidence", action="store_true", help="with --strict-evidence, also allow external URLs or PR #N references")
+    cli.add_argument("--dry-run", action="store_true", help="preview planned TASKS.md / HANDOFF.md updates and evidenceCheck without writing")
     cli.add_argument("--json", action="store_true")
 
     cli = sub.add_parser("upgrade", help="safely upgrade an existing workspace without overwriting user project files")
@@ -436,20 +440,21 @@ def build_parser(description=None):
     cli.add_argument("--namespace", default=release_dist.DEFAULT_NAMESPACE, help=f"OpenSSH signature namespace (default: {release_dist.DEFAULT_NAMESPACE})")
     cli.add_argument("--json", action="store_true")
 
-    cli = sub.add_parser("eval", help="run local-first multi-provider Meta-Eval (passive prod-eval, Golden Suite, drift, ROI)")
-    cli.add_argument("eval_action", choices=["prod", "run", "drift", "recommend-router", "report"], help="Meta-Eval action")
-    cli.add_argument("--eval-db", type=Path, default=aiwa_eval.DEFAULT_EVAL_DB, help="path to 0600 SQLite eval database")
-    cli.add_argument("--workflows-db", type=Path, default=aiwa_eval.DEFAULT_WORKFLOWS_DB, help="optional workflows.db path for passive prod-eval")
-    cli.add_argument("--tco-registry", type=Path, default=None, help="optional YAML subscription registry for ROI recommendations")
-    cli.add_argument("--suite", type=Path, default=aiwa_eval.DEFAULT_STARTER_SUITE, help="Golden Suite JSON path")
-    cli.add_argument("--providers", default="", help="comma-separated providers (default: auto-detect installed CLIs)")
-    cli.add_argument("--categories", default="", help="comma-separated case categories to run")
-    cli.add_argument("--budget", default="surplus-only", choices=["surplus-only", "local-only", "all"], help="FinOps budget mode (default: surplus-only)")
-    cli.add_argument("--finops-json", type=Path, default=None, help="optional FinOps snapshot JSON file for surplus-only filtering")
-    cli.add_argument("--local-model", default="qwen3:14b", help="local Ollama model name (default: qwen3:14b)")
-    cli.add_argument("--step-timeout", type=int, default=120, help="per-case execution timeout in seconds")
-    cli.add_argument("--drop-threshold", type=float, default=0.10, help="drift score drop threshold (default: 0.10)")
-    cli.add_argument("--dry-run", action="store_true", help="dry-run Golden Suite without calling provider CLIs")
-    cli.add_argument("--json", action="store_true", help="print JSON output (always JSON for machine readability)")
+    if aiwa_eval is not None:
+        cli = sub.add_parser("eval", help="run local-first multi-provider Meta-Eval (passive prod-eval, Golden Suite, drift, ROI)")
+        cli.add_argument("eval_action", choices=["prod", "run", "drift", "recommend-router", "report"], help="Meta-Eval action")
+        cli.add_argument("--eval-db", type=Path, default=aiwa_eval.DEFAULT_EVAL_DB, help="path to 0600 SQLite eval database")
+        cli.add_argument("--workflows-db", type=Path, default=aiwa_eval.DEFAULT_WORKFLOWS_DB, help="optional workflows.db path for passive prod-eval")
+        cli.add_argument("--tco-registry", type=Path, default=None, help="optional YAML subscription registry for ROI recommendations")
+        cli.add_argument("--suite", type=Path, default=aiwa_eval.DEFAULT_STARTER_SUITE, help="Golden Suite JSON path")
+        cli.add_argument("--providers", default="", help="comma-separated providers (default: auto-detect installed CLIs)")
+        cli.add_argument("--categories", default="", help="comma-separated case categories to run")
+        cli.add_argument("--budget", default="surplus-only", choices=["surplus-only", "local-only", "all"], help="FinOps budget mode (default: surplus-only)")
+        cli.add_argument("--finops-json", type=Path, default=None, help="optional FinOps snapshot JSON file for surplus-only filtering")
+        cli.add_argument("--local-model", default="qwen3:14b", help="local Ollama model name (default: qwen3:14b)")
+        cli.add_argument("--step-timeout", type=int, default=120, help="per-case execution timeout in seconds")
+        cli.add_argument("--drop-threshold", type=float, default=0.10, help="drift score drop threshold (default: 0.10)")
+        cli.add_argument("--dry-run", action="store_true", help="dry-run Golden Suite without calling provider CLIs")
+        cli.add_argument("--json", action="store_true", help="print JSON output (always JSON for machine readability)")
 
     return parser

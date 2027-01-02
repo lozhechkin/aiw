@@ -23,10 +23,22 @@ def _write_text_nofollow(path: Path, content: str) -> None:
         os.close(fd)
 
 
-def _insert_task_line(existing: str, task_line: str) -> str:
+def _insert_task_line(existing: str, task_line: str, *, vid: str = "", title: str = "", verdict: str = "") -> str:
     if not existing.strip():
         return f"# TASKS\n\n## Open\n\n{task_line}\n"
     lines = existing.splitlines()
+    # If file uses AIWA Core 5-column Markdown table, append a Core-compatible table row
+    if vid and title:
+        for idx, line in enumerate(lines):
+            low = line.strip().lower()
+            if low.startswith("|") and "task" in low and "owner" in low and "status" in low:
+                insert_at = idx + 1
+                while insert_at < len(lines) and lines[insert_at].strip().startswith("|"):
+                    insert_at += 1
+                safe_title = title.replace("|", "\\|")
+                row = f"| [{vid}] {safe_title} | Voice | voice fact-check: {verdict} | Open | Review voice item |"
+                lines.insert(insert_at, row)
+                return "\n".join(lines).rstrip() + "\n"
     for idx, line in enumerate(lines):
         if line.strip().lower() == "## open":
             insert_at = idx + 1
@@ -110,7 +122,7 @@ def apply_to_workspace(
                 if vid in updated_tasks:
                     skipped_duplicates += 1
                     continue
-                updated_tasks = _insert_task_line(updated_tasks, line)
+                updated_tasks = _insert_task_line(updated_tasks, line, vid=vid, title=item["title"], verdict=verdict)
                 wrote_any_task = True
                 applied_tasks.append(
                     {
