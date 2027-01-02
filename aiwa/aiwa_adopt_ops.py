@@ -211,6 +211,16 @@ def _check_existing_project_identity(ws_root: Path, target_slug: str, repo_dir: 
             f"Project '{target_slug}' in {ws_root} is already linked to {cfg['repository']} "
             f"(attempted to adopt {github_url}). Pass --slug {suggested_slug} instead."
         )
+    # P0-2 (v1.5.5): Guard against an unrelated Git repository recreated at the exact same directory path
+    if cfg is not None:
+        saved_roots = cfg.get("repoRootCommits")
+        if isinstance(saved_roots, list) and saved_roots:
+            current_roots = _aw.get_git_root_commits(repo_dir)
+            if current_roots and not (set(saved_roots) & set(current_roots)):
+                raise ValueError(
+                    f"Repository at {repo_dir} has unrelated Git history compared to project '{target_slug}' "
+                    f"in {ws_root}. Refusing to mix project contexts; pass --slug {suggested_slug} to adopt separately."
+                )
 
 
 def adopt_repository(
@@ -337,6 +347,11 @@ def adopt_repository(
             seed = f"{target_slug}:{info['github'] or str(repo_dir)}"
             existing_cfg["projectId"] = f"proj-{hashlib.sha256(seed.encode('utf-8')).hexdigest()[:12]}"
             cfg_changed = True
+        if info["isGit"]:
+            roots = _aw.get_git_root_commits(repo_dir)
+            if roots and existing_cfg.get("repoRootCommits") != roots:
+                existing_cfg["repoRootCommits"] = roots
+                cfg_changed = True
         if cfg_changed:
             write_verified_text(
                 config_file,
@@ -458,4 +473,84 @@ def format_adopt_text(data):
         lines.append("Next: re-run without --dry-run to apply without modifying your repo.")
     else:
         lines.append(f"Done: repo working tree untouched. Run: aiwa start {data['workspace']} {data['project']}")
+    return "\n".join(lines)
+
+
+def rebind_project_checkout(root, slug, new_checkout_path, *, dry_run=False, force=False):
+    """Explicitly rebind a moved local Git checkout to an existing workspace project without touching tasks/decisions."""
+    ws_root = Path(root).expanduser()
+    _aw._validate_workspace(ws_root)
+    target_slug = _aw.resolve_target_project(ws_root, slug)
+    project_dir = ws_root / "10 Projects" / target_slug
+    new_dir = Path(new_checkout_path).expanduser().resolve()
+    if not new_dir.is_dir() or new_dir.is_symlink():
+        raise ValueError(f"New checkout must be an existing non-symlink directory: {new_dir}")
+    if ws_root.resolve().is_relative_to(new_dir) or new_dir.is_relative_to(ws_root.resolve()):
+        raise ValueError("Checkout directory and workspace root must not contain each other.")
+    repo_url = _aw.project_repository(project_dir)
+    if not is_valid_checkout(new_dir, expected_github=repo_url):
+        raise ValueError(f"Directory is not a valid Git checkout for '{target_slug}': {new_dir}")
+
+    cfg = _aw.read_project_config(project_dir, expected_slug=target_slug) if (project_dir / "project.json").is_file() else {}
+    prev_checkout = _aw.lookup_checkout(ws_root, target_slug) or cfg.get("adoptedLocalRepo")
+    saved_roots = cfg.get("repoRootCommits") if isinstance(cfg.get("repoRootCommits"), list) else []
+    new_roots = _aw.get_git_root_commits(new_dir)
+    if saved_roots:
+        history_compatible = bool(new_roots and (set(saved_roots) & set(new_roots)))
+    else:
+        history_compatible = True
+    if saved_roots and not history_compatible and not force:
+        raise ValueError(
+            f"Refusing to rebind '{target_slug}' to {new_dir}: Git history is unrelated to recorded project identity. "
+            "Pass --force only if you intentionally want to replace the linked repository history."
+        )
+    head_proc = subprocess.run(
+        ["git", "-C", str(new_dir), "rev-parse", "--short", "HEAD"],
+        capture_output=True, text=True, check=False,
+    )
+    head_sha = head_proc.stdout.strip() if head_proc.returncode == 0 else None
+    result = {
+        "ok": True,
+        "dryRun": bool(dry_run),
+        "workspace": str(ws_root),
+        "project": target_slug,
+        "projectId": cfg.get("projectId"),
+        "previousCheckout": str(prev_checkout) if prev_checkout else None,
+        "newCheckout": str(new_dir),
+        "historyCompatible": history_compatible,
+        "headSha": head_sha,
+        "tasksPreserved": True,
+        "applied": False,
+    }
+    if dry_run:
+        return result
+
+    record_checkout(ws_root, target_slug, new_dir)
+    config_file = project_dir / "project.json"
+    if config_file.is_file():
+        updated_cfg = _aw.read_project_config(project_dir, expected_slug=target_slug)
+        if not repo_url:
+            updated_cfg["adoptedLocalRepo"] = str(new_dir)
+        if new_roots and (not saved_roots or force):
+            updated_cfg["repoRootCommits"] = new_roots
+        write_verified_text(
+            config_file,
+            format_project_config(target_slug, updated_cfg.get("repository"), inbox=updated_cfg.get("inbox"), existing=updated_cfg),
+            overwrite=True,
+        )
+    result["applied"] = True
+    return result
+
+
+def format_rebind_text(data):
+    mode = "dry-run" if data.get("dryRun") else "applied"
+    lines = [
+        f"AIWA checkout-rebind ({mode}): {data['project']}",
+        f"- Project ID: {data.get('projectId') or 'unassigned'}",
+        f"- Previous checkout: {data.get('previousCheckout') or 'none'}",
+        f"- New checkout: {data['newCheckout']}",
+        f"- Repository history: {'compatible' if data.get('historyCompatible') else 'overridden (--force)'}",
+        f"- Current HEAD: {data.get('headSha') or 'unknown'}",
+        "- Tasks, decisions, and handoff history: preserved untouched.",
+    ]
     return "\n".join(lines)

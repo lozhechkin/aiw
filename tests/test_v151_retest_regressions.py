@@ -186,7 +186,8 @@ class TestV151RetestRegressions(unittest.TestCase):
             self.assertTrue(d3["staleness"]["stale"], "Post-close edit MUST trigger staleness warning")
 
     def test_concurrent_close_never_loses_tasks_or_history(self):
-        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+        real_tmp = str(Path(tempfile.gettempdir()).resolve())
+        with tempfile.TemporaryDirectory(dir=real_tmp) as td:
             base = Path(td)
             for n in range(15):
                 ws = base / f"pair{n}"
@@ -216,7 +217,9 @@ class TestV151RetestRegressions(unittest.TestCase):
                     state["taskCounts"]["done"], 2,
                     f"pair{n} lost a task! counts={state['taskCounts']} outputs={outputs}",
                 )
-                hist = self._run("handoff-log", ws, "demo").stdout
+                hl = self._run("handoff-log", ws, "demo")
+                self.assertEqual(hl.returncode, 0, f"pair{n} handoff-log failed: {hl.stderr}")
+                hist = hl.stdout
                 self.assertIn("Alpha done", hist, f"pair{n} lost Alpha in handoff-log:\n{hist}")
                 self.assertIn("Bravo done", hist, f"pair{n} lost Bravo in handoff-log:\n{hist}")
 

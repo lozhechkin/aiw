@@ -40,7 +40,7 @@ Requires only **Python 3.9+** and **Git** (pure standard library — zero extern
 python3 aiworkspace.py demo
 
 # 1. Clone pinned release & install cleanly (`pipx install .` or `python3 -m pip install --no-deps .`):
-#    git clone --branch v1.5.4 --depth 1 https://github.com/lozhechkin/aiw.git && cd aiw
+#    git clone --branch v1.5.5 --depth 1 https://github.com/lozhechkin/aiw.git && cd aiw
 python3 aiworkspace.py setup ~/AIWorkspace-demo demo
 
 # 2. End a work block in Model A (records structured TASKS.md + HANDOFF.md)

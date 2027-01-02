@@ -23,7 +23,7 @@ See [QUICKSTART.md](QUICKSTART.md), [ONBOARDING.md](ONBOARDING.md), [MULTI-HOST-
 | Command | Mode | Purpose |
 | --- | --- | --- |
 | `init` | Writes workspace | Initialize a new or empty AIWA workspace folder |
-| `demo` | Ephemeral temp dir (or `--keep DIR`) | Run a zero-setup 10-second offline walkthrough of the core handoff loop (`setup` → `task-add` → `note` → `close` → `start` → `status`) |
+| `demo` | Ephemeral temp dir (or `--keep DIR`) | Run a zero-setup 10-second offline walkthrough (`--scenario quick` or `--scenario billing` with a real 3-test bug-fix handoff) |
 | `setup` | Writes workspace | Initialize a workspace and create or reuse one project in a single guided step (`--goal`, `--constraint`, `--allow-in-git`) |
 | `adopt` | Read-only with `--dry-run`; otherwise writes external workspace | Non-destructively adopt an existing Git repo into an external workspace: detects Git origin, `README.md` goal, `TODO.md` tasks, and preserves repo-local `AGENTS.md` / `CLAUDE.md` untouched |
 | `new` | Writes workspace | Create a project under `10 Projects/<slug>/` without replacing existing files |
@@ -33,7 +33,7 @@ See [QUICKSTART.md](QUICKSTART.md), [ONBOARDING.md](ONBOARDING.md), [MULTI-HOST-
 | `discover-drive` | Read-only | Discover local Google Drive for desktop mount paths |
 | `discover-sync` | Read-only | Inspect only the supplied `--search-root` and return relative sync folder locations |
 | `select` | Writes workspace | Record the default active project in `99 System/ACTIVE_PROJECT` |
-| `upgrade` | Writes workspace or previews with `--dry-run` | Upgrade an existing workspace layout without overwriting user project files |
+| `upgrade` | Writes workspace or previews with `--dry-run` | Upgrade an existing workspace layout without overwriting user project files; reports duplicate `TASKS.md` rows and optionally deduplicates via `--dedupe-tasks` |
 
 ## Git Checkouts
 
@@ -43,6 +43,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) and [INTEGRATIONS.md](INTEGRATIONS.md).
 | --- | --- | --- |
 | `clone` | Writes local checkout and machine-local registry | Clone a project's linked GitHub repository outside the synced workspace and record its local path |
 | `checkout-path` | Read-only | Print and verify the machine-local Git checkout path for a project |
+| `checkout-rebind` | Read-only with `--dry-run`; otherwise updates local checkout registry and `project.json` | Safely rebind a moved project Git checkout after checking Git root-commit identity (`--force` required to switch to a different repository) |
 
 ## Daily Session, Notes, and Handoffs
 

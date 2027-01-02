@@ -159,7 +159,7 @@ def main(argv=None):
                 return 0 if report["ok"] else 1
             return 0
         if args.command == "demo":
-            result = run_demo(keep_dir=args.keep)
+            result = run_demo(keep_dir=args.keep, scenario=args.scenario)
             print(json.dumps(result, indent=2, ensure_ascii=False) if args.json else format_demo_text(result))
             return 0 if result["ok"] else 1
         if args.command == "adopt":
@@ -236,6 +236,15 @@ def main(argv=None):
                 print(f"Project inbox unchanged: {result['project']}")
         elif args.command == "checkout-path":
             checkout_path(root, args.slug)
+        elif args.command == "checkout-rebind":
+            result = _aw.rebind_project_checkout(
+                root,
+                args.slug,
+                args.checkout,
+                dry_run=args.dry_run,
+                force=args.force,
+            )
+            print(json.dumps(result, indent=2, ensure_ascii=False) if args.json else _aw.format_rebind_text(result))
         elif args.command == "archive-handoff":
             archive_handoff(root, args.slug, args.date)
         elif args.command == "status":
@@ -393,6 +402,7 @@ def main(argv=None):
                 claude_md=args.claude_md,
                 update_agents=args.update_agents,
                 date_str=args.date,
+                dedupe_tasks=args.dedupe_tasks,
             )
             if args.json:
                 print(json.dumps(result, indent=2, ensure_ascii=False))

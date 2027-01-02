@@ -29,7 +29,7 @@ from . import status_cards
 from . import skills_bundle
 from . import workspace_ops
 
-VERSION = "1.5.4"
+VERSION = "1.5.5"
 PROJECT_SCHEMA_VERSION = 1
 CHECKOUTS_SCHEMA_VERSION = 1
 
@@ -515,6 +515,48 @@ def remove_checkout(root, slug):
         return True
 
 
+def get_git_root_commits(destination):
+    """Return sorted 40-char root commit SHAs for a Git checkout, or [] if unavailable/unborn."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(destination), "rev-list", "--max-parents=0", "HEAD"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if proc.returncode != 0:
+        return []
+    roots = sorted({ln.strip() for ln in proc.stdout.splitlines() if len(ln.strip()) == 40})
+    return roots
+
+
+def check_checkout_identity(project_dir, checkout_path):
+    """Verify that checkout_path belongs to the same Git repository history recorded in project.json.
+
+    Returns (ok, reason, current_roots). When no repoRootCommits were recorded yet, returns (True, 'unrecorded', current_roots).
+    """
+    current_roots = get_git_root_commits(checkout_path)
+    config_file = Path(project_dir) / "project.json"
+    if not config_file.is_file() or config_file.is_symlink():
+        return True, "no_config", current_roots
+    try:
+        cfg = read_project_config(Path(project_dir))
+    except Exception:
+        return True, "unreadable_config", current_roots
+    saved_roots = cfg.get("repoRootCommits")
+    if not isinstance(saved_roots, list) or not saved_roots:
+        return True, "unrecorded", current_roots
+    if not current_roots:
+        return False, "unborn_or_not_git", current_roots
+    if set(saved_roots) & set(current_roots):
+        return True, "compatible", current_roots
+    return False, "unrelated_git_history", current_roots
+
+
 def is_valid_checkout(destination, expected_github=None):
     if destination.is_symlink() or not destination.is_dir() or not shutil.which("git"):
         return False
@@ -724,6 +766,8 @@ from .aiwa_voice_reports import (  # noqa: E402
 from .aiwa_adopt_ops import (  # noqa: E402
     adopt_repository,
     format_adopt_text,
+    format_rebind_text,
+    rebind_project_checkout,
     inspect_existing_repo,
 )
 from .aiwa_cli_main import (  # noqa: E402

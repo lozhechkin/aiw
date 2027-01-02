@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 from . import deploy
@@ -101,14 +102,20 @@ def workspace_summary(root, *, selected_slugs=None):
             if recorded is None:
                 checkout_info = {"status": "unregistered", "path": None}
             elif is_valid_checkout(recorded, repo_url):
-                checkout_info = {"status": "verified", "path": str(recorded)}
+                ok_id, _reason, _roots = _aw.check_checkout_identity(project, recorded)
+                checkout_info = {
+                    "status": "verified" if ok_id else "identity_mismatch",
+                    "path": str(recorded),
+                }
             else:
                 checkout_info = {"status": "invalid", "path": str(recorded)}
+        staleness = _detect_session_staleness(project, handoff, checkout_info) if selected_slugs is None else {"stale": False, "warnings": []}
         projects_data.append({
             "slug": project.name,
             "active": project.name == selected,
             "repository": repo_url,
             "checkout": checkout_info,
+            "staleness": staleness,
             "deploy": _summarize_deploy_status(project, inspect_local=selected_slugs is None),
             "taskCounts": counts,
             "openTasks": [item for item in tasks if item["status"].lower() != "done"],
@@ -403,6 +410,15 @@ def project_status_card(root, slug=None):
     tasks, counts = parse_tasks(project / "TASKS.md")
     handoff = parse_handoff(project / "HANDOFF.md")
     repo_url = project_repository(project)
+    recorded = lookup_checkout(root, target_slug)
+    if recorded is None:
+        checkout_info = {"status": "unregistered", "path": None}
+    elif is_valid_checkout(recorded, repo_url):
+        ok_id, _reason, _roots = _aw.check_checkout_identity(project, recorded)
+        checkout_info = {"status": "verified" if ok_id else "identity_mismatch", "path": str(recorded)}
+    else:
+        checkout_info = {"status": "invalid", "path": str(recorded)}
+    staleness = _detect_session_staleness(project, handoff, checkout_info)
     card = status_cards.build_status_card(
         target_slug,
         _extract_project_goal(project_text),
@@ -411,6 +427,7 @@ def project_status_card(root, slug=None):
         counts,
         handoff,
         repository_url=repo_url,
+        staleness=staleness,
     )
     return card, status_cards.render_status_card_markdown(card)
 
@@ -551,8 +568,13 @@ def compute_checkout_dirty_fingerprint(checkout_path):
 
 def _detect_session_staleness(project, handoff, checkout_info):
     warnings = []
+    if checkout_info.get("status") == "identity_mismatch":
+        warnings.append(
+            f"Linked Git checkout ({checkout_info.get('path')}) has unrelated Git history compared to the recorded project identity; "
+            "refuse to trust or overwrite until verified/rebound."
+        )
     if not (handoff.get("Last verified result") or handoff.get("Last reported result")):
-        return {"stale": False, "warnings": warnings}
+        return {"stale": bool(warnings), "warnings": warnings}
     handoff_file = project / "HANDOFF.md"
     try:
         handoff_mtime = handoff_file.stat().st_mtime
@@ -665,7 +687,8 @@ def start_session(root, slug=None):
     if recorded is None:
         checkout_info = {"status": "unregistered", "path": None}
     elif is_valid_checkout(recorded, repo_url):
-        checkout_info = {"status": "verified", "path": str(recorded)}
+        ok_id, _reason, _roots = _aw.check_checkout_identity(project, recorded)
+        checkout_info = {"status": "verified" if ok_id else "identity_mismatch", "path": str(recorded)}
     else:
         checkout_info = {"status": "invalid", "path": str(recorded)}
     staleness = _detect_session_staleness(project, handoff, checkout_info)
@@ -922,8 +945,131 @@ def format_status_text(data):
     return "\n".join(lines)
 
 
-def run_demo(keep_dir=None):
-    """Run a self-contained 10-second offline walkthrough of the AIWA Core handoff loop."""
+def _run_billing_demo(keep_dir=None):
+    """Run a self-contained real-bug 3-test walkthrough (119 USD -> 20 USD) with real Git & unittest."""
+    if keep_dir is not None:
+        base = Path(keep_dir).expanduser()
+        if base.is_symlink():
+            raise ValueError(f"Refusing to write demo through a symlink: {base}")
+        if base.exists():
+            raise ValueError(f"Demo destination already exists (choose a new path): {base}")
+        if not base.parent.exists():
+            raise ValueError(f"Parent directory does not exist: {base.parent}")
+        workspace_ops._check_path_ancestors(base.parent)
+        base.mkdir(parents=True)
+        kept = True
+        tmp_ctx = None
+    else:
+        tmp_ctx = tempfile.TemporaryDirectory(prefix="aiwa-demo-billing-")
+        base = Path(tmp_ctx.name)
+        kept = False
+
+    try:
+        repo = base / "ledger"
+        ws = base / "AIWorkspace-demo"
+        repo.mkdir(parents=True)
+        buggy_cost = (
+            "def totals_by_currency(invoices):\n"
+            "    totals = {}\n"
+            "    for inv in invoices:\n"
+            "        cur = inv['currency']\n"
+            "        totals[cur] = totals.get(cur, 0) + inv['cents']\n"
+            "    return totals\n"
+        )
+        fixed_cost = (
+            "def totals_by_currency(invoices):\n"
+            "    totals = {}\n"
+            "    seen = set()\n"
+            "    for inv in invoices:\n"
+            "        if inv['id'] in seen:\n"
+            "            continue\n"
+            "        seen.add(inv['id'])\n"
+            "        cur = inv['currency']\n"
+            "        totals[cur] = totals.get(cur, 0) + inv['cents']\n"
+            "    return totals\n"
+        )
+        test_cost = (
+            "import unittest\n"
+            "from cost import totals_by_currency\n\n"
+            "class TestLedger(unittest.TestCase):\n"
+            "    def test_cents(self):\n"
+            "        self.assertEqual(totals_by_currency([{'id': 'a', 'currency': 'USD', 'cents': 1250}, {'id': 'b', 'currency': 'USD', 'cents': 750}]), {'USD': 2000})\n"
+            "    def test_currency(self):\n"
+            "        self.assertEqual(totals_by_currency([{'id': 'a', 'currency': 'USD', 'cents': 1000}, {'id': 'b', 'currency': 'EUR', 'cents': 500}]), {'USD': 1000, 'EUR': 500})\n"
+            "    def test_duplicates(self):\n"
+            "        self.assertEqual(totals_by_currency([{'id': 'inv-1', 'currency': 'USD', 'cents': 2000}, {'id': 'inv-1', 'currency': 'USD', 'cents': 9900}]), {'USD': 2000})\n"
+        )
+        (repo / "README.md").write_text("# Billing\n\nTotal subscriptions by currency.\n", encoding="utf-8")
+        (repo / "TODO.md").write_text("- [x] Support cents\n- [ ] Fix duplicates\n- [ ] Export CSV\n", encoding="utf-8")
+        (repo / "cost.py").write_text(buggy_cost, encoding="utf-8")
+        (repo / "test_cost.py").write_text(test_cost, encoding="utf-8")
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=str(repo), check=True)
+        subprocess.run(["git", "add", "."], cwd=str(repo), check=True)
+        subprocess.run(
+            ["git", "-c", "user.name=Demo", "-c", "user.email=demo@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "Initial billing fixture"],
+            cwd=str(repo), check=True,
+        )
+        _aw.adopt_repository(repo, workspace=ws)
+        fail_run = subprocess.run([sys.executable, "-m", "unittest", "-v"], cwd=str(repo), capture_output=True, text=True, check=False)
+        _aw.close_session(
+            ws, "ledger",
+            result="Reproduced duplicate invoice bug (119 USD instead of 20 USD; 1/3 tests failing)",
+            evidence="test_cost.py",
+            decision="ARCH-02: Keep first occurrence on duplicate invoice IDs. Preserve original tests.",
+            persist_decision=True,
+            task="Fix duplicates",
+            task_status="In Progress",
+            next_action="Fix cost.py under ARCH-02 and run full unittest suite",
+        )
+        mid_start = start_session(ws, "ledger")
+        (repo / "cost.py").write_text(fixed_cost, encoding="utf-8")
+        _aw.close_session(
+            ws, "ledger",
+            result="Fixed duplicate invoice handling in cost.py; 3/3 tests passed",
+            evidence="cost.py",
+            verify_cmd=f"{sys.executable} -m unittest -v",
+            strict_evidence=True,
+            task="Fix duplicates",
+            task_status="Done",
+            next_action="Implement Export CSV next",
+        )
+        final_start = start_session(ws, "ledger")
+        status_res = workspace_status(ws)
+        return {
+            "ok": bool(status_res["checkOk"] and fail_run.returncode != 0 and final_start["verification"]["commandStatus"] == "passed"),
+            "scenario": "billing",
+            "kept": kept,
+            "workspace": str(ws) if kept else None,
+            "repo": str(repo) if kept else None,
+            "project": "ledger",
+            "goal": final_start["goal"],
+            "decisions": final_start["decisions"],
+            "initialTestExitCode": fail_run.returncode,
+            "midStartPreview": format_start_text(mid_start),
+            "startPreview": format_start_text(final_start),
+            "verification": final_start["verification"],
+            "taskCounts": final_start["taskCounts"],
+            "handoff": final_start["handoff"],
+            "steps": [
+                {"step": "adopt", "detail": "Adopted local Git repo 'ledger' (3 tasks, 3 real unit tests)"},
+                {"step": "reproduce", "detail": f"Initial test run failed as expected (exit={fail_run.returncode}: 119 USD != 20 USD)"},
+                {"step": "close-model-a", "detail": "Saved ARCH-02 decision + HANDOFF.md in Model A"},
+                {"step": "start-model-b", "detail": "Model B restored goal, ARCH-02 constraint & failing task"},
+                {"step": "verify-close", "detail": "Applied 4-line fix to cost.py, passed 3/3 tests via --verify-cmd --strict-evidence"},
+            ],
+            "status": status_res,
+        }
+    finally:
+        if tmp_ctx is not None:
+            tmp_ctx.cleanup()
+
+
+def run_demo(keep_dir=None, scenario="core"):
+    """Run a self-contained offline walkthrough (`core` or real 3-test `billing` scenario)."""
+    if scenario == "billing":
+        return _run_billing_demo(keep_dir=keep_dir)
+    if scenario != "core":
+        raise ValueError(f"Unknown demo scenario: {scenario!r} (choose 'core' or 'billing').")
     from contextlib import redirect_stdout
     import io
 
@@ -1009,6 +1155,20 @@ def run_demo(keep_dir=None):
 
 
 def format_demo_text(data):
+    if data.get("scenario") == "billing":
+        lines = [
+            "AIWA Real-Bug Billing Demo (Git repo + 3 real unittest tests: 119 USD -> 20 USD)",
+            "",
+        ]
+        for idx, st in enumerate(data.get("steps") or [], 1):
+            lines.append(f"{idx}. [{st['step']}] {st['detail']}")
+        lines.append("")
+        lines.append("Final verified state (aiwa start):")
+        for preview_line in (data.get("startPreview") or "").splitlines():
+            lines.append(f"   | {preview_line}")
+        if data.get("kept") and data.get("workspace"):
+            lines.append(f"\nKept demo workspace: {data['workspace']} (repo: {data.get('repo')})")
+        return "\n".join(lines)
     lines = [
         "AIWA 10-Second Offline Demo (Model A -> HANDOFF.md + PROJECT.md -> Model B)",
         "",
