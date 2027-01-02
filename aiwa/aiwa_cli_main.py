@@ -324,13 +324,22 @@ def main(argv=None):
                 task_next_action=args.task_next_action,
                 date_str=args.date,
                 strict_evidence=args.strict_evidence,
+                allow_external_evidence=args.allow_external_evidence,
             )
             if args.json:
                 print(json.dumps(result, indent=2, ensure_ascii=False))
-            elif result["updated"]:
-                print(f"Session closed ({result['project']}): {result['handoffFile']}")
             else:
-                print(f"Session already closed ({result['project']}): {result['handoffFile']}")
+                ev = result["evidenceCheck"]
+                status_tag = f" [evidence: {ev['status']}]"
+                if result["updated"]:
+                    print(f"Session closed ({result['project']}): {result['handoffFile']}{status_tag}")
+                else:
+                    print(f"Session already closed ({result['project']}): {result['handoffFile']}{status_tag}")
+                if ev["status"] == "missing_path":
+                    print(
+                        f"Warning: --evidence path not found ({ev['checked']}); pass --strict-evidence to fail on missing paths.",
+                        file=sys.stderr,
+                    )
         elif args.command == "upgrade":
             result = upgrade_workspace(
                 root,
