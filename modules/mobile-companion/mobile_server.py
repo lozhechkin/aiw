@@ -219,7 +219,7 @@ class WorkspaceMobileBackend:
                     s = line.strip()
                     if not (s.startswith("|") and s.endswith("|")):
                         continue
-                    cells = [c.strip() for c in s.strip("|").split("|")]
+                    cells = [c.replace("\\|", "|").strip() for c in re.split(r"(?<!\\)\|", s.strip("|"))]
                     if len(cells) < 4 or all(set(c) <= {"-", ":", " "} for c in cells):
                         continue
                     if cells[0].lower() in ("task", "id", "#"):
@@ -408,17 +408,18 @@ class WorkspaceMobileBackend:
                 raw = path.read_bytes()[:MAX_PAGE_BYTES].decode("utf-8", errors="replace")
             except OSError:
                 continue
-            # Fail-closed FULL frontmatter sensitivity parsing (never truncated at 1024 bytes; missing/malformed -> skip!)
+            # Fail-closed FULL frontmatter TOP-LEVEL sensitivity parsing (ignore indented nested metadata; duplicate -> fail-closed!)
             fm_match = re.match(r"\A---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|\Z)", raw)
             if not fm_match:
                 continue
-            page_sens = None
+            sens_values: list[str] = []
             for fm_line in fm_match.group(1).splitlines():
-                sm = re.match(r"^\s*sensitivity\s*:\s*(.*?)\s*$", fm_line, flags=re.IGNORECASE)
+                if not fm_line or fm_line[0] in (" ", "\t"):
+                    continue
+                sm = re.match(r"^sensitivity\s*:\s*(.*?)\s*$", fm_line, flags=re.IGNORECASE)
                 if sm:
-                    page_sens = sm.group(1).strip().strip("\"'").lower()
-                    break
-            if page_sens not in ("public", "personal"):
+                    sens_values.append(sm.group(1).strip().strip("\"'").lower())
+            if len(sens_values) != 1 or sens_values[0] not in ("public", "personal"):
                 continue
             # Strip access blocks AND generated Backlinks sections (which could reference restricted titles)
             clean = strip_wiki_access_fields(raw)

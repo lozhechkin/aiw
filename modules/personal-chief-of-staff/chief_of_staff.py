@@ -158,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
     p_br.add_argument("--now")
     p_br.add_argument("--format", choices=("markdown", "json"), default="markdown")
 
-    p_demo = sub.add_parser("demo", help="Run 100% offline end-to-end demo on bundled synthetic fixtures")
+    p_demo = sub.add_parser("demo", help="Run 100%% offline end-to-end demo on bundled synthetic fixtures")
     p_demo.add_argument("--format", choices=("markdown", "json"), default="markdown")
 
     args = parser.parse_args(argv)

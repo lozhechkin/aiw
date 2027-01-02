@@ -6,21 +6,32 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import re
+import tempfile
 from typing import Any
 
 
 ELIGIBLE_VERDICTS = {"verified", "unverified"}
+_PROJECT_SLUG_RE = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", re.ASCII)
 
 
 def _write_text_nofollow(path: Path, content: str) -> None:
     if path.is_symlink():
         raise ValueError(f"Refusing to write symlink: {path}")
-    nofollow = getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | nofollow, 0o644)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
     try:
-        os.write(fd, content.encode("utf-8"))
-    finally:
-        os.close(fd)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 def _insert_task_line(existing: str, task_line: str, *, vid: str = "", title: str = "", verdict: str = "") -> str:
@@ -103,9 +114,16 @@ def apply_to_workspace(
     files_written: list[str] = []
     skipped_duplicates = 0
 
+    projects_base = (workspace_root / "10 Projects").resolve()
     all_projects = sorted(set(by_project_tasks) | set(by_project_handoff))
     for project in all_projects:
-        project_dir = workspace_root / "10 Projects" / project
+        if not _PROJECT_SLUG_RE.match(project):
+            raise ValueError(f"Invalid project slug for workspace write: {project!r}")
+        project_dir = (projects_base / project).resolve()
+        try:
+            project_dir.relative_to(projects_base)
+        except ValueError as exc:
+            raise ValueError(f"Project path escapes 10 Projects boundary: {project!r}") from exc
         tasks_path = project_dir / "TASKS.md"
         handoff_path = project_dir / "HANDOFF.md"
 

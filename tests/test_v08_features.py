@@ -281,7 +281,7 @@ class V08FeaturesTests(unittest.TestCase):
             ):
                 failed = self._run_cli(*bad_args, env=env, check=False)
                 self.assertNotEqual(failed.returncode, 0)
-            self.assertEqual(list((ws / "00 Inbox").iterdir()), [])
+            self.assertEqual([p for p in (ws / "00 Inbox").iterdir() if p.name != ".gitkeep"], [])
 
             # Lock the unselected confidential directory on POSIX to prove scoped report never stats/reads inside it
             lock_secret = os.name == "posix" and hasattr(os, "geteuid") and os.geteuid() != 0

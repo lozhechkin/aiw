@@ -270,7 +270,7 @@ def triage_transcript(
             if not title:
                 continue
             project = str(raw.get("project") or default_project).strip() or default_project
-            level = str(raw.get("autonomy_level", "A")).upper()
+            level = str(raw.get("autonomy_level") or "B").upper()
             if level not in {"A", "B", "C"}:
                 level = "B"
             refs = [str(r) for r in raw.get("file_refs", []) if isinstance(r, str)]

@@ -376,6 +376,12 @@ def setup(root, slug, github=None, destination=None, claude_md=False):
             existing_checkout = True
     if not root.is_symlink() and (not root.exists() or (root.is_dir() and not any(root.iterdir()))):
         init(root, claude_md=claude_md)
+    elif not root.is_symlink() and root.is_dir() and (root / "AGENTS.md").is_file() and not (root / "AGENTS.md").is_symlink():
+        for name in _aw.DIRECTORIES:
+            subdir = root / name
+            if not subdir.exists() and not subdir.is_symlink():
+                subdir.mkdir()
+                write_verified_text(subdir / ".gitkeep", "")
     check(root)
     if claude_md:
         ensure_claude_md(root)

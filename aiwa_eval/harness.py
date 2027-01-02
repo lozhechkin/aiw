@@ -47,14 +47,32 @@ _STRIP_ENV_KEYS = frozenset(
 _STRIP_ENV_RE = re.compile(r"(?:_API_KEY|_SECRET(?:_KEY)?|_ACCESS_TOKEN)$", re.IGNORECASE)
 
 
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "[::1]"})
+
+
+def _is_loopback_ollama_host(raw_host: str) -> bool:
+    val = str(raw_host or "").strip()
+    if not val:
+        return True
+    if "://" not in val:
+        val = f"http://{val}"
+    from urllib.parse import urlparse
+    parsed = urlparse(val)
+    host = (parsed.hostname or "").strip().lower()
+    return host in _LOOPBACK_HOSTS
+
+
 def _sanitized_cli_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
-    """Strip PAYG API keys, billing overrides, and unrelated secrets from child CLI env."""
+    """Strip PAYG API keys, billing overrides, non-loopback OLLAMA_HOST, and unrelated secrets."""
     src = os.environ if base_env is None else base_env
-    return {
-        k: v
-        for k, v in src.items()
-        if k.upper() not in _STRIP_ENV_KEYS and not _STRIP_ENV_RE.search(k)
-    }
+    out: dict[str, str] = {}
+    for k, v in src.items():
+        if k.upper() in _STRIP_ENV_KEYS or _STRIP_ENV_RE.search(k):
+            continue
+        if k.upper() == "OLLAMA_HOST" and not _is_loopback_ollama_host(v):
+            continue
+        out[k] = v
+    return out
 
 ProviderExecFn = Callable[[str, str, int], dict[str, Any]]
 JudgeExecFn = Callable[[str, str, str, str], str]

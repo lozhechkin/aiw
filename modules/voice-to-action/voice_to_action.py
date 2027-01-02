@@ -193,7 +193,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_demo = sub.add_parser("demo", help="Run a 100% offline synthetic demo in a temporary workspace")
+    p_demo = sub.add_parser("demo", help="Run a 100%% offline synthetic demo in a temporary workspace")
     p_demo.add_argument("--format", choices=("markdown", "json"), default="markdown")
     p_demo.set_defaults(func=cmd_demo)
 
