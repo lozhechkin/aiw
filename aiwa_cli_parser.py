@@ -263,6 +263,7 @@ def build_parser(description=None):
     cli.add_argument("--task-evidence", help="evidence override for --task (defaults to --evidence)")
     cli.add_argument("--task-next-action", help="next-action override for --task (defaults to --next-action)")
     cli.add_argument("--date", help="ISO date YYYY-MM-DD")
+    cli.add_argument("--strict-evidence", action="store_true", help="fail if --evidence does not resolve to an existing workspace file or git commit")
     cli.add_argument("--json", action="store_true")
 
     cli = sub.add_parser("upgrade", help="safely upgrade an existing workspace without overwriting user project files")
