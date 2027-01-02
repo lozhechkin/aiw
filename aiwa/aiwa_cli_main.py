@@ -287,7 +287,6 @@ def main(argv=None):
                 evidence=args.evidence,
                 next_action=args.next_action,
                 decision=args.decision,
-                persist_decision=args.persist_decision,
                 blocker=args.blocker,
                 date_str=args.date,
             )

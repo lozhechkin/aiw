@@ -234,7 +234,6 @@ def build_parser(description=None):
     cli.add_argument("--evidence", required=True, help="file path, commit SHA, or check supporting the result")
     cli.add_argument("--next-action", required=True, help="concrete next action for the follow-up chat")
     cli.add_argument("--decision", default="None recorded.", help="decisions recorded for future work")
-    cli.add_argument("--persist-decision", action="store_true", help="also append --decision into PROJECT.md under Decisions and constraints so future sessions recall it")
     cli.add_argument("--blocker", default="None.", help="open questions or blockers")
     cli.add_argument("--date", help="ISO date YYYY-MM-DD")
     cli.add_argument("--json", action="store_true")
