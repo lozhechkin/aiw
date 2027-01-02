@@ -65,6 +65,9 @@ def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
         return {}, text
     meta: dict[str, Any] = {}
     for line in lines[1:end_idx]:
+        # Strictly top-level YAML keys only (ignore indented nested metadata blocks to prevent sensitivity spoofing)
+        if not line or line[0] in (" ", "\t"):
+            continue
         stripped = line.strip()
         if not stripped or stripped.startswith("#") or ":" not in stripped:
             continue
@@ -73,9 +76,17 @@ def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
         val = val.strip()
         if val.startswith("[") and val.endswith("]"):
             inner = val[1:-1].strip()
-            meta[key] = [x.strip().strip("\"'") for x in inner.split(",") if x.strip()] if inner else []
+            parsed: Any = [x.strip().strip("\"'") for x in inner.split(",") if x.strip()] if inner else []
         else:
-            meta[key] = val.strip("\"'")
+            parsed = val.strip("\"'")
+        # Fail-closed on duplicate top-level sensitivity keys: keep the strictest rank
+        if key.lower() == "sensitivity" and "sensitivity" in meta:
+            prev_rank = SENSITIVITY_ORDER.get(str(meta["sensitivity"]).lower(), 99)
+            cur_rank = SENSITIVITY_ORDER.get(str(parsed).lower(), 99)
+            if cur_rank >= prev_rank:
+                meta["sensitivity"] = parsed
+        else:
+            meta[key] = parsed
     body = "\n".join(lines[end_idx + 1 :]).lstrip("\n")
     return meta, body
 
@@ -275,9 +286,23 @@ def build_agent_slice(wiki_root: Path, max_sensitivity: str = "personal") -> str
         if rank is None or rank > max_rank:
             skipped += 1
             continue
-        clean_lines = [
-            line for line in BACKLINKS_BLOCK_RE.sub("", body).splitlines() if not line.lstrip().lower().startswith("access:")
-        ]
+        clean_lines: list[str] = []
+        skip_access_indent: int | None = None
+        for line in BACKLINKS_BLOCK_RE.sub("", body).splitlines():
+            stripped = line.strip()
+            indent = len(line) - len(line.lstrip(" \t"))
+            if skip_access_indent is not None:
+                if stripped == "":
+                    skip_access_indent = None
+                    clean_lines.append(line)
+                    continue
+                if indent > skip_access_indent or stripped.startswith("- "):
+                    continue
+                skip_access_indent = None
+            if stripped.lower().startswith("access:"):
+                skip_access_indent = indent
+                continue
+            clean_lines.append(line)
         included.append((slug, meta, "\n".join(clean_lines).strip()))
 
     out = [

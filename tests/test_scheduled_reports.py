@@ -57,7 +57,7 @@ class ScheduledReportWorkflowTests(unittest.TestCase):
 
             repeat = run_scheduled(workspace, "2026-12-08")
             self.assertEqual(repeat.returncode, 0)
-            self.assertEqual(sorted(p.name for p in (workspace / "00 Inbox").iterdir()), [
+            self.assertEqual(sorted(p.name for p in (workspace / "00 Inbox").iterdir() if p.name != ".gitkeep"), [
                 "status-report-2026-12-08.md",
             ])
             self.assertEqual(
@@ -68,7 +68,7 @@ class ScheduledReportWorkflowTests(unittest.TestCase):
             # 2. Run once for 2026-12-09: verify both dated files and preserved 2026-12-08 report
             second_date = run_scheduled(workspace, "2026-12-09")
             self.assertEqual(second_date.returncode, 0)
-            self.assertEqual(sorted(p.name for p in (workspace / "00 Inbox").iterdir()), [
+            self.assertEqual(sorted(p.name for p in (workspace / "00 Inbox").iterdir() if p.name != ".gitkeep"), [
                 "status-report-2026-12-08.md",
                 "status-report-2026-12-09.md",
             ])

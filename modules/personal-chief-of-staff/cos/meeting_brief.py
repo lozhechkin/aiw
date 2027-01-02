@@ -38,10 +38,15 @@ def _load_safe_wiki_snippets(wiki_dir: Path | None, keywords: set[str]) -> list[
         body = raw
         if fm:
             body = raw[fm.end() :]
+            sens_values: list[str] = []
             for line in fm.group(1).splitlines():
-                sm = re.match(r"^\s*sensitivity\s*:\s*(.*)$", line, flags=re.IGNORECASE)
+                if not line or line[0] in (" ", "\t"):
+                    continue
+                sm = re.match(r"^sensitivity\s*:\s*(.*)$", line, flags=re.IGNORECASE)
                 if sm:
-                    sensitivity = sm.group(1).strip().strip("\"'").lower()
+                    sens_values.append(sm.group(1).strip().strip("\"'").lower())
+            if len(sens_values) == 1:
+                sensitivity = sens_values[0]
         # Strict fail-closed: only explicitly tagged public & personal notes may appear in meeting briefs
         if sensitivity not in ALLOWED_WIKI_TIERS:
             continue

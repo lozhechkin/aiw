@@ -29,7 +29,7 @@ from . import status_cards
 from . import skills_bundle
 from . import workspace_ops
 
-VERSION = "1.3.2"
+VERSION = "1.3.3"
 PROJECT_SCHEMA_VERSION = 1
 CHECKOUTS_SCHEMA_VERSION = 1
 
@@ -167,6 +167,7 @@ def init(root, claude_md=False):
         raise ValueError(f"Workspace root must be empty: {root}")
     for name in DIRECTORIES:
         (root / name).mkdir()
+        write_verified_text(root / name / ".gitkeep", "")
     write_verified_text(root / "AGENTS.md", agent_rules)
     if claude_rules is not None:
         write_verified_text(root / "CLAUDE.md", claude_rules)

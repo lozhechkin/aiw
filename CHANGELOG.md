@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 1.3.3 (2027-01-02)
+
+- **Security hardening (top-level sensitivity & multiline `access:`):** `wiki_tool.py`, `cos/meeting_brief.py`, and `mobile_server.py` now parse strictly zero-indented top-level `sensitivity:` keys (blocking nested metadata spoofing) and strip complete multiline `access:` blocks in agent context slices.
+- **Confidential eval loopback enforcement:** `aiwa_eval/harness.py` strips any non-loopback `OLLAMA_HOST` before invoking local Ollama.
+- **Voice-to-Action boundary hardening:** `vta/writer.py` validates canonical project slugs and `10 Projects/` containment with atomic `tempfile` + `os.replace` writes; `vta/triage.py` defaults missing extractor `autonomy_level` to `B` (fail-closed).
+- **Fixed Python 3.12 `--help` crashes & escaped-pipe tasks:** escaped `100%%` in `chief_of_staff.py`, `voice_to_action.py`, `sub_manager.py`, and `vault_guard.py`; added escaped-pipe `\|` splitting to `cos/gtd.py` and `mobile_server.py`; added `tests/test_security_and_help_regressions.py`.
+- **Git archive portability & self-healing `setup`:** `init` writes `.gitkeep` into all 6 canonical directories so Git commits/archives preserve empty folders; `setup` safely recreates missing canonical directories on restored workspaces without touching existing files.
+- **Interrupted-session staleness detection (`aiwa start`):** `aiwa start` now checks if project files or a linked Git checkout changed after the last `HANDOFF.md` and emits an explicit `WARNING:` (and structured `staleness` field in `--json`).
+
 ## 1.3.2 (2027-01-02)
 
 - **Strict fail-closed sensitivity filtering across all wiki readers:** `mobile_server.py`, `cos/meeting_brief.py`, and `guard/search_stage.py` now parse full YAML frontmatter (no 1024-byte truncation), reject unclassified/missing frontmatter, exclude `raw/` and generated `index.md`, and strip `## Backlinks` in mobile snapshots.

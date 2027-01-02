@@ -148,7 +148,7 @@ def parse_tasks_markdown(path: Path, project_slug: str) -> list[dict[str, Any]]:
     for line_no, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
         if line.startswith("|") and line.endswith("|"):
-            cells = [c.strip() for c in line.strip("|").split("|")]
+            cells = [c.replace("\\|", "|").strip() for c in re.split(r"(?<!\\)\|", line.strip("|"))]
             if len(cells) < 3:
                 continue
             if all(set(c) <= {"-", ":", " "} for c in cells):

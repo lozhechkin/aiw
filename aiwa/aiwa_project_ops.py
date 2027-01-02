@@ -3,6 +3,8 @@
 import datetime
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import tempfile
 
 from . import deploy
@@ -436,6 +438,67 @@ def project_status_index(root, slugs, observed_date=None, stale_days=status_card
     return index_data, status_cards.render_status_index_markdown(index_data)
 
 
+def _detect_session_staleness(project, handoff, checkout_info):
+    warnings = []
+    if not handoff.get("Last verified result"):
+        return {"stale": False, "warnings": warnings}
+    handoff_file = project / "HANDOFF.md"
+    try:
+        handoff_mtime = handoff_file.stat().st_mtime
+    except OSError:
+        return {"stale": False, "warnings": warnings}
+
+    modified_files = []
+    skip_names = {"HANDOFF.md", "project.json", "REPOSITORY"}
+    for entry in sorted(project.rglob("*")):
+        if entry.is_symlink() or not entry.is_file():
+            continue
+        if any(part.startswith(".") for part in entry.relative_to(project).parts):
+            continue
+        if entry.name in skip_names and entry.parent == project:
+            continue
+        try:
+            if entry.stat().st_mtime > handoff_mtime + 1.0:
+                modified_files.append(entry.relative_to(project).as_posix())
+        except OSError:
+            continue
+    if modified_files:
+        preview = ", ".join(modified_files[:3])
+        extra = f" (+{len(modified_files) - 3} more)" if len(modified_files) > 3 else ""
+        warnings.append(
+            f"Project files modified after last HANDOFF.md ({preview}{extra}); "
+            "a prior session may have ended without 'aiwa close' — verify current state before continuing."
+        )
+
+    if checkout_info.get("status") == "verified" and checkout_info.get("path") and shutil.which("git"):
+        checkout_path = checkout_info["path"]
+        try:
+            status_proc = subprocess.run(
+                ["git", "-C", checkout_path, "status", "--porcelain"],
+                capture_output=True, text=True, timeout=3, check=False,
+            )
+            if status_proc.returncode == 0 and status_proc.stdout.strip():
+                warnings.append(
+                    f"Linked Git checkout ({checkout_path}) has uncommitted changes since last HANDOFF.md; "
+                    "verify working tree before trusting the last recorded result."
+                )
+            log_proc = subprocess.run(
+                ["git", "-C", checkout_path, "log", "-1", "--format=%ct"],
+                capture_output=True, text=True, timeout=3, check=False,
+            )
+            if log_proc.returncode == 0 and log_proc.stdout.strip().isdigit():
+                commit_ts = float(log_proc.stdout.strip())
+                if commit_ts > handoff_mtime + 1.0:
+                    warnings.append(
+                        f"Linked Git checkout ({checkout_path}) has commits newer than HANDOFF.md; "
+                        "run 'aiwa close' after checking latest git log."
+                    )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+    return {"stale": bool(warnings), "warnings": warnings}
+
+
 def start_session(root, slug=None):
     target_slug = resolve_target_project(root, slug)
     selected = active_project(root)
@@ -451,6 +514,7 @@ def start_session(root, slug=None):
         checkout_info = {"status": "verified", "path": str(recorded)}
     else:
         checkout_info = {"status": "invalid", "path": str(recorded)}
+    staleness = _detect_session_staleness(project, handoff, checkout_info)
     return {
         "workspace": str(root),
         "project": target_slug,
@@ -458,6 +522,7 @@ def start_session(root, slug=None):
         "goal": _extract_project_goal(project_text),
         "repository": repo_url,
         "checkout": checkout_info,
+        "staleness": staleness,
         "taskCounts": counts,
         "openTasks": [item for item in tasks if item["status"].lower() != "done"],
         "handoff": handoff,
@@ -483,6 +548,8 @@ def format_start_text(data):
     if handoff["Open questions or blockers"]:
         lines.append(f"Blockers: {handoff['Open questions or blockers']}")
     lines.append(f"Next action: {handoff['Next action'] or 'none'}")
+    for warn in data.get("staleness", {}).get("warnings", ()):
+        lines.append(f"WARNING: {warn}")
     counts = data["taskCounts"]
     lines.append(
         f"Tasks: open={counts['open']} in_progress={counts['in_progress']} "

@@ -34,7 +34,7 @@ class WorkspaceTest(unittest.TestCase):
         )
 
     def test_version(self):
-        self.assertEqual(self.call("--version").stdout.strip(), "1.3.2")
+        self.assertEqual(self.call("--version").stdout.strip(), "1.3.3")
 
     def test_setup_can_resume_without_overwriting(self):
         self.root.mkdir()
@@ -90,7 +90,7 @@ class WorkspaceTest(unittest.TestCase):
     def test_refuses_invalid_slug(self):
         self.assertEqual(self.call("init", self.root).returncode, 0)
         self.assertEqual(self.call("new", self.root, "../elsewhere").returncode, 1)
-        self.assertEqual(list((self.root / "10 Projects").iterdir()), [])
+        self.assertEqual([p for p in (self.root / "10 Projects").iterdir() if p.name != ".gitkeep"], [])
 
     def test_github_link_and_clone_with_local_git_transport(self):
         repo = self.temp / "remote"
@@ -154,7 +154,7 @@ class WorkspaceTest(unittest.TestCase):
                 result = self.call("new", self.root, "demo", "--github", url)
                 self.assertEqual(result.returncode, 1)
                 self.assertNotIn(url, result.stderr)
-        self.assertEqual(list((self.root / "10 Projects").iterdir()), [])
+        self.assertEqual([p for p in (self.root / "10 Projects").iterdir() if p.name != ".gitkeep"], [])
 
     def test_check_reports_missing_file_without_writing(self):
         self.assertEqual(self.call("init", self.root).returncode, 0)
@@ -361,14 +361,14 @@ class WorkspaceTest(unittest.TestCase):
         first_rep = self.call("report", self.root, "--write-inbox", "--date", "2026-12-08", "--json")
         self.assertEqual(first_rep.returncode, 0, first_rep.stderr)
         first_data = json.loads(first_rep.stdout)
-        inbox_files = list((self.root / "00 Inbox").iterdir())
+        inbox_files = [p for p in (self.root / "00 Inbox").iterdir() if p.name != ".gitkeep"]
         self.assertEqual(len(inbox_files), 1)
         self.assertTrue(first_data["writtenFiles"][0]["updated"])
 
         second_rep = self.call("report", self.root, "--write-inbox", "--date", "2026-12-08", "--json")
         self.assertEqual(second_rep.returncode, 0, second_rep.stderr)
         second_data = json.loads(second_rep.stdout)
-        self.assertEqual(len(list((self.root / "00 Inbox").iterdir())), 1)
+        self.assertEqual(len([p for p in (self.root / "00 Inbox").iterdir() if p.name != ".gitkeep"]), 1)
         self.assertFalse(second_data["writtenFiles"][0]["updated"])
 
     def test_review_handoff_preserves_prior_handoff_is_idempotent_and_aborts_on_archive_failure(self):

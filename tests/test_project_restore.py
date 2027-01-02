@@ -558,7 +558,7 @@ class ProjectRestoreTests(unittest.TestCase):
                 self.assertFalse(alpha_dir.exists())
                 self.assertTrue(snap.is_dir())
                 self.assertEqual(marker.read_bytes(), b"beta\r\n")
-                self.assertEqual(sorted(p.name for p in (ws / "10 Projects").iterdir()), ["beta"])
+                self.assertEqual(sorted(p.name for p in (ws / "10 Projects").iterdir() if p.name != ".gitkeep"), ["beta"])
                 self.assertEqual(sorted(p.name for p in (ws / "90 Archive" / "alpha").iterdir()), ["project-2026-12-09"])
 
                 # Successful EXDEV restore preserves read-only directory mode and leaves no temp dirs behind.
@@ -573,7 +573,7 @@ class ProjectRestoreTests(unittest.TestCase):
                 self.assertEqual((alpha_dir / "published" / "note.txt").read_bytes(), b"immutable snapshot note")
                 if os.name == "posix":
                     self.assertEqual((alpha_dir / "published").stat().st_mode & 0o777, 0o555)
-                self.assertEqual(sorted(p.name for p in (ws / "10 Projects").iterdir()), ["alpha", "beta"])
+                self.assertEqual(sorted(p.name for p in (ws / "10 Projects").iterdir() if p.name != ".gitkeep"), ["alpha", "beta"])
                 self.assertEqual(list((ws / "90 Archive" / "alpha").iterdir()), [])
             finally:
                 _restore_readonly_dirs(base)

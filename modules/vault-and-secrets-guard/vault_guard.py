@@ -231,7 +231,7 @@ def main(argv: list[str] | None = None) -> int:
     p_vc.add_argument("--strict", action="store_true", help="Exit 1 if any entry is expired or expiring within warn-days")
     p_vc.add_argument("--json", action="store_true", dest="as_json")
 
-    p_demo = sub.add_parser("demo", help="Run 100% offline end-to-end demo on synthetic fixtures")
+    p_demo = sub.add_parser("demo", help="Run 100%% offline end-to-end demo on synthetic fixtures")
     p_demo.add_argument("--json", action="store_true", dest="as_json")
 
     args = parser.parse_args(argv)

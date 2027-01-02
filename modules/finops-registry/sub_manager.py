@@ -281,7 +281,7 @@ def main(argv: list[str] | None = None) -> int:
     p_rec.add_argument("--allow-domain", action="append", required=True)
     p_rec.add_argument("--json", action="store_true", dest="as_json")
 
-    p_demo = sub.add_parser("demo", help="Run 100% offline end-to-end demo on bundled synthetic fixtures")
+    p_demo = sub.add_parser("demo", help="Run 100%% offline end-to-end demo on bundled synthetic fixtures")
     p_demo.add_argument("--format", choices=("markdown", "json"), default="markdown")
 
     args = parser.parse_args(argv)

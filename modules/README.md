@@ -21,7 +21,7 @@ The machine-readable source of truth for all modules, starter presets, user scen
 | **Sync Recipes & Software Factory** | [`modules/sync-and-factory/`](sync-and-factory/README.md) | Multi-device sync recipes (Drive, Syncthing, iCloud, Obsidian + Working Copy) + portable `aiwa-build` skill | Markdown + `SKILL.md` | Running |
 | **Portable Integration Hub (Beta)** | [`modules/integration-hub/`](integration-hub/README.md) | Zero-secret connector catalog (`integrations.yaml`), CLI diagnostics, `AGENTS.md` syncer & read-only MCP stdio server | Pure Python 3.9+ stdlib | Running |
 | **Dynamic Workflows (Beta)** | [`modules/dynamic-workflows/`](dynamic-workflows/README.md) | Multi-provider DAG orchestrator with Shadow Mode default, No-PAYG, `$0` local offload, parallel execution & cross-model critic | Pure Python 3.9+ stdlib + SQLite | Running (opt-in) |
-| **Mobile Companion Bridge (Beta)** | [`modules/mobile-companion/`](mobile-companion/README.md) | Bring-Your-Own-Server Mobile Protocol v1 bridge with `aiwa://pair` QR onboarding, Inbox capture, offline wiki & plugin manifests | Pure Python 3.9+ stdlib | Running |
+| **Mobile Companion Bridge (Beta)** | [`modules/mobile-companion/`](mobile-companion/README.md) | Bring-Your-Own-Server Mobile Protocol v1 bridge with `aiwa://pair` `aiwa://pair` URI onboarding, Inbox capture, offline wiki & plugin manifests | Pure Python 3.9+ stdlib | Running |
 | **Corporate Edition (Beta)** | [`modules/corp-edition/`](corp-edition/README.md) | Individual enterprise mode for internal Corporate LLM Gateways (corp/local/BYOK/ToS-gated personal), MCP class elevation, DLP & Security Sheet | Pure Python 3.9+ stdlib | New (Beta) |
 | **Session Hub & Multi-Backend Chat (Beta)** | [`modules/session-hub/`](session-hub/README.md) | Portable SQLite WAL thread store, backend switcher (Codex, Claude, Gemini, OpenCode, Ollama, SSH), SQLite thread persistence & Markdown export control | Pure Python 3.9+ stdlib + SQLite | Running |
 | **Portable GWS Bridge (Beta)** | [`modules/gws-bridge/`](gws-bridge/README.md) | Provider-independent 3-tier Google Gmail, Calendar & Drive (standalone OAuth) CLI bridge (`standalone-oauth` -> `gog-cli` -> IDE plugin) | Pure Python 3.9+ stdlib | Running |
@@ -41,7 +41,7 @@ See [`docs/ROADMAP-MODULES.md`](../docs/ROADMAP-MODULES.md), [Discussions #105](
 
 ## Module Design Contract (Including Future Community Modules)
 
-Every module under `modules/<name>/` follows five invariants:
+Every module under `modules/<name>/` follows six invariants:
 
 1. **Zero personal data or secrets:** Include only synthetic examples (`*.example.yaml`, `*.example.json`, `wrangler.toml.example`). Real credentials, emails, tokens, and host-specific paths are blocked by CI (`gitleaks` + `tests/test_public_hygiene.py`).
 2. **Self-contained documentation:** Each module ships its own `README.md` with prerequisites, security boundaries, quick start, upgrade, and clean removal steps.

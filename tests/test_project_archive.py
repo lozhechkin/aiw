@@ -101,7 +101,7 @@ class ProjectArchiveTests(unittest.TestCase):
             archived_child = Path(result["destination"]) / "published"
             self.assertEqual(archived_child.stat().st_mode & 0o777, 0o555)
             self.assertEqual((archived_child / "notes.txt").read_bytes(), b"reviewed notes")
-            self.assertEqual(list(project.parent.iterdir()), [])
+            self.assertEqual([p for p in project.parent.iterdir() if p.name != ".gitkeep"], [])
             self.assertEqual(result["remainingProjectCount"], 0)
             archived_child.chmod(0o755)
 
