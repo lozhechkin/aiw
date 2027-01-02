@@ -54,6 +54,7 @@ def build_parser(description=None):
             cli.add_argument("--date", help="ISO date YYYY-MM-DD for the archive filename")
 
     cli = sub.add_parser("doctor", help="diagnose local setup without writing")
+    cli.add_argument("workspace_pos", nargs="?", type=Path, help="optional positional workspace path (equivalent to --root)")
     cli.add_argument("--root", type=Path)
     cli.add_argument("--workspace-parent", type=Path)
     cli.add_argument("--require-git", action="store_true")
@@ -96,6 +97,8 @@ def build_parser(description=None):
     cli.add_argument("--checkout", type=Path, help="clone or verify the Git checkout outside the workspace")
     cli.add_argument("--claude-md", action="store_true", help="also ensure CLAUDE.md exists in the workspace root")
     cli.add_argument("--allow-in-git", action="store_true", help="explicitly allow initializing a new workspace inside an existing Git repository")
+    cli.add_argument("--goal", help="optional initial Goal text to write into PROJECT.md instead of the template placeholder")
+    cli.add_argument("--constraint", dest="constraints", action="append", help="optional durable decision/constraint to add under Decisions and constraints in PROJECT.md (repeatable)")
 
     cli = sub.add_parser("docs-read", help="read a Google Doc and its current revision")
     cli.add_argument("document_id")
@@ -343,7 +346,7 @@ def build_parser(description=None):
     cli.add_argument("slug", nargs="?", help="optional project slug (defaults to ACTIVE_PROJECT or sole project)")
     cli.add_argument("--task", required=True, help="task description (single line)")
     cli.add_argument("--owner", required=True, help="task owner")
-    cli.add_argument("--evidence", required=True, help="expected or recorded evidence of completion")
+    cli.add_argument("--evidence", default=None, help="expected or recorded evidence of completion (optional for non-Done tasks; defaults to 'Pending')")
     cli.add_argument("--next-action", required=True, help="blocker or next action")
     cli.add_argument("--status", default="Open", help="task status (default: Open)")
     cli.add_argument("--json", action="store_true")

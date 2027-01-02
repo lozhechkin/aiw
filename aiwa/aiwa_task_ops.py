@@ -209,8 +209,13 @@ def task_add(root, slug=None, task=None, owner=None, evidence=None, next_action=
         project_slug(slug)
     clean_task = _validate_single_line_text(task, "--task")
     clean_owner = _validate_single_line_text(owner, "--owner")
-    clean_evidence = _validate_single_line_text(evidence, "--evidence")
     clean_status = _validate_single_line_text(status, "--status")
+    if evidence is None:
+        if clean_status.strip().lower() == "done":
+            raise ValueError("Adding a Done task requires --evidence.")
+        clean_evidence = "Pending"
+    else:
+        clean_evidence = _validate_single_line_text(evidence, "--evidence")
     clean_next_action = _validate_single_line_text(next_action, "--next-action")
     if _is_placeholder_task_row(clean_task, clean_owner, clean_evidence, clean_status):
         raise ValueError("Refusing to add the shipped placeholder Example task row.")
