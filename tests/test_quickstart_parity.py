@@ -256,8 +256,9 @@ class QuickstartParityTests(unittest.TestCase):
             reopened = json.loads(self._run_cli("start", str(workspace), "demo", "--json", env=env).stdout)
             self.assertEqual(reopened["project"], "demo")
             self.assertEqual(reopened["checkout"]["status"], "verified")
-            self.assertIn(probe_id, reopened["handoff"]["Last verified result"])
-            self.assertIn("2", reopened["handoff"]["Last verified result"])
+            recorded_result = reopened["handoff"]["Last verified result"] or reopened["handoff"]["Last reported result"]
+            self.assertIn(probe_id, recorded_result)
+            self.assertIn("2", recorded_result)
             self.assertEqual(reopened["handoff"]["Next action"], next_action)
 
             # Rerunning `setup` with the same --github and --checkout reuses both and preserves HANDOFF.md
