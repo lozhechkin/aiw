@@ -99,7 +99,7 @@ Point any AI assistant at your workspace's `AGENTS.md` and project folder. Use `
 
 ## Package install and reference documentation
 
-Run directly via `python3 aiworkspace.py ...` (zero-install mode), or install the `aiwa` CLI inside an isolated environment (`pipx install .` or a `venv` with `python3 -m pip install --no-deps .`). *Note:* current packaging installs flat top-level Python modules; prefer `pipx`/`venv` over global site-packages. For signed release archives built with `release-dist`, verify checksums with `release-verify` (GitHub Release source tags do not yet attach prebuilt tarballs).
+Run directly via `python3 aiworkspace.py ...` (zero-install launcher shim), or install the `aiwa` CLI cleanly via `pipx install .` / `python3 -m pip install --no-deps .` (all internal modules now live inside the `aiwa` package — zero flat top-level module pollution in `site-packages`). For signed release archives built with `release-dist`, verify checksums with `release-verify`.
 
 - [Modules catalog](modules/README.md) · [Machine-readable catalog](catalog/modules.json) · [Module extraction roadmap](docs/ROADMAP-MODULES.md)
 - [CLI reference (49 commands)](docs/CLI-REFERENCE.md) · [Frozen v1 schemas](docs/SCHEMAS-V1.md) · [Signed release distribution](docs/RELEASE-DISTRIBUTION.md)

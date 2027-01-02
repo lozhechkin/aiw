@@ -19,7 +19,7 @@ from typing import BinaryIO, Callable
 import unicodedata
 import zipfile
 
-import deploy
+from . import deploy
 
 MANIFEST_FILENAME = "SHA256SUMS"
 SIGNATURE_FILENAME = "SHA256SUMS.ssig"
@@ -643,7 +643,7 @@ def parse_sha256sums(manifest_bytes: bytes) -> list[tuple[str, str]]:
 
 import sys as _sys
 _sys.modules.setdefault("release_dist", _sys.modules[__name__])
-from release_dist_ops import (  # noqa: E402
+from .release_dist_ops import (  # noqa: E402
     _validate_private_signing_key_bytes,
     _run_ssh_keygen,
     _sign_manifest,

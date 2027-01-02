@@ -11,8 +11,8 @@ except ModuleNotFoundError:  # pragma: no cover - Python < 3.11
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-import aiworkspace
-import markdown_docs
+from aiwa import aiworkspace
+from aiwa import markdown_docs
 
 
 class ModularityAndPackagingTests(unittest.TestCase):

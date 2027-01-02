@@ -24,13 +24,9 @@ SCHEMAS_DOC = REPO_ROOT / "docs" / "SCHEMAS-V1.md"
 
 
 def _parse_py_modules(pyproject_text: str) -> list[str]:
-    match = re.search(r"^\s*py-modules\s*=\s*(\[[^\]]+\])", pyproject_text, flags=re.MULTILINE)
-    if not match:
-        raise AssertionError("Could not parse py-modules from pyproject.toml")
-    modules = ast.literal_eval(match.group(1))
-    if not isinstance(modules, list) or not all(isinstance(m, str) for m in modules):
-        raise AssertionError("Invalid py-modules list in pyproject.toml")
-    return modules
+    if re.search(r"^\s*py-modules\s*=", pyproject_text, flags=re.MULTILINE):
+        raise AssertionError("Flat py-modules must not be present; all modules belong inside the aiwa package")
+    return sorted(p.stem for p in (REPO_ROOT / "aiwa").glob("*.py") if p.stem != "__init__")
 
 
 def _init_git_repo(path: Path) -> str:
@@ -583,10 +579,11 @@ class V1SchemasAndPackagingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             stage = Path(tmp) / "site-packages"
             stage.mkdir()
-            for mod in modules:
-                src = REPO_ROOT / f"{mod}.py"
-                self.assertTrue(src.is_file(), msg=f"Missing packaged module: {src}")
-                shutil.copy2(src, stage / f"{mod}.py")
+            shutil.copytree(
+                REPO_ROOT / "aiwa",
+                stage / "aiwa",
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+            )
             shutil.copytree(REPO_ROOT / "templates", stage / "aiwa_templates")
             shutil.copytree(
                 REPO_ROOT / "aiwa_eval",
@@ -609,7 +606,7 @@ class V1SchemasAndPackagingTests(unittest.TestCase):
                 ["status-card", str(ws), "packaged-demo", "--json"],
             ):
                 proc = subprocess.run(
-                    [sys.executable, "-c", "import aiworkspace, sys; raise SystemExit(aiworkspace.main(sys.argv[1:]))", *argv],
+                    [sys.executable, "-c", "import aiwa, sys; raise SystemExit(aiwa.main(sys.argv[1:]))", *argv],
                     cwd=tmp,
                     env=env,
                     capture_output=True,
@@ -636,8 +633,11 @@ class V1SchemasAndPackagingTests(unittest.TestCase):
             src_copy.mkdir()
             for meta_file in ("pyproject.toml", "README.md", "LICENSE"):
                 shutil.copy2(REPO_ROOT / meta_file, src_copy / meta_file)
-            for mod in modules:
-                shutil.copy2(REPO_ROOT / f"{mod}.py", src_copy / f"{mod}.py")
+            shutil.copytree(
+                REPO_ROOT / "aiwa",
+                src_copy / "aiwa",
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+            )
             shutil.copytree(REPO_ROOT / "templates", src_copy / "templates")
             shutil.copytree(
                 REPO_ROOT / "aiwa_eval",
@@ -670,7 +670,8 @@ class V1SchemasAndPackagingTests(unittest.TestCase):
             with zipfile.ZipFile(wheel_path) as zf:
                 names = set(zf.namelist())
                 for mod in modules:
-                    self.assertIn(f"{mod}.py", names)
+                    self.assertIn(f"aiwa/{mod}.py", names)
+                self.assertIn("aiwa/__init__.py", names)
                 for tpl in (REPO_ROOT / "templates").glob("*.md"):
                     self.assertIn(f"aiwa_templates/{tpl.name}", names)
                 self.assertIn("aiwa_eval/__init__.py", names)
@@ -678,7 +679,7 @@ class V1SchemasAndPackagingTests(unittest.TestCase):
 
                 entry_points = [n for n in names if n.endswith(".dist-info/entry_points.txt")]
                 self.assertEqual(len(entry_points), 1)
-                self.assertIn("aiwa = aiworkspace:main", zf.read(entry_points[0]).decode("utf-8"))
+                self.assertIn("aiwa = aiwa.aiworkspace:main", zf.read(entry_points[0]).decode("utf-8"))
 
                 records = [n for n in names if n.endswith(".dist-info/RECORD")]
                 self.assertEqual(len(records), 1)
@@ -711,7 +712,7 @@ class V1SchemasAndPackagingTests(unittest.TestCase):
                 ["check", str(ws)],
             ):
                 subprocess.run(
-                    [sys.executable, "-c", "import aiworkspace, sys; raise SystemExit(aiworkspace.main(sys.argv[1:]))", *argv],
+                    [sys.executable, "-c", "import aiwa, sys; raise SystemExit(aiwa.main(sys.argv[1:]))", *argv],
                     cwd=run_cwd,
                     env=env,
                     capture_output=True,

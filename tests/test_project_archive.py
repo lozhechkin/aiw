@@ -57,7 +57,7 @@ class ProjectArchiveTests(unittest.TestCase):
             self.assertEqual((ws / "99 System" / "ACTIVE_PROJECT").read_text().strip(), "alpha")
 
     def test_cross_device_failure_restores_original_project_and_active_marker(self):
-        import aiworkspace
+        from aiwa import aiworkspace
         with tempfile.TemporaryDirectory() as tmp:
             ws, state = self._init_workspace_with_project(Path(tmp))
             self._run_cli("select", str(ws), "alpha")
@@ -81,7 +81,7 @@ class ProjectArchiveTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "POSIX directory modes required")
     def test_cross_device_retired_read_only_child_cleanup_preserves_archive_mode(self):
-        import aiworkspace
+        from aiwa import aiworkspace
         with tempfile.TemporaryDirectory() as tmp:
             ws, state = self._init_workspace_with_project(Path(tmp))
             project = ws / "10 Projects" / "alpha"

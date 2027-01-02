@@ -11,13 +11,13 @@ import re
 import sys
 import tempfile
 import unicodedata
-import aiworkspace
-import integrations
-import markdown_docs
-import skills_bundle
+from . import aiworkspace
+from . import integrations
+from . import markdown_docs
+from . import skills_bundle
 
-import skills_mirror as _skills_mirror
-from skills_mirror import (
+from . import skills_mirror as _skills_mirror
+from .skills_mirror import (
     DEFAULT_INDEX_DOC_ID,
     MirrorUpdateInterruptedError,
     OfflineDocumentAdapter,

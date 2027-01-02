@@ -6,8 +6,8 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 
-import skills_bundle as _sb
-from skills_bundle import (
+from . import skills_bundle as _sb
+from .skills_bundle import (
     MAX_STATE_BYTES,
     SHA256_RE,
     STATE_FILENAME,

@@ -18,10 +18,10 @@ import tempfile
 from typing import BinaryIO, Callable
 import unicodedata
 import zipfile
-import deploy
+from . import deploy
 
-import release_dist as _release_dist
-from release_dist import (
+from . import release_dist as _release_dist
+from .release_dist import (
     DEFAULT_NAMESPACE,
     MANIFEST_FILENAME,
     MAX_MANIFEST_BYTES,
@@ -211,7 +211,7 @@ def _release_producer_lock(dist_dir: Path):
         finally:
             os.close(fd)
     else:
-        from aiworkspace import checkout_registry_lock
+        from .aiworkspace import checkout_registry_lock
         directory = dist_dir.resolve()
         with checkout_registry_lock(directory.parent / f".{directory.name}.aiwa-release.state"):
             yield

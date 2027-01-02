@@ -4,10 +4,10 @@ import argparse
 from pathlib import Path
 
 import aiwa_eval
-import release_dist
-import status_cards
-import workspace_ops
-from aiworkspace import VERSION
+from . import release_dist
+from . import status_cards
+from . import workspace_ops
+from .aiworkspace import VERSION
 
 
 CORE_COMMANDS_EPILOG = """Core daily commands (start here — 5 commands cover 90% of daily work):

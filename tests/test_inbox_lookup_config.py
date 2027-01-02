@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import aiworkspace
+from aiwa import aiworkspace
 
 CLI = Path(__file__).resolve().parents[1] / "aiworkspace.py"
 

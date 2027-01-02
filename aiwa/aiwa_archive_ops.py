@@ -10,12 +10,12 @@ import shutil
 import stat
 import tempfile
 
-import deploy
-import markdown_docs
-import status_cards
+from . import deploy
+from . import markdown_docs
+from . import status_cards
 
-import aiworkspace as _aw
-from aiworkspace import (
+from . import aiworkspace as _aw
+from .aiworkspace import (
     PROJECT_FILES,
     _check_no_symlink_ancestors,
     _checkout_key,

@@ -10,11 +10,11 @@ import unittest.mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-import skills_bundle
-import skills_mirror
+from aiwa import skills_bundle
+from aiwa import skills_mirror
 
 AIW_CLI = ROOT / "aiworkspace.py"
-MIRROR_CLI = ROOT / "skills_mirror.py"
+MIRROR_CLI = ROOT / "aiwa" / "skills_mirror.py"
 
 REV_A = "synthetic-rev-a-1111111111111111111111111111111111111111"
 REV_B = "synthetic-rev-b-2222222222222222222222222222222222222222"
@@ -69,11 +69,13 @@ class SkillsMirrorUpdateTests(unittest.TestCase):
         )
 
     def run_mirror(self, *args):
+        env = dict(self.env)
+        env["PYTHONPATH"] = str(ROOT) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
         return subprocess.run(
-            [sys.executable, str(MIRROR_CLI), *map(str, args)],
+            [sys.executable, "-m", "aiwa.skills_mirror", *map(str, args)],
             capture_output=True,
             text=True,
-            env=self.env,
+            env=env,
         )
 
     def _build_ab_bundles(self):
@@ -438,7 +440,8 @@ class SkillsMirrorUpdateTests(unittest.TestCase):
             self.assertEqual(sorted(pool.map(update, ["B", "C"])), [False, True])
         before = adapter.read_document("index")
         # A fresh adapter must recover the old revision after process interruption.
-        script = """import os, sys, skills_mirror as sm
+        script = """import os, sys
+from aiwa import skills_mirror as sm
 from pathlib import Path
 adapter = sm.OfflineDocumentAdapter(Path(sys.argv[1]))
 atomic = sm._atomic_write_utf8

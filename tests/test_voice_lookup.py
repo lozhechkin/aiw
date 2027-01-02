@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import aiworkspace
+from aiwa import aiworkspace
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]

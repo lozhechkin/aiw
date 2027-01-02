@@ -5,11 +5,11 @@ from pathlib import Path
 import shutil
 import subprocess
 
-import deploy
-import workspace_ops
+from . import deploy
+from . import workspace_ops
 
-import aiworkspace as _aw
-from aiworkspace import (
+from . import aiworkspace as _aw
+from .aiworkspace import (
     _validate_workspace,
     active_project,
     check,

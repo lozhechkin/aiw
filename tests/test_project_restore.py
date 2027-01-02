@@ -509,7 +509,7 @@ class ProjectRestoreTests(unittest.TestCase):
             self.assertFalse((ws / "10 Projects" / "alpha").exists())
 
     def test_cross_device_exdev_rollback_and_readonly_mode_preservation(self) -> None:
-        import aiworkspace
+        from aiwa import aiworkspace
 
         def _restore_readonly_dirs(root_dir: Path) -> None:
             if os.name != "posix" or not root_dir.exists():

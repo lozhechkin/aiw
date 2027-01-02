@@ -436,7 +436,7 @@ def pull_request_queue(repository_projects):
 
 import sys as _sys
 _sys.modules.setdefault("integrations", _sys.modules[__name__])
-from integrations_handoff import (  # noqa: E402
+from .integrations_handoff import (  # noqa: E402
     _decode_paginated_json_arrays,
     _gh_api_paginated,
     _result_commit_error,

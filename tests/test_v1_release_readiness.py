@@ -39,7 +39,8 @@ def _build_synthetic_wheel(dist_dir: Path, version: str) -> Path:
 
     entries: list[tuple[str, bytes]] = []
     for mod in py_modules:
-        entries.append((mod, (REPO_ROOT / mod).read_bytes()))
+        entries.append((f"aiwa/{mod}", (REPO_ROOT / "aiwa" / mod).read_bytes()))
+    entries.append(("aiwa/__init__.py", (REPO_ROOT / "aiwa" / "__init__.py").read_bytes()))
     for tmpl in sorted((REPO_ROOT / "templates").glob("*.md")):
         entries.append((f"aiwa_templates/{tmpl.name}", tmpl.read_bytes()))
 

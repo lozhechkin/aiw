@@ -20,8 +20,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-import aiworkspace
-import release_dist
+from aiwa import aiworkspace
+from aiwa import release_dist
 
 
 def _wheel_record_digest(data: bytes) -> str:
@@ -563,6 +563,11 @@ class ReleaseDistributionTests(unittest.TestCase):
                 shutil.copy2(REPO_ROOT / meta_file, src_copy / meta_file)
             for mod_file in REPO_ROOT.glob("*.py"):
                 shutil.copy2(mod_file, src_copy / mod_file.name)
+            shutil.copytree(
+                REPO_ROOT / "aiwa",
+                src_copy / "aiwa",
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+            )
             shutil.copytree(REPO_ROOT / "templates", src_copy / "templates")
             shutil.copytree(
                 REPO_ROOT / "aiwa_eval",
