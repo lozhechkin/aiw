@@ -122,23 +122,6 @@ def record_handoff(
             "updated": False,
         }
 
-    if dry_run:
-        return {
-            "project": target_slug,
-            "date": prior_valid_date if (same_handoff and date_str is None and prior_valid_date is not None) else chosen_date,
-            "dryRun": True,
-            "updated": False,
-            "wouldUpdateTask": updated_tasks_text is not None,
-            "wouldUpdateHandoff": not same_handoff,
-            "taskUpdated": False,
-            "handoffUpdated": False,
-            "evidenceCheck": evidence_check,
-            "task": expected_task_item,
-            "tasksFile": str(tasks_file),
-            "handoffFile": str(handoff_file),
-            "archivedHandoff": None,
-        }
-
     archived_path = None
     has_meaningful_handoff = _has_meaningful_handoff(existing_content, existing_fields)
     if has_meaningful_handoff:
