@@ -87,7 +87,17 @@ def parse_handoff_date(raw_date):
     return cleaned
 
 
-def build_status_card(slug, goal, project_md_text, tasks, task_counts, handoff, repository_url=None, staleness=None):
+def build_status_card(
+    slug,
+    goal,
+    project_md_text,
+    tasks,
+    task_counts,
+    handoff,
+    repository_url=None,
+    staleness=None,
+    checkout_status=None,
+):
     """Build a deterministic, shareable status card with zero machine-local paths."""
     links = extract_project_links(project_md_text, repository_url=repository_url)
     last_updated = parse_handoff_date(handoff.get("Date", ""))
@@ -112,6 +122,18 @@ def build_status_card(slug, goal, project_md_text, tasks, task_counts, handoff, 
     raw_stale = staleness if isinstance(staleness, dict) else {"stale": False, "warnings": []}
     is_stale = bool(raw_stale.get("stale"))
     safe_warnings = [shareable_text(str(w)) for w in (raw_stale.get("warnings") or [])]
+    if checkout_status == "invalid":
+        code_state = "checkout_unavailable"
+        current_verification = "unknown"
+    elif checkout_status == "identity_mismatch":
+        code_state = "identity_mismatch"
+        current_verification = "unknown"
+    elif is_stale:
+        code_state = "changed_since_verification"
+        current_verification = "stale"
+    else:
+        code_state = "current"
+        current_verification = "verified" if verification.get("verified") else "unverified"
     return {
         "project": slug,
         "goal": shareable_text((goal or "").strip()),
@@ -120,8 +142,10 @@ def build_status_card(slug, goal, project_md_text, tasks, task_counts, handoff, 
         "lastVerifiedResult": (shareable_text(verified_raw) or None) if verification.get("verified") else None,
         "lastReportedResult": shareable_text(last_result) or None,
         "verification": verification,
+        "checkoutStatus": checkout_status,
+        "currentVerification": current_verification,
         "staleness": {"stale": is_stale, "warnings": safe_warnings},
-        "codeState": "changed_since_verification" if is_stale else "current",
+        "codeState": code_state,
         "evidence": shareable_text(evidence) or None,
         "blocker": shareable_text(blocker) or None,
         "nextAction": shareable_text(next_action) or None,
@@ -160,7 +184,12 @@ def render_status_card_markdown(card):
     ]
     if (v_status == "failed" or not verification.get("verified")) and card.get("evidence"):
         lines.append(f"- **Evidence:** {card['evidence']}")
-    if (card.get("staleness") or {}).get("stale"):
+    code_state = card.get("codeState")
+    if code_state == "checkout_unavailable":
+        lines.append("- **Current checkout:** Unavailable — reconnect with checkout-rebind and re-verify.")
+    elif code_state == "identity_mismatch":
+        lines.append("- **Current checkout:** Repository identity mismatch — verify before continuing.")
+    elif (card.get("staleness") or {}).get("stale"):
         lines.append("- **Current checkout:** Changed after verification — reverification required.")
     lines.extend([
         f"- **Blocker / open question:** {blocker_label}",
@@ -228,6 +257,7 @@ def build_status_index(cards, observed_date_str, stale_days=DEFAULT_STALE_DAYS, 
         freshness, age_days, reason = evaluate_freshness(card, observed_date_str, stale_days=stale_days)
         counts[freshness] += 1
         code_stale = bool((card.get("staleness") or {}).get("stale"))
+        code_state = card.get("codeState") or ("changed_since_verification" if code_stale else "current")
         entries.append({
             "project": card["project"],
             "cardLink": f"{base}{card['project']}.md",
@@ -235,8 +265,10 @@ def build_status_index(cards, observed_date_str, stale_days=DEFAULT_STALE_DAYS, 
             "freshness": freshness,
             "ageDays": age_days,
             "freshnessReason": reason,
+            "checkoutStatus": card.get("checkoutStatus"),
+            "currentVerification": card.get("currentVerification"),
             "codeStale": code_stale,
-            "codeState": "changed_since_verification" if code_stale else "current",
+            "codeState": code_state,
             "openWorkCount": len(card["openWork"]),
             "blocker": card["blocker"],
             "nextAction": card["nextAction"],
@@ -269,15 +301,18 @@ def render_status_index_markdown(index_data):
         updated = entry["lastProjectUpdate"] or "missing"
         blocker = entry["blocker"] or "None recorded."
         next_step = entry["nextAction"] or "Not recorded."
+        checkout_notice = []
+        if entry.get("codeState") == "checkout_unavailable":
+            checkout_notice = ["- **Current checkout:** Unavailable — reconnect with checkout-rebind and re-verify."]
+        elif entry.get("codeState") == "identity_mismatch":
+            checkout_notice = ["- **Current checkout:** Repository identity mismatch — verify before continuing."]
+        elif entry.get("codeStale"):
+            checkout_notice = ["- **Current checkout:** Changed after verification — reverification required."]
         lines.extend([
             "",
             f"### [{entry['project']}]({entry['cardLink']})",
             f"- **Status freshness:** {entry['freshness']} ({entry['freshnessReason']})",
-            *(
-                ["- **Current checkout:** Changed after verification — reverification required."]
-                if entry.get("codeStale")
-                else []
-            ),
+            *checkout_notice,
             f"- **Last project update:** {updated}",
             f"- **Open work:** {entry['openWorkCount']} active task(s)",
             f"- **Blocker:** {blocker}",

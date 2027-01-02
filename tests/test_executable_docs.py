@@ -50,9 +50,20 @@ class TestExecutableDocs(unittest.TestCase):
                         check=True,
                     )
                 env = dict(os.environ, HOME=str(home), PYTHONDONTWRITEBYTECODE="1", GIT_TERMINAL_PROMPT="0")
+                exec_block = block
+                run_cwd = REPO_ROOT
+                if "https://github.com/lozhechkin/aiw.git" in exec_block:
+                    # Execute the top-level clone+demo block from an EMPTY directory against local REPO_ROOT
+                    # so offline CI tests the literal command structure before the release tag is published.
+                    exec_block = re.sub(
+                        r"git clone\s+--branch\s+v[0-9.]+\s+--depth\s+1\s+https://github\.com/lozhechkin/aiw\.git",
+                        f"git clone --depth 1 file://{REPO_ROOT}",
+                        exec_block,
+                    )
+                    run_cwd = home
                 proc = subprocess.run(
-                    ["bash", "-eu", "-c", block],
-                    cwd=str(REPO_ROOT),
+                    ["bash", "-eu", "-c", exec_block],
+                    cwd=str(run_cwd),
                     env=env,
                     capture_output=True,
                     text=True,

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 1.5.7 (2027-01-02)
+
+Pre-Show-HN reliability & first-run polish release addressing all findings from the `1.5.6` external audit (`from152.py`, `during.py`, `move.py`) and `T-9627`:
+
+- **TOCTOU guard during `--verify-cmd` (`during.py`, P0/P1):** captures Git `HEAD` and tracked working-tree fingerprint before and after running `--verify-cmd`; if source files or `HEAD` change while tests run, marks verification `verification_invalidated` (blocks `--strict-evidence`, prevents auto-`Done`, and records `[failed: cmd exit=invalidated ...]`).
+- **Legacy `1.5.2` → `1.5.7` identity migration (`from152.py`, P0):** `aiwa upgrade` detects valid linked Git checkouts missing `repoRootCommits`, verifies continuity against recorded commits (`lastCloseCheckoutFingerprint` / `HANDOFF.md` `head=`), and migrates `repoRootCommits`, `repoIsShallow`, and `repoAnchorCommit`; unmigrated checkouts report `identity_unverified` instead of `verified`, and mismatches fail closed even before running `upgrade`.
+- **Shallow clone & `git fetch --unshallow` continuity (`move.py`, P1):** `check_checkout_identity` and `checkout-rebind` recognize deepened shallow clones (`compatible_deepened`) and full-to-shallow rebinds sharing a verified commit (`compatible_shallow`) without false `identity_mismatch`.
+- **Unavailable checkout visibility across `start`, `status-card`, and `status-index` (`move.py`, P1):** moved/missing checkouts set `staleness.stale=true`, `codeState="checkout_unavailable"`, `currentVerification="unknown"`, and render explicit `Current checkout: Unavailable — reconnect with checkout-rebind and re-verify.` notices.
+- **`T-9627` edge-case hardening:** `clone_project` validates `check_checkout_identity` before overwriting bindings/`repoRootCommits`; `close --task` falls back to case-insensitive matching to prevent duplicate conflicting rows; `adopt --replace-tasks` with an empty `TODO.md` backs up and writes a clean empty task table matching its JSON report.
+- **Show-HN-ready `README.md`:** runnable-from-empty-dir one-liner featuring `demo --scenario billing`, real output excerpt, `adopt` quickstart, "Why not just `AGENTS.md` + Git?", and explicit verification boundaries up front.
+
 ## 1.5.6 (2027-01-02)
 
 Hardening release closing all 3 bugs caught autonomously by Execution Breaker Round 3 (`aiwa-blind-audit break-cli` v2.2 with Scenario 7):

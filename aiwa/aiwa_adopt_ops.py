@@ -349,6 +349,14 @@ def adopt_repository(
             if roots and existing_cfg.get("repoRootCommits") != roots:
                 existing_cfg["repoRootCommits"] = roots
                 cfg_changed = True
+            shallow = _aw.is_shallow_git_repo(repo_dir)
+            if existing_cfg.get("repoIsShallow") != shallow:
+                existing_cfg["repoIsShallow"] = shallow
+                cfg_changed = True
+            anchor = _aw.get_git_head_sha(repo_dir)
+            if anchor and existing_cfg.get("repoAnchorCommit") != anchor:
+                existing_cfg["repoAnchorCommit"] = anchor
+                cfg_changed = True
         if cfg_changed:
             write_verified_text(
                 config_file,
@@ -389,19 +397,21 @@ def adopt_repository(
                     for item in info["detectedTasks"]
                 ]
                 rendered_tasks = header + "\n".join(rows) + "\n"
-                write_verified_text(tasks_file, rendered_tasks, overwrite=True, newline="")
-                reloaded_text = tasks_file.read_text(encoding="utf-8")
-                malformed = markdown_docs.find_malformed_task_rows(reloaded_text)
-                if malformed:
-                    raise ValueError(f"Task import generated malformed Markdown table row(s): {malformed}")
-                parsed_items, _ = markdown_docs.parse_tasks_text(reloaded_text)
-                expected_pairs = [(item["task"], item["status"]) for item in info["detectedTasks"]]
-                actual_pairs = [(item["task"], item["status"]) for item in parsed_items]
-                if actual_pairs != expected_pairs:
-                    raise ValueError(
-                        f"Task import readback mismatch: expected {len(expected_pairs)} task(s), parsed {len(actual_pairs)}."
-                    )
-                tasks_imported = len(parsed_items)
+            else:
+                rendered_tasks = header
+            write_verified_text(tasks_file, rendered_tasks, overwrite=True, newline="")
+            reloaded_text = tasks_file.read_text(encoding="utf-8")
+            malformed = markdown_docs.find_malformed_task_rows(reloaded_text)
+            if malformed:
+                raise ValueError(f"Task import generated malformed Markdown table row(s): {malformed}")
+            parsed_items, _ = markdown_docs.parse_tasks_text(reloaded_text)
+            expected_pairs = [(item["task"], item["status"]) for item in info["detectedTasks"]]
+            actual_pairs = [(item["task"], item["status"]) for item in parsed_items]
+            if actual_pairs != expected_pairs:
+                raise ValueError(
+                    f"Task import readback mismatch: expected {len(expected_pairs)} task(s), parsed {len(actual_pairs)}."
+                )
+            tasks_imported = len(parsed_items)
         else:
             # Safe merge: preserve ALL existing tasks, custom notes, and extra sections in TASKS.md
             cur_keys = {item["task"].strip().lower() for item in cur_items}
@@ -490,15 +500,14 @@ def rebind_project_checkout(root, slug, new_checkout_path, *, dry_run=False, for
 
     cfg = _aw.read_project_config(project_dir, expected_slug=target_slug) if (project_dir / "project.json").is_file() else {}
     prev_checkout = _aw.lookup_checkout(ws_root, target_slug) or cfg.get("adoptedLocalRepo")
+    prev_path = Path(prev_checkout).expanduser() if prev_checkout else None
+    ref_checkout = prev_path if (prev_path is not None and prev_path.is_dir()) else None
     saved_roots = cfg.get("repoRootCommits") if isinstance(cfg.get("repoRootCommits"), list) else []
-    new_roots = _aw.get_git_root_commits(new_dir)
-    if saved_roots:
-        history_compatible = bool(new_roots and (set(saved_roots) & set(new_roots)))
-    else:
-        history_compatible = True
+    ok_id, reason_id, new_roots = _aw.check_checkout_identity(project_dir, new_dir, reference_checkout=ref_checkout)
+    history_compatible = bool(ok_id)
     if saved_roots and not history_compatible and not force:
         raise ValueError(
-            f"Refusing to rebind '{target_slug}' to {new_dir}: Git history is unrelated to recorded project identity. "
+            f"Refusing to rebind '{target_slug}' to {new_dir}: Git history is unrelated ({reason_id}) to recorded project identity. "
             "Pass --force only if you intentionally want to replace the linked repository history."
         )
     head_proc = subprocess.run(
@@ -515,6 +524,7 @@ def rebind_project_checkout(root, slug, new_checkout_path, *, dry_run=False, for
         "previousCheckout": str(prev_checkout) if prev_checkout else None,
         "newCheckout": str(new_dir),
         "historyCompatible": history_compatible,
+        "identityReason": reason_id,
         "headSha": head_sha,
         "tasksPreserved": True,
         "applied": False,
@@ -528,8 +538,13 @@ def rebind_project_checkout(root, slug, new_checkout_path, *, dry_run=False, for
         updated_cfg = _aw.read_project_config(project_dir, expected_slug=target_slug)
         if not repo_url:
             updated_cfg["adoptedLocalRepo"] = str(new_dir)
-        if new_roots and (not saved_roots or force):
+        new_shallow = _aw.is_shallow_git_repo(new_dir)
+        new_anchor = _aw.get_git_head_sha(new_dir)
+        if new_roots and (not saved_roots or force or reason_id == "compatible_deepened"):
             updated_cfg["repoRootCommits"] = new_roots
+            updated_cfg["repoIsShallow"] = new_shallow
+        if new_anchor:
+            updated_cfg["repoAnchorCommit"] = new_anchor
         write_verified_text(
             config_file,
             format_project_config(target_slug, updated_cfg.get("repository"), inbox=updated_cfg.get("inbox"), existing=updated_cfg),

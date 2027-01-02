@@ -102,9 +102,13 @@ def workspace_summary(root, *, selected_slugs=None):
             if recorded is None:
                 checkout_info = {"status": "unregistered", "path": None}
             elif is_valid_checkout(recorded, repo_url):
-                ok_id, _reason, _roots = _aw.check_checkout_identity(project, recorded)
+                ok_id, reason_id, _roots = _aw.check_checkout_identity(project, recorded)
                 checkout_info = {
-                    "status": "verified" if ok_id else "identity_mismatch",
+                    "status": (
+                        "identity_mismatch"
+                        if not ok_id
+                        else ("identity_unverified" if reason_id == "unrecorded" else "verified")
+                    ),
                     "path": str(recorded),
                 }
             else:
@@ -414,8 +418,15 @@ def project_status_card(root, slug=None):
     if recorded is None:
         checkout_info = {"status": "unregistered", "path": None}
     elif is_valid_checkout(recorded, repo_url):
-        ok_id, _reason, _roots = _aw.check_checkout_identity(project, recorded)
-        checkout_info = {"status": "verified" if ok_id else "identity_mismatch", "path": str(recorded)}
+        ok_id, reason_id, _roots = _aw.check_checkout_identity(project, recorded)
+        checkout_info = {
+            "status": (
+                "identity_mismatch"
+                if not ok_id
+                else ("identity_unverified" if reason_id == "unrecorded" else "verified")
+            ),
+            "path": str(recorded),
+        }
     else:
         checkout_info = {"status": "invalid", "path": str(recorded)}
     staleness = _detect_session_staleness(project, handoff, checkout_info)
@@ -428,6 +439,7 @@ def project_status_card(root, slug=None):
         handoff,
         repository_url=repo_url,
         staleness=staleness,
+        checkout_status=checkout_info.get("status"),
     )
     return card, status_cards.render_status_card_markdown(card)
 
@@ -566,12 +578,57 @@ def compute_checkout_dirty_fingerprint(checkout_path):
         return None
 
 
+def compute_checkout_tracked_fingerprint(checkout_path):
+    """Return a deterministic digest of HEAD + tracked working-tree/index diffs (ignoring untracked test artifacts).
+
+    Used to detect TOCTOU mutations to HEAD or tracked source files during `--verify-cmd` execution.
+    """
+    import hashlib
+    if not shutil.which("git"):
+        return None
+    cp = Path(checkout_path)
+    if not cp.is_dir() or cp.is_symlink():
+        return None
+    try:
+        head_proc = subprocess.run(
+            ["git", "-C", str(cp), "rev-parse", "HEAD"],
+            capture_output=True, text=True, timeout=3, check=False,
+        )
+        head_sha = head_proc.stdout.strip() if head_proc.returncode == 0 else "nohead"
+        st_proc = subprocess.run(
+            ["git", "-C", str(cp), "status", "--porcelain=v1", "-z", "--untracked-files=no"],
+            capture_output=True, timeout=3, check=False,
+        )
+        if st_proc.returncode != 0:
+            return None
+        raw_entries = [item.decode("utf-8", errors="replace") for item in st_proc.stdout.split(b"\x00") if item]
+        if not raw_entries:
+            return f"tracked-clean:{head_sha}"
+        diff_wt = subprocess.run(["git", "-C", str(cp), "diff"], capture_output=True, timeout=5, check=False)
+        diff_idx = subprocess.run(["git", "-C", str(cp), "diff", "--cached"], capture_output=True, timeout=5, check=False)
+        h = hashlib.sha256()
+        h.update((head_sha + "\n").encode("utf-8", errors="replace"))
+        h.update(("\n".join(sorted(raw_entries)) + "\n").encode("utf-8", errors="replace"))
+        h.update(diff_wt.stdout or b"")
+        h.update(b"\x00")
+        h.update(diff_idx.stdout or b"")
+        return f"tracked-dirty:{h.hexdigest()[:24]}"
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
 def _detect_session_staleness(project, handoff, checkout_info):
     warnings = []
-    if checkout_info.get("status") == "identity_mismatch":
+    ch_status = checkout_info.get("status")
+    if ch_status == "identity_mismatch":
         warnings.append(
             f"Linked Git checkout ({checkout_info.get('path')}) has unrelated Git history compared to the recorded project identity; "
             "refuse to trust or overwrite until verified/rebound."
+        )
+    elif ch_status == "invalid":
+        warnings.append(
+            f"Linked Git checkout ({checkout_info.get('path')}) is unavailable or moved; "
+            "reconnect with 'aiwa checkout-rebind' and re-verify before trusting the last recorded result."
         )
     if not (handoff.get("Last verified result") or handoff.get("Last reported result")):
         return {"stale": bool(warnings), "warnings": warnings}
@@ -607,7 +664,7 @@ def _detect_session_staleness(project, handoff, checkout_info):
             "a prior session may have ended without 'aiwa close' — verify current state before continuing."
         )
 
-    if checkout_info.get("status") == "verified" and checkout_info.get("path") and shutil.which("git"):
+    if checkout_info.get("status") in ("verified", "identity_unverified") and checkout_info.get("path") and shutil.which("git"):
         checkout_path = checkout_info["path"]
         saved_fp = None
         config_file = project / "project.json"
@@ -687,8 +744,15 @@ def start_session(root, slug=None):
     if recorded is None:
         checkout_info = {"status": "unregistered", "path": None}
     elif is_valid_checkout(recorded, repo_url):
-        ok_id, _reason, _roots = _aw.check_checkout_identity(project, recorded)
-        checkout_info = {"status": "verified" if ok_id else "identity_mismatch", "path": str(recorded)}
+        ok_id, reason_id, _roots = _aw.check_checkout_identity(project, recorded)
+        checkout_info = {
+            "status": (
+                "identity_mismatch"
+                if not ok_id
+                else ("identity_unverified" if reason_id == "unrecorded" else "verified")
+            ),
+            "path": str(recorded),
+        }
     else:
         checkout_info = {"status": "invalid", "path": str(recorded)}
     staleness = _detect_session_staleness(project, handoff, checkout_info)
@@ -723,6 +787,10 @@ def format_start_text(data):
         lines.append(f"Repository: {data['repository']} (checkout: {data['checkout']['status']})")
     elif data["checkout"]["status"] == "verified" and data["checkout"].get("path"):
         lines.append(f"Checkout: {data['checkout']['path']} (local git, verified)")
+    elif data["checkout"]["status"] == "invalid" and data["checkout"].get("path"):
+        lines.append(f"Checkout: {data['checkout']['path']} (unavailable — reconnect with 'aiwa checkout-rebind')")
+    elif data["checkout"]["status"] in ("identity_mismatch", "identity_unverified") and data["checkout"].get("path"):
+        lines.append(f"Checkout: {data['checkout']['path']} (local git, {data['checkout']['status']})")
     handoff = data["handoff"]
     verification = data.get("verification") or _aw.markdown_docs.summarize_handoff_verification(handoff)
     result_text = (handoff.get("Last verified result") or handoff.get("Last reported result") or "").strip()
