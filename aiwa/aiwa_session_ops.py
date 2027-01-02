@@ -935,19 +935,42 @@ def upgrade_workspace(root, dry_run=False, claude_md=False, update_agents=False,
         project_repository(project)
         deploy.read_deploy_record(project)
 
-        # P1-3: Detect & plan recovery for legacy v1.5.0 glued TASKS.md rows before full check
+        # P1-3 (v1.5.6): Detect & recover missing Markdown task table separator row before full check
         tasks_file = project / "TASKS.md"
         tasks_text = tasks_file.read_text(encoding="utf-8")
         effective_tasks_text = tasks_text
-        malformed = markdown_docs.find_malformed_task_rows(tasks_text)
+        if not markdown_docs.has_valid_or_legacy_task_table(effective_tasks_text):
+            repaired_sep, fixed_sep = markdown_docs.repair_missing_task_table_separator(effective_tasks_text)
+            if not fixed_sep or repaired_sep is None:
+                raise ValueError(
+                    f"Missing valid task table in {tasks_file} (cannot be repaired automatically)."
+                )
+            backup_path, backup_needed = _next_tasks_backup_path(root, project.name, tasks_text, chosen_date)
+            planned.append({
+                "action": "repair-missing-task-separator",
+                "project": project.name,
+                "path": str(tasks_file),
+                "backupPath": str(backup_path),
+                "backupNeeded": backup_needed,
+            })
+            repair_payloads[str(tasks_file)] = (tasks_text, repaired_sep, backup_path, backup_needed)
+            effective_tasks_text = repaired_sep
+
+        # P1-3: Detect & plan recovery for legacy v1.5.0 glued TASKS.md rows before full check
+        malformed = markdown_docs.find_malformed_task_rows(effective_tasks_text)
         if malformed:
-            repaired_text, recovered_rows = markdown_docs.repair_glued_task_rows(tasks_text)
+            repaired_text, recovered_rows = markdown_docs.repair_glued_task_rows(effective_tasks_text)
             if repaired_text is None:
                 details = ", ".join(f"line {ln} ({cols} cols)" for ln, cols in malformed[:3])
                 raise ValueError(
                     f"Malformed task table row(s) in {tasks_file} cannot be repaired automatically: {details}"
                 )
-            backup_path, backup_needed = _next_tasks_backup_path(root, project.name, tasks_text, chosen_date)
+            if str(tasks_file) in repair_payloads:
+                orig_t, _prev_r, backup_path, backup_needed = repair_payloads[str(tasks_file)]
+                repair_payloads[str(tasks_file)] = (orig_t, repaired_text, backup_path, backup_needed)
+            else:
+                backup_path, backup_needed = _next_tasks_backup_path(root, project.name, tasks_text, chosen_date)
+                repair_payloads[str(tasks_file)] = (tasks_text, repaired_text, backup_path, backup_needed)
             planned.append({
                 "action": "repair-malformed-tasks",
                 "project": project.name,
@@ -956,7 +979,6 @@ def upgrade_workspace(root, dry_run=False, claude_md=False, update_agents=False,
                 "backupPath": str(backup_path),
                 "backupNeeded": backup_needed,
             })
-            repair_payloads[str(tasks_file)] = (tasks_text, repaired_text, backup_path, backup_needed)
             effective_tasks_text = repaired_text
 
         # P1-3 (v1.5.5): Detect logical duplicate task rows (e.g. Open + Done after splitting glued v1.5.0 rows)
@@ -1035,7 +1057,7 @@ def upgrade_workspace(root, dry_run=False, claude_md=False, update_agents=False,
     written_tasks_files = set()
     for step in planned:
         action = step["action"]
-        if action in ("repair-malformed-tasks", "dedupe-duplicate-tasks"):
+        if action in ("repair-missing-task-separator", "repair-malformed-tasks", "dedupe-duplicate-tasks"):
             if step["path"] not in written_tasks_files:
                 orig_text, repaired_text, backup_path, need_bak = repair_payloads[step["path"]]
                 with _aw.project_write_lock(root, step["project"]):

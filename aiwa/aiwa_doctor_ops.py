@@ -447,7 +447,14 @@ def setup(root, slug, github=None, destination=None, claude_md=False, allow_in_g
             write_verified_text(proj_file, new_text, overwrite=True)
     if destination is not None:
         if existing_checkout:
+            ok_id, reason_id, _roots = _aw.check_checkout_identity(project, destination)
+            if not ok_id:
+                raise ValueError(
+                    f"Existing checkout at {destination} failed Git identity check ({reason_id}) for project '{slug}'. "
+                    f"Use 'aiwa checkout-rebind {root} {slug} {destination} --force' if replacing the repository intentionally."
+                )
             record_checkout(root, slug, destination)
+            _aw._persist_checkout_root_commits(project, destination)
             print(f"Existing checkout verified: {destination}")
         else:
             clone_project(root, slug, destination)
