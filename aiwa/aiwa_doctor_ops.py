@@ -372,7 +372,9 @@ def setup(root, slug, github=None, destination=None, claude_md=False):
         if destination.exists() or destination.is_symlink():
             require_directory(destination)
             if not is_valid_checkout(destination, github):
-                raise ValueError("Existing checkout must be a Git root with a commit and the expected origin.")
+                raise ValueError(
+                    f"Existing checkout must be a Git root with a commit and origin matching {github} (with or without .git)."
+                )
             existing_checkout = True
     if not root.is_symlink() and (not root.exists() or (root.is_dir() and not any(root.iterdir()))):
         init(root, claude_md=claude_md)

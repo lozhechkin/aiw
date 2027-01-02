@@ -16,6 +16,29 @@ SECRET_INLINE_RE = re.compile(
 )
 
 
+ACCESS_LINE_RE = re.compile(r"^\s*access\s*:", re.IGNORECASE)
+
+
+def _strip_access_blocks(text: str) -> str:
+    """Strip inline and multiline `access:` blocks (even across blank lines)."""
+    out: list[str] = []
+    skip_indent: int | None = None
+    for line in (text or "").splitlines():
+        stripped = line.strip()
+        indent = len(line) - len(line.lstrip(" \t"))
+        if skip_indent is not None:
+            if stripped == "":
+                continue
+            if indent > skip_indent or stripped.startswith("- "):
+                continue
+            skip_indent = None
+        if ACCESS_LINE_RE.match(line):
+            skip_indent = indent
+            continue
+        out.append(line)
+    return "\n".join(out)
+
+
 def _load_safe_wiki_snippets(wiki_dir: Path | None, keywords: set[str]) -> list[dict[str, str]]:
     """Read only public/personal Markdown notes matching keywords (fail-closed on secret/confidential)."""
     if wiki_dir is None or not wiki_dir.is_dir() or wiki_dir.is_symlink():
@@ -50,9 +73,10 @@ def _load_safe_wiki_snippets(wiki_dir: Path | None, keywords: set[str]) -> list[
         # Strict fail-closed: only explicitly tagged public & personal notes may appear in meeting briefs
         if sensitivity not in ALLOWED_WIKI_TIERS:
             continue
-        haystack = (path.stem + " " + body[:500]).lower()
+        sanitized_body = _strip_access_blocks(body)
+        haystack = (path.stem + " " + sanitized_body[:500]).lower()
         if any(k in haystack for k in kw_lower):
-            cleaned_excerpt = SECRET_INLINE_RE.sub("[REDACTED_SECRET]", body.strip())
+            cleaned_excerpt = SECRET_INLINE_RE.sub("[REDACTED_SECRET]", sanitized_body.strip())
             first_line = next((ln.strip("# ").strip() for ln in cleaned_excerpt.splitlines() if ln.strip()), path.stem)
             matches.append({"file": path.relative_to(wiki_dir).as_posix(), "excerpt": first_line[:160]})
             if len(matches) >= 3:

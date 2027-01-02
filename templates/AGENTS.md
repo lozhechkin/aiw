@@ -16,10 +16,10 @@ Follow these commands in the selected project when the owner addresses you direc
 
 | English | Russian | Action |
 | --- | --- | --- |
-| `aiwa-start` | `айва-старт` | Read the project's three files listed above. Report the last verified result and the next task. |
-| `aiwa-note` | `айва-заметка` | Prepare a short note. Once the owner asks to save it, create a new note in `00 Inbox` and verify it by reading it back. |
+| `aiwa-start` | `айва-старт` | When shell access is available, run `aiwa start <workspace> <project>` (or `python3 aiworkspace.py start ...`) so staleness warnings and task counts run deterministically; otherwise read the three project files above and report the last verified result and next task. |
+| `aiwa-note` | `айва-заметка` | Prepare a short note. Once the owner asks to save it, run `aiwa note` (when shell access is available) or create a new note in `00 Inbox` and verify it by reading it back. |
 | `aiwa-handoff` | `айва-передать` | Summarize the last verified result, evidence, and next action for another chat in the project's `HANDOFF.md`. |
-| `aiwa-close` | `айва-закрыть` | Finish the current dialogue, verify the result, update the task record and handoff as needed, and give the owner the paths. |
+| `aiwa-close` | `айва-закрыть` | Finish the current dialogue, verify the result, and run `aiwa close <workspace> <project> --result ... --evidence ... --next-action ...` (when shell access is available) so archival, task updates, and evidence checks run deterministically; without shell write access, give the owner the prepared `HANDOFF.md`/`TASKS.md` text and paths. |
 
 Use the same action once for equivalent spellings. Accept the earlier English prefix `aiw-` and the phonetic spelling `aiva-`. The Russian commands also accept a Latin prefix, as in `aiwa-закрыть`. If the client delivers `/aiw-close` or `/aiwa-close` as chat text, treat the leading slash as optional. The client controls which commands appear in its slash menu.
 
