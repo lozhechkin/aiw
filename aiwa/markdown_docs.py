@@ -60,13 +60,18 @@ def parse_handoff_text(text):
     current = None
     for raw_line in text.splitlines():
         matched_key = None
-        for key in HANDOFF_KEYS:
-            prefix = f"- {key}:"
-            if raw_line.startswith(prefix):
-                matched_key = key
-                fields[key] = raw_line[len(prefix):].strip()
-                current = key
-                break
+        if raw_line.startswith("- Last reported result:"):
+            matched_key = "Last verified result"
+            fields["Last verified result"] = raw_line[len("- Last reported result:"):].strip()
+            current = matched_key
+        else:
+            for key in HANDOFF_KEYS:
+                prefix = f"- {key}:"
+                if raw_line.startswith(prefix):
+                    matched_key = key
+                    fields[key] = raw_line[len(prefix):].strip()
+                    current = key
+                    break
         if matched_key is not None:
             continue
         if current is not None and (raw_line.startswith("  ") or raw_line.startswith("\t")):
@@ -291,6 +296,18 @@ def has_valid_task_table(text):
         len(table) >= 2 and is_task_table_header(table[0]) and is_table_delimiter_row(table[1], 5)
         for table in iter_markdown_tables(text)
     )
+
+
+def find_malformed_task_rows(text):
+    """Return list of (1-based line_no, cell_count) for rows in a TASKS.md task table without 5 cells."""
+    malformed = []
+    for table, start_line, _ in iter_markdown_tables_with_spans(text):
+        if len(table) < 2 or not is_task_table_header(table[0]) or not is_table_delimiter_row(table[1], 5):
+            continue
+        for offset, cells in enumerate(table[2:]):
+            if len(cells) != 5:
+                malformed.append((start_line + 2 + offset + 1, len(cells)))
+    return malformed
 
 
 def parse_tasks_text(text):

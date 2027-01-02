@@ -477,6 +477,67 @@ def _is_ignored_untracked_artifact(rel_path):
     return False
 
 
+def compute_checkout_dirty_fingerprint(checkout_path):
+    """Return a deterministic SHA-256 fingerprint of tracked + non-ignored untracked changes in a Git checkout."""
+    if not checkout_path or not shutil.which("git"):
+        return None
+    cp = Path(checkout_path)
+    if not cp.is_dir():
+        return None
+    try:
+        head_proc = subprocess.run(
+            ["git", "-C", str(cp), "rev-parse", "HEAD"],
+            capture_output=True, text=True, timeout=3, check=False,
+        )
+        status_proc = subprocess.run(
+            ["git", "-C", str(cp), "status", "--porcelain"],
+            capture_output=True, text=True, timeout=3, check=False,
+        )
+        if status_proc.returncode != 0:
+            return None
+        dirty_lines = []
+        untracked_paths = []
+        for line in status_proc.stdout.splitlines():
+            if len(line) < 4:
+                continue
+            code = line[:2]
+            rel = line[3:].strip()
+            if code == "??":
+                if not _is_ignored_untracked_artifact(rel):
+                    dirty_lines.append(line)
+                    untracked_paths.append(rel.strip('"'))
+            else:
+                dirty_lines.append(line)
+        if not dirty_lines:
+            return f"clean:{head_proc.stdout.strip()}"
+        diff_wt = subprocess.run(
+            ["git", "-C", str(cp), "diff"],
+            capture_output=True, timeout=5, check=False,
+        )
+        diff_idx = subprocess.run(
+            ["git", "-C", str(cp), "diff", "--cached"],
+            capture_output=True, timeout=5, check=False,
+        )
+        import hashlib
+        h = hashlib.sha256()
+        h.update((head_proc.stdout.strip() + "\n").encode("utf-8", errors="replace"))
+        h.update(("\n".join(sorted(dirty_lines)) + "\n").encode("utf-8", errors="replace"))
+        h.update(diff_wt.stdout or b"")
+        h.update(b"\x00")
+        h.update(diff_idx.stdout or b"")
+        for rel in sorted(untracked_paths):
+            cand = cp / rel
+            try:
+                if cand.is_file() and not cand.is_symlink():
+                    st = cand.stat()
+                    h.update(f"\x01{rel}:{st.st_size}:{st.st_mtime_ns}".encode("utf-8", errors="replace"))
+            except OSError:
+                continue
+        return f"dirty:{h.hexdigest()[:24]}"
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
 def _detect_session_staleness(project, handoff, checkout_info):
     warnings = []
     if not handoff.get("Last verified result"):
@@ -492,13 +553,17 @@ def _detect_session_staleness(project, handoff, checkout_info):
     for entry in sorted(project.rglob("*")):
         if entry.is_symlink() or not entry.is_file():
             continue
-        if any(part.startswith(".") for part in entry.relative_to(project).parts):
+        rel_entry = entry.relative_to(project)
+        if any(part.startswith(".") for part in rel_entry.parts):
+            continue
+        rel_posix = rel_entry.as_posix()
+        if _is_ignored_untracked_artifact(rel_posix):
             continue
         if entry.name in skip_names and entry.parent == project:
             continue
         try:
             if entry.stat().st_mtime > handoff_mtime + 1.0:
-                modified_files.append(entry.relative_to(project).as_posix())
+                modified_files.append(rel_posix)
         except OSError:
             continue
     if modified_files:
@@ -511,6 +576,13 @@ def _detect_session_staleness(project, handoff, checkout_info):
 
     if checkout_info.get("status") == "verified" and checkout_info.get("path") and shutil.which("git"):
         checkout_path = checkout_info["path"]
+        saved_fp = None
+        config_file = project / "project.json"
+        if config_file.is_file() and not config_file.is_symlink():
+            try:
+                saved_fp = read_project_config(project, expected_slug=project.name).get("lastCloseCheckoutFingerprint")
+            except Exception:
+                saved_fp = None
         try:
             status_proc = subprocess.run(
                 ["git", "-C", checkout_path, "status", "--porcelain"],
@@ -530,15 +602,17 @@ def _detect_session_staleness(project, handoff, checkout_info):
                     else:
                         tracked_dirty.append(rel)
                 if tracked_dirty or untracked_dirty:
-                    parts = []
-                    if tracked_dirty:
-                        parts.append(f"{len(tracked_dirty)} tracked change(s)")
-                    if untracked_dirty:
-                        parts.append(f"{len(untracked_dirty)} untracked file(s)")
-                    warnings.append(
-                        f"Linked Git checkout ({checkout_path}) has uncommitted changes ({', '.join(parts)}) since last HANDOFF.md; "
-                        "verify working tree before trusting the last recorded result."
-                    )
+                    current_fp = compute_checkout_dirty_fingerprint(checkout_path)
+                    if not (saved_fp and current_fp and saved_fp == current_fp):
+                        parts = []
+                        if tracked_dirty:
+                            parts.append(f"{len(tracked_dirty)} tracked change(s)")
+                        if untracked_dirty:
+                            parts.append(f"{len(untracked_dirty)} untracked file(s)")
+                        warnings.append(
+                            f"Linked Git checkout ({checkout_path}) has uncommitted changes ({', '.join(parts)}) since last HANDOFF.md; "
+                            "verify working tree before trusting the last recorded result."
+                        )
             log_proc = subprocess.run(
                 ["git", "-C", checkout_path, "log", "-1", "--format=%ct"],
                 capture_output=True, text=True, timeout=3, check=False,
@@ -600,8 +674,13 @@ def format_start_text(data):
         lines.append(f"Goal: {data['goal'].splitlines()[0]}")
     if data["repository"]:
         lines.append(f"Repository: {data['repository']} (checkout: {data['checkout']['status']})")
+    elif data["checkout"]["status"] == "verified" and data["checkout"].get("path"):
+        lines.append(f"Checkout: {data['checkout']['path']} (local git, verified)")
     handoff = data["handoff"]
-    lines.append(f"Last verified result: {handoff['Last verified result'] or 'pending'}")
+    ev_str = handoff.get("Evidence") or ""
+    result_unverified = ("[unverified:" in ev_str) or ("[failed:" in ev_str)
+    result_label = "Last reported result" if result_unverified else "Last verified result"
+    lines.append(f"{result_label}: {handoff['Last verified result'] or 'pending'}")
     if handoff["Evidence"]:
         lines.append(f"Evidence: {handoff['Evidence']}")
     ho_dec = (handoff.get("Decisions") or "").strip()
