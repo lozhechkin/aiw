@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 1.5.1 (2027-01-02)
+
+- **Multi-task `aiwa adopt` fix & `aiwa check` table validation (P0):** fixed missing newline between imported `TASKS.md` rows in `aiwa adopt`, added mandatory round-trip `parse_tasks_text` verification after import, and upgraded `aiwa check` (`_validate_workspace`) to reject malformed task table rows (`len(cells) != 5`).
+- **Per-project write lock for concurrent sessions (P0):** added cross-platform advisory `project_write_lock` (`fcntl.flock` / `msvcrt.locking`, stored outside the synced workspace) around `close`, `handoff`, `task-add`, `task-update`, and `adopt` so concurrent `aiwa close` processes serialize cleanly with zero silent task or handoff loss.
+- **Local-only Git checkout linking without GitHub origin (P1):** `aiwa adopt` and `lookup_checkout` now link local-only Git repositories (via both checkout registry and `project.json` `adoptedLocalRepo`), enabling `verify_evidence`, `--verify-cmd`, and `aiwa start` without any GitHub remote.
+- **Independent evidence & command verification + honest result label (P1):** under `--strict-evidence`, BOTH evidence verification and `--verify-cmd` (when provided) must pass; `HANDOFF.md` displays file/commit evidence status and command verification status independently (`[unverified: ...] | [verified: cmd exit=0 ...]`); unverified/failed closes write `- Last reported result:` instead of `- Last verified result:` (parsed backwards-compatibly).
+- **Accurate staleness detection (P1):** `aiwa start` ignores cache artifacts (`__pycache__/`, `*.pyc`, `.pytest_cache/`) inside `10 Projects/<slug>/` and saves the checkout working-tree fingerprint at `aiwa close` time (`lastCloseCheckoutFingerprint` in `project.json`) so pre-existing uncommitted changes no longer trigger false warnings while post-close edits still warn immediately.
+
 ## 1.5.0 (2027-01-02)
 
 - **Non-destructive existing-repo adoption (`aiwa adopt`):** `aiwa adopt <repo> [--workspace DIR] [--slug SLUG] [--dry-run] [--json]` detects Git origin, `README.md` goal, `TODO.md` tasks, and repo-local `AGENTS.md` / `CLAUDE.md`, creates an external workspace, imports tasks cleanly without placeholder `Example` rows, links the checkout, and leaves the code repo working tree 100% untouched.

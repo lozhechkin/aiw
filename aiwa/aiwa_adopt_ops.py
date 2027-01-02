@@ -211,20 +211,23 @@ def adopt_repository(
         return plan
 
     github_arg = info["github"]
-    can_link_checkout = bool(github_arg) and is_valid_checkout(repo_dir, github_arg)
+    can_link_github = bool(github_arg) and is_valid_checkout(repo_dir, expected_github=github_arg)
+    can_link_local = bool(info["isGit"]) and not can_link_github and is_valid_checkout(repo_dir, expected_github=None)
+    checkout_linked = can_link_github or can_link_local
     with redirect_stdout(io.StringIO()):
         setup(
             ws_root,
             target_slug,
-            github=github_arg if can_link_checkout else None,
-            destination=repo_dir if can_link_checkout else None,
+            github=github_arg if can_link_github else None,
+            destination=repo_dir if can_link_github else None,
             goal=final_goal,
             constraints=final_constraints or None,
         )
     project_dir = ws_root / "10 Projects" / target_slug
 
-    # If repo is local-only Git (no GitHub origin), store local checkout reference in project.json note cleanly
-    if info["isGit"] and not can_link_checkout:
+    # Link local-only Git checkout (no GitHub origin required) in both checkout registry and project.json
+    if can_link_local:
+        record_checkout(ws_root, target_slug, repo_dir)
         config_file = project_dir / "project.json"
         if config_file.is_file():
             existing_cfg = _aw.read_project_config(project_dir)
@@ -235,7 +238,8 @@ def adopt_repository(
                 overwrite=True,
             )
 
-    # Import TODO.md tasks cleanly, replacing the default shipped Example placeholder row
+    # Import TODO.md tasks cleanly, replacing the default shipped Example placeholder row,
+    # and verify round-trip parsing so no row can silently vanish.
     tasks_imported = 0
     if info["detectedTasks"]:
         tasks_file = project_dir / "TASKS.md"
@@ -254,11 +258,24 @@ def adopt_repository(
             )
             for item in info["detectedTasks"]
         ]
-        write_verified_text(tasks_file, header + "".join(rows), overwrite=True, newline="")
-        tasks_imported = len(rows)
+        rendered_tasks = header + "\n".join(rows) + "\n"
+        with _aw.project_write_lock(ws_root, target_slug):
+            write_verified_text(tasks_file, rendered_tasks, overwrite=True, newline="")
+            reloaded_text = tasks_file.read_text(encoding="utf-8")
+            malformed = markdown_docs.find_malformed_task_rows(reloaded_text)
+            if malformed:
+                raise ValueError(f"Task import generated malformed Markdown table row(s): {malformed}")
+            parsed_items, _ = markdown_docs.parse_tasks_text(reloaded_text)
+            expected_pairs = [(item["task"], item["status"]) for item in info["detectedTasks"]]
+            actual_pairs = [(item["task"], item["status"]) for item in parsed_items]
+            if actual_pairs != expected_pairs:
+                raise ValueError(
+                    f"Task import readback mismatch: expected {len(expected_pairs)} task(s), parsed {len(actual_pairs)}."
+                )
+        tasks_imported = len(parsed_items)
 
     plan["applied"] = True
-    plan["checkoutLinked"] = can_link_checkout
+    plan["checkoutLinked"] = checkout_linked
     plan["tasksImported"] = tasks_imported
     plan["projectDir"] = str(project_dir)
     plan["adoptedAt"] = datetime.date.today().isoformat()

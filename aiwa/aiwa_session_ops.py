@@ -104,29 +104,30 @@ def record_handoff(
         f"- Next action: {clean_next_action}\n\n"
         "Keep earlier handoffs as dated files when they are needed for history.\n"
     )
-    existing_content = handoff_file.read_text(encoding="utf-8")
-    existing_fields = _parse_handoff_text(existing_content)
-    prior_date = existing_fields["Date"]
-    prior_valid_date = status_cards.parse_handoff_date(prior_date)
-    same_handoff = existing_content == content
-    if date_str is None and prior_valid_date is not None:
-        same_handoff = existing_content == content.replace(
-            f"- Date: {chosen_date}\n", f"- Date: {prior_valid_date}\n", 1
-        )
-    if same_handoff:
-        return {
-            "project": target_slug,
-            "date": prior_valid_date if (date_str is None and prior_valid_date is not None) else chosen_date,
-            "handoff": str(handoff_file),
-            "archivedHandoff": None,
-            "updated": False,
-        }
+    with _aw.project_write_lock(root, target_slug):
+        existing_content = handoff_file.read_text(encoding="utf-8")
+        existing_fields = _parse_handoff_text(existing_content)
+        prior_date = existing_fields["Date"]
+        prior_valid_date = status_cards.parse_handoff_date(prior_date)
+        same_handoff = existing_content == content
+        if date_str is None and prior_valid_date is not None:
+            same_handoff = existing_content == content.replace(
+                f"- Date: {chosen_date}\n", f"- Date: {prior_valid_date}\n", 1
+            )
+        if same_handoff:
+            return {
+                "project": target_slug,
+                "date": prior_valid_date if (date_str is None and prior_valid_date is not None) else chosen_date,
+                "handoff": str(handoff_file),
+                "archivedHandoff": None,
+                "updated": False,
+            }
 
-    archived_path = None
-    has_meaningful_handoff = _has_meaningful_handoff(existing_content, existing_fields)
-    if has_meaningful_handoff:
-        archived_path, _ = _write_handoff_archive(root, target_slug, existing_content, existing_fields)
-    write_verified_text(handoff_file, content, overwrite=True)
+        archived_path = None
+        has_meaningful_handoff = _has_meaningful_handoff(existing_content, existing_fields)
+        if has_meaningful_handoff:
+            archived_path, _ = _write_handoff_archive(root, target_slug, existing_content, existing_fields)
+        write_verified_text(handoff_file, content, overwrite=True)
     return {
         "project": target_slug,
         "date": chosen_date,
@@ -613,164 +614,191 @@ def close_session(
                 raise ValueError(
                     f"--strict-evidence failed (verify-cmd exit={command_verification['exitCode']}): {verify_cmd}"
                 )
-    strict_ok = (command_verification is not None and command_verification["ok"]) or evidence_check["verified"] or (
+    evidence_ok = evidence_check["verified"] or (
         allow_external_evidence and evidence_check["status"] == "external_ref"
     )
-    if strict_evidence and not strict_ok:
+    if strict_evidence and not evidence_ok:
         raise ValueError(
             f"--strict-evidence failed ({evidence_check['status']}): {clean_evidence}"
         )
 
-    # Plan TASKS.md mutation before archiving or mutating either file
-    updated_tasks_text = None
-    expected_task_item = None
-    if clean_task is not None:
-        with tasks_file.open(encoding="utf-8", newline="") as handle:
-            existing_tasks_text = handle.read()
-        existing_rows = _iter_task_rows_with_lines(existing_tasks_text)
-        matches = [(line_idx, item) for line_idx, item in existing_rows if item["task"] == clean_task]
-        if len(matches) > 1:
-            raise ValueError(f"Multiple rows match task in TASKS.md: {clean_task}")
-        if matches:
-            line_idx, current = matches[0]
-            expected_task_item = {
-                "task": current["task"],
-                "owner": clean_task_owner if clean_task_owner is not None else current["owner"],
-                "evidence": clean_task_evidence if clean_task_evidence is not None else clean_evidence,
-                "status": clean_task_status if clean_task_status is not None else "Done",
-                "nextAction": clean_task_next if clean_task_next is not None else clean_next_action,
-            }
-            if _is_placeholder_task_row(
-                expected_task_item["task"],
-                expected_task_item["owner"],
-                expected_task_item["evidence"],
-                expected_task_item["status"],
-            ):
-                raise ValueError("Refusing to convert a task into the shipped placeholder Example row.")
-            if expected_task_item != current:
-                lines = existing_tasks_text.splitlines(keepends=True)
-                old_line = existing_tasks_text.splitlines()[line_idx]
-                ending = lines[line_idx][len(old_line):]
-                indent = old_line[:len(old_line) - len(old_line.lstrip(" "))]
-                lines[line_idx] = indent + _format_task_row(
+    with _aw.project_write_lock(root, target_slug):
+        # Plan TASKS.md mutation before archiving or mutating either file
+        updated_tasks_text = None
+        expected_task_item = None
+        if clean_task is not None:
+            with tasks_file.open(encoding="utf-8", newline="") as handle:
+                existing_tasks_text = handle.read()
+            existing_rows = _iter_task_rows_with_lines(existing_tasks_text)
+            matches = [(line_idx, item) for line_idx, item in existing_rows if item["task"] == clean_task]
+            if len(matches) > 1:
+                raise ValueError(f"Multiple rows match task in TASKS.md: {clean_task}")
+            if matches:
+                line_idx, current = matches[0]
+                expected_task_item = {
+                    "task": current["task"],
+                    "owner": clean_task_owner if clean_task_owner is not None else current["owner"],
+                    "evidence": clean_task_evidence if clean_task_evidence is not None else clean_evidence,
+                    "status": clean_task_status if clean_task_status is not None else "Done",
+                    "nextAction": clean_task_next if clean_task_next is not None else clean_next_action,
+                }
+                if _is_placeholder_task_row(
+                    expected_task_item["task"],
+                    expected_task_item["owner"],
+                    expected_task_item["evidence"],
+                    expected_task_item["status"],
+                ):
+                    raise ValueError("Refusing to convert a task into the shipped placeholder Example row.")
+                if expected_task_item != current:
+                    lines = existing_tasks_text.splitlines(keepends=True)
+                    old_line = existing_tasks_text.splitlines()[line_idx]
+                    ending = lines[line_idx][len(old_line):]
+                    indent = old_line[:len(old_line) - len(old_line.lstrip(" "))]
+                    lines[line_idx] = indent + _format_task_row(
+                        expected_task_item["task"],
+                        expected_task_item["owner"],
+                        expected_task_item["evidence"],
+                        expected_task_item["status"],
+                        expected_task_item["nextAction"],
+                    ) + ending
+                    updated_tasks_text = "".join(lines)
+            else:
+                expected_task_item = {
+                    "task": clean_task,
+                    "owner": clean_task_owner if clean_task_owner is not None else "AIWA / Owner",
+                    "evidence": clean_task_evidence if clean_task_evidence is not None else clean_evidence,
+                    "status": clean_task_status if clean_task_status is not None else "Done",
+                    "nextAction": clean_task_next if clean_task_next is not None else clean_next_action,
+                }
+                if _is_placeholder_task_row(
+                    expected_task_item["task"],
+                    expected_task_item["owner"],
+                    expected_task_item["evidence"],
+                    expected_task_item["status"],
+                ):
+                    raise ValueError("Refusing to add the shipped placeholder Example task row.")
+                row_line = _format_task_row(
                     expected_task_item["task"],
                     expected_task_item["owner"],
                     expected_task_item["evidence"],
                     expected_task_item["status"],
                     expected_task_item["nextAction"],
-                ) + ending
-                updated_tasks_text = "".join(lines)
-        else:
-            expected_task_item = {
-                "task": clean_task,
-                "owner": clean_task_owner if clean_task_owner is not None else "AIWA / Owner",
-                "evidence": clean_task_evidence if clean_task_evidence is not None else clean_evidence,
-                "status": clean_task_status if clean_task_status is not None else "Done",
-                "nextAction": clean_task_next if clean_task_next is not None else clean_next_action,
-            }
-            if _is_placeholder_task_row(
-                expected_task_item["task"],
-                expected_task_item["owner"],
-                expected_task_item["evidence"],
-                expected_task_item["status"],
-            ):
-                raise ValueError("Refusing to add the shipped placeholder Example task row.")
-            row_line = _format_task_row(
-                expected_task_item["task"],
-                expected_task_item["owner"],
-                expected_task_item["evidence"],
-                expected_task_item["status"],
-                expected_task_item["nextAction"],
+                )
+                updated_tasks_text = _insert_task_table_row(existing_tasks_text, row_line)
+
+        # Plan HANDOFF.md mutation: always keep file/commit evidence status independent of command verification
+        ev_formatted = format_evidence_line(clean_evidence, evidence_check)
+        if command_verification is not None and command_verification.get("ran"):
+            short_hash = command_verification["outputSha256"][:12]
+            sha_part = f" head={command_verification['headSha']}" if command_verification.get("headSha") else ""
+            cmd_label = (
+                f"[verified: cmd exit=0{sha_part} sha256={short_hash}]"
+                if command_verification["ok"]
+                else f"[failed: cmd exit={command_verification['exitCode']}{sha_part} sha256={short_hash}]"
             )
-            updated_tasks_text = _insert_task_table_row(existing_tasks_text, row_line)
+            formatted_evidence = f"{ev_formatted} | {cmd_label}"
+        else:
+            formatted_evidence = ev_formatted
 
-    # Plan HANDOFF.md mutation
-    if command_verification is not None and command_verification.get("ran"):
-        short_hash = command_verification["outputSha256"][:12]
-        sha_part = f" head={command_verification['headSha']}" if command_verification.get("headSha") else ""
-        cmd_label = (
-            f"[verified: cmd exit=0{sha_part} sha256={short_hash}]"
-            if command_verification["ok"]
-            else f"[failed: cmd exit={command_verification['exitCode']}{sha_part} sha256={short_hash}]"
+        result_is_verified = evidence_check["verified"] and (
+            command_verification is None or bool(command_verification.get("ok"))
         )
-        formatted_evidence = f"{clean_evidence} {cmd_label}"
-    else:
-        formatted_evidence = format_evidence_line(clean_evidence, evidence_check)
-    handoff_content = (
-        "# Latest handoff\n\n"
-        f"- Date: {chosen_date}\n"
-        f"- Last verified result: {clean_result}\n"
-        f"- Evidence: {formatted_evidence}\n"
-        f"- Decisions: {clean_decision}\n"
-        f"- Open questions or blockers: {clean_blocker}\n"
-        f"- Next action: {clean_next_action}\n\n"
-        "Keep earlier handoffs as dated files when they are needed for history.\n"
-    )
-    with handoff_file.open(encoding="utf-8", newline="") as handle:
-        original_handoff = handle.read()
-    existing_handoff = original_handoff.replace("\r\n", "\n").replace("\r", "\n")
-    existing_fields = _parse_handoff_text(existing_handoff)
-    prior_date = existing_fields["Date"]
-    prior_valid_date = status_cards.parse_handoff_date(prior_date)
-    same_handoff = existing_handoff == handoff_content
-    if date_str is None and prior_valid_date is not None:
-        same_handoff = existing_handoff == handoff_content.replace(
-            f"- Date: {chosen_date}\n", f"- Date: {prior_valid_date}\n", 1
+        result_key = "Last verified result" if result_is_verified else "Last reported result"
+        handoff_content = (
+            "# Latest handoff\n\n"
+            f"- Date: {chosen_date}\n"
+            f"- {result_key}: {clean_result}\n"
+            f"- Evidence: {formatted_evidence}\n"
+            f"- Decisions: {clean_decision}\n"
+            f"- Open questions or blockers: {clean_blocker}\n"
+            f"- Next action: {clean_next_action}\n\n"
+            "Keep earlier handoffs as dated files when they are needed for history.\n"
         )
+        with handoff_file.open(encoding="utf-8", newline="") as handle:
+            original_handoff = handle.read()
+        existing_handoff = original_handoff.replace("\r\n", "\n").replace("\r", "\n")
+        existing_fields = _parse_handoff_text(existing_handoff)
+        prior_date = existing_fields["Date"]
+        prior_valid_date = status_cards.parse_handoff_date(prior_date)
+        same_handoff = existing_handoff == handoff_content
+        if date_str is None and prior_valid_date is not None:
+            same_handoff = existing_handoff == handoff_content.replace(
+                f"- Date: {chosen_date}\n", f"- Date: {prior_valid_date}\n", 1
+            )
 
-    project_file = project / "PROJECT.md"
-    require_file(project_file)
-    updated_project_text = None
-    if persist_decision:
-        existing_project_text = project_file.read_text(encoding="utf-8")
-        updated_project_text = _plan_project_decision_update(existing_project_text, chosen_date, clean_decision)
+        project_file = project / "PROJECT.md"
+        require_file(project_file)
+        updated_project_text = None
+        if persist_decision:
+            existing_project_text = project_file.read_text(encoding="utf-8")
+            updated_project_text = _plan_project_decision_update(existing_project_text, chosen_date, clean_decision)
 
-    if dry_run:
-        return {
-            "project": target_slug,
-            "date": prior_valid_date if (same_handoff and date_str is None and prior_valid_date is not None) else chosen_date,
-            "dryRun": True,
-            "updated": False,
-            "wouldUpdateTask": updated_tasks_text is not None,
-            "wouldUpdateHandoff": not same_handoff,
-            "wouldUpdateProject": updated_project_text is not None,
-            "taskUpdated": False,
-            "handoffUpdated": False,
-            "projectUpdated": False,
-            "evidenceCheck": evidence_check,
-            "commandVerification": command_verification,
-            "task": expected_task_item,
-            "tasksFile": str(tasks_file),
-            "handoffFile": str(handoff_file),
-            "projectFile": str(project_file),
-            "archivedHandoff": None,
-        }
+        if dry_run:
+            return {
+                "project": target_slug,
+                "date": prior_valid_date if (same_handoff and date_str is None and prior_valid_date is not None) else chosen_date,
+                "dryRun": True,
+                "updated": False,
+                "wouldUpdateTask": updated_tasks_text is not None,
+                "wouldUpdateHandoff": not same_handoff,
+                "wouldUpdateProject": updated_project_text is not None,
+                "taskUpdated": False,
+                "handoffUpdated": False,
+                "projectUpdated": False,
+                "evidenceCheck": evidence_check,
+                "commandVerification": command_verification,
+                "task": expected_task_item,
+                "tasksFile": str(tasks_file),
+                "handoffFile": str(handoff_file),
+                "projectFile": str(project_file),
+                "archivedHandoff": None,
+            }
 
-    archived_path = None
-    if not same_handoff:
-        has_meaningful_handoff = _has_meaningful_handoff(existing_handoff, existing_fields)
-        if has_meaningful_handoff:
-            archived_path, _ = _write_handoff_archive(root, target_slug, original_handoff, existing_fields, newline="")
+        archived_path = None
+        if not same_handoff:
+            has_meaningful_handoff = _has_meaningful_handoff(existing_handoff, existing_fields)
+            if has_meaningful_handoff:
+                archived_path, _ = _write_handoff_archive(root, target_slug, original_handoff, existing_fields, newline="")
 
-    task_updated = False
-    if updated_tasks_text is not None:
-        write_verified_text(tasks_file, updated_tasks_text, overwrite=True, newline="")
-        reloaded, _ = parse_tasks(tasks_file)
-        if expected_task_item not in reloaded:
-            raise ValueError(f"Task readback verification failed in {tasks_file}")
-        task_updated = True
+        task_updated = False
+        if updated_tasks_text is not None:
+            write_verified_text(tasks_file, updated_tasks_text, overwrite=True, newline="")
+            reloaded, _ = parse_tasks(tasks_file)
+            if expected_task_item not in reloaded:
+                raise ValueError(f"Task readback verification failed in {tasks_file}")
+            task_updated = True
 
-    handoff_updated = False
-    if not same_handoff:
-        write_verified_text(handoff_file, handoff_content, overwrite=True)
-        handoff_updated = True
+        handoff_updated = False
+        if not same_handoff:
+            write_verified_text(handoff_file, handoff_content, overwrite=True)
+            handoff_updated = True
 
-    project_updated = False
-    if updated_project_text is not None:
-        write_verified_text(project_file, updated_project_text, overwrite=True)
-        project_updated = True
+        project_updated = False
+        if updated_project_text is not None:
+            write_verified_text(project_file, updated_project_text, overwrite=True)
+            project_updated = True
 
-    _validate_workspace(root)
+        # Persist current checkout working-tree fingerprint in project.json so `aiwa start`
+        # distinguishes pre-existing uncommitted work from edits made after `aiwa close`.
+        checkout_dir = _resolve_project_checkout(root, target_slug)
+        config_file = project / "project.json"
+        if checkout_dir is not None and config_file.is_file() and not config_file.is_symlink():
+            try:
+                from .aiwa_project_ops import compute_checkout_dirty_fingerprint
+                fp = compute_checkout_dirty_fingerprint(checkout_dir)
+                if fp:
+                    cfg = _aw.read_project_config(project, expected_slug=target_slug)
+                    if cfg.get("lastCloseCheckoutFingerprint") != fp:
+                        cfg["lastCloseCheckoutFingerprint"] = fp
+                        write_verified_text(
+                            config_file,
+                            format_project_config(target_slug, cfg.get("repository"), inbox=cfg.get("inbox"), existing=cfg),
+                            overwrite=True,
+                        )
+            except Exception:
+                pass
+
+        _validate_workspace(root)
     return {
         "project": target_slug,
         "date": prior_valid_date if (same_handoff and date_str is None and prior_valid_date is not None) else chosen_date,

@@ -29,7 +29,7 @@ from . import status_cards
 from . import skills_bundle
 from . import workspace_ops
 
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 PROJECT_SCHEMA_VERSION = 1
 CHECKOUTS_SCHEMA_VERSION = 1
 
@@ -365,6 +365,41 @@ def checkout_registry_lock(path):
         yield
 
 
+@contextmanager
+def project_write_lock(root, slug):
+    """Cross-platform per-project exclusive advisory lock stored outside the synced workspace."""
+    resolved_root = Path(root).resolve()
+    key = hashlib.sha256(f"{resolved_root.as_posix()}::{slug}".encode("utf-8")).hexdigest()[:24]
+    uid = str(os.getuid()) if hasattr(os, "getuid") else "user"
+    lock_dir = Path(tempfile.gettempdir()) / f"aiwa-locks-{uid}"
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    if os.name != "nt":
+        try:
+            os.chmod(lock_dir, 0o700)
+        except OSError:
+            pass
+    lock_path = lock_dir / f"proj-{key}.lock"
+    if lock_path.is_symlink():
+        raise ValueError(f"Invalid project lock path: {lock_path}")
+    with lock_path.open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+
+
 def _check_no_symlink_ancestors(path, message="Selected path must not pass through a symlink."):
     candidate = Path(path)
     raw = candidate if candidate.is_absolute() else (Path.cwd() / candidate)
@@ -432,7 +467,23 @@ def record_checkout(root, slug, destination):
 def lookup_checkout(root, slug):
     entries = _read_checkout_registry(strict=False)
     raw = entries.get(_checkout_key(root, slug))
-    return Path(raw) if raw else None
+    if raw:
+        return Path(raw)
+    # Fallback: local-only Git checkout recorded in project.json by `aiwa adopt`
+    project_dir = Path(root) / "10 Projects" / slug
+    config_file = project_dir / "project.json"
+    if config_file.is_file() and not config_file.is_symlink():
+        try:
+            cfg = read_project_config(project_dir, expected_slug=slug)
+            local_repo = cfg.get("adoptedLocalRepo")
+            if isinstance(local_repo, str) and local_repo.strip():
+                cand = Path(local_repo).expanduser()
+                if cand.is_dir() and not cand.is_symlink():
+                    if not cand.resolve().is_relative_to(Path(root).resolve()):
+                        return cand.resolve()
+        except Exception:
+            pass
+    return None
 
 
 def remove_checkout(root, slug):
@@ -535,6 +586,13 @@ def _validate_workspace(root):
     for project in iter_project_dirs(root):
         for name in PROJECT_FILES:
             require_file(project / name)
+        tasks_text = (project / "TASKS.md").read_text(encoding="utf-8")
+        malformed = markdown_docs.find_malformed_task_rows(tasks_text)
+        if malformed:
+            details = ", ".join(f"line {ln} ({cols} cols)" for ln, cols in malformed[:3])
+            raise ValueError(
+                f"Malformed task table row(s) in {project / 'TASKS.md'} (expected 5 columns): {details}"
+            )
         project_repository(project)
         deploy.read_deploy_record(project)
         count += 1

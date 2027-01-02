@@ -232,33 +232,34 @@ def task_add(root, slug=None, task=None, owner=None, evidence=None, next_action=
         "status": clean_status,
         "nextAction": clean_next_action,
     }
-    with tasks_file.open(encoding="utf-8", newline="") as handle:
-        existing_text = handle.read()
-    if not markdown_docs.has_valid_task_table(existing_text):
-        raise ValueError("TASKS.md does not contain a valid task table.")
-    existing_rows = _iter_task_rows_with_lines(existing_text)
-    matches = [item for _, item in existing_rows if item["task"] == clean_task]
-    if len(matches) > 1:
-        raise ValueError(f"Duplicate task rows already exist in TASKS.md for task: {clean_task}")
-    if len(matches) == 1:
-        if matches[0] == expected:
-            return {
-                "project": target_slug,
-                "tasksFile": str(tasks_file),
-                "updated": False,
-                "item": expected,
-            }
-        raise ValueError(
-            f"Task already exists in TASKS.md with different fields: {clean_task}. "
-            "Use task-update to modify it."
-        )
+    with _aw.project_write_lock(root, target_slug):
+        with tasks_file.open(encoding="utf-8", newline="") as handle:
+            existing_text = handle.read()
+        if not markdown_docs.has_valid_task_table(existing_text):
+            raise ValueError("TASKS.md does not contain a valid task table.")
+        existing_rows = _iter_task_rows_with_lines(existing_text)
+        matches = [item for _, item in existing_rows if item["task"] == clean_task]
+        if len(matches) > 1:
+            raise ValueError(f"Duplicate task rows already exist in TASKS.md for task: {clean_task}")
+        if len(matches) == 1:
+            if matches[0] == expected:
+                return {
+                    "project": target_slug,
+                    "tasksFile": str(tasks_file),
+                    "updated": False,
+                    "item": expected,
+                }
+            raise ValueError(
+                f"Task already exists in TASKS.md with different fields: {clean_task}. "
+                "Use task-update to modify it."
+            )
 
-    row_line = _format_task_row(clean_task, clean_owner, clean_evidence, clean_status, clean_next_action)
-    updated_text = _insert_task_table_row(existing_text, row_line)
-    write_verified_text(tasks_file, updated_text, overwrite=True, newline="")
-    reloaded, _ = parse_tasks(tasks_file)
-    if expected not in reloaded:
-        raise ValueError(f"Task readback verification failed in {tasks_file}")
+        row_line = _format_task_row(clean_task, clean_owner, clean_evidence, clean_status, clean_next_action)
+        updated_text = _insert_task_table_row(existing_text, row_line)
+        write_verified_text(tasks_file, updated_text, overwrite=True, newline="")
+        reloaded, _ = parse_tasks(tasks_file)
+        if expected not in reloaded:
+            raise ValueError(f"Task readback verification failed in {tasks_file}")
     return {
         "project": target_slug,
         "tasksFile": str(tasks_file),
@@ -283,54 +284,55 @@ def task_update(root, slug=None, task=None, status=None, owner=None, evidence=No
     tasks_file = project / "TASKS.md"
     require_file(tasks_file)
 
-    with tasks_file.open(encoding="utf-8", newline="") as handle:
-        existing_text = handle.read()
-    if not markdown_docs.has_valid_task_table(existing_text):
-        raise ValueError("TASKS.md does not contain a valid task table.")
-    existing_rows = _iter_task_rows_with_lines(existing_text)
-    matches = [(line_idx, item) for line_idx, item in existing_rows if item["task"] == clean_task]
-    if not matches:
-        raise ValueError(f"Task not found in TASKS.md: {clean_task}")
-    if len(matches) > 1:
-        raise ValueError(f"Multiple rows match task in TASKS.md: {clean_task}")
+    with _aw.project_write_lock(root, target_slug):
+        with tasks_file.open(encoding="utf-8", newline="") as handle:
+            existing_text = handle.read()
+        if not markdown_docs.has_valid_task_table(existing_text):
+            raise ValueError("TASKS.md does not contain a valid task table.")
+        existing_rows = _iter_task_rows_with_lines(existing_text)
+        matches = [(line_idx, item) for line_idx, item in existing_rows if item["task"] == clean_task]
+        if not matches:
+            raise ValueError(f"Task not found in TASKS.md: {clean_task}")
+        if len(matches) > 1:
+            raise ValueError(f"Multiple rows match task in TASKS.md: {clean_task}")
 
-    line_idx, current = matches[0]
-    updated_item = {
-        "task": current["task"],
-        "owner": new_owner if new_owner is not None else current["owner"],
-        "evidence": new_evidence if new_evidence is not None else current["evidence"],
-        "status": new_status if new_status is not None else current["status"],
-        "nextAction": new_next_action if new_next_action is not None else current["nextAction"],
-    }
-    if _is_placeholder_task_row(
-        updated_item["task"], updated_item["owner"], updated_item["evidence"], updated_item["status"]
-    ):
-        raise ValueError("Refusing to convert a task into the shipped placeholder Example row.")
-    if updated_item == current:
-        return {
-            "project": target_slug,
-            "tasksFile": str(tasks_file),
-            "updated": False,
-            "item": updated_item,
+        line_idx, current = matches[0]
+        updated_item = {
+            "task": current["task"],
+            "owner": new_owner if new_owner is not None else current["owner"],
+            "evidence": new_evidence if new_evidence is not None else current["evidence"],
+            "status": new_status if new_status is not None else current["status"],
+            "nextAction": new_next_action if new_next_action is not None else current["nextAction"],
         }
+        if _is_placeholder_task_row(
+            updated_item["task"], updated_item["owner"], updated_item["evidence"], updated_item["status"]
+        ):
+            raise ValueError("Refusing to convert a task into the shipped placeholder Example row.")
+        if updated_item == current:
+            return {
+                "project": target_slug,
+                "tasksFile": str(tasks_file),
+                "updated": False,
+                "item": updated_item,
+            }
 
-    lines = existing_text.splitlines(keepends=True)
-    old_line = existing_text.splitlines()[line_idx]
-    ending = lines[line_idx][len(old_line):]
-    indent = old_line[:len(old_line) - len(old_line.lstrip(" "))]
-    lines[line_idx] = indent + _format_task_row(
-        updated_item["task"],
-        updated_item["owner"],
-        updated_item["evidence"],
-        updated_item["status"],
-        updated_item["nextAction"],
-    )
-    lines[line_idx] += ending
-    updated_text = "".join(lines)
-    write_verified_text(tasks_file, updated_text, overwrite=True, newline="")
-    reloaded, _ = parse_tasks(tasks_file)
-    if updated_item not in reloaded:
-        raise ValueError(f"Task readback verification failed in {tasks_file}")
+        lines = existing_text.splitlines(keepends=True)
+        old_line = existing_text.splitlines()[line_idx]
+        ending = lines[line_idx][len(old_line):]
+        indent = old_line[:len(old_line) - len(old_line.lstrip(" "))]
+        lines[line_idx] = indent + _format_task_row(
+            updated_item["task"],
+            updated_item["owner"],
+            updated_item["evidence"],
+            updated_item["status"],
+            updated_item["nextAction"],
+        )
+        lines[line_idx] += ending
+        updated_text = "".join(lines)
+        write_verified_text(tasks_file, updated_text, overwrite=True, newline="")
+        reloaded, _ = parse_tasks(tasks_file)
+        if updated_item not in reloaded:
+            raise ValueError(f"Task readback verification failed in {tasks_file}")
     return {
         "project": target_slug,
         "tasksFile": str(tasks_file),
