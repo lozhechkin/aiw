@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.4.0 (2027-01-02)
+
+- **First-class durable decisions (`--persist-decision`):** `aiwa close --persist-decision` idempotently records dated decisions under `## Decisions and constraints` in `PROJECT.md`; `aiwa start` surfaces both the latest handoff `Decisions:` and all active `PROJECT.md` constraints across unlimited subsequent sessions (even when later sessions close without `--decision`), and `aiwa handoff-log` displays recorded decisions in default text output.
+- **Existing Git repository safety guard (`aiwa setup`):** refuses initializing a new workspace inside an existing `.git` code repository unless `--allow-in-git` is explicitly passed, preventing accidental untracked workspace folders inside code repos.
+- **Smart `aiwa start` dirty-tree signal:** distinguishes tracked source modifications from untracked generated cache artifacts (`__pycache__/`, `.pytest_cache/`, `*.pyc`, `node_modules/`, `.DS_Store`) so running tests no longer triggers false-alarm staleness warnings.
+- **Structured `--json` errors & richer `aiwa demo`:** CLI errors under `--json` (including `--strict-evidence` failures) return structured `{"ok": false, "error": "..."}` JSON; `aiwa demo` populates a realistic Goal, persists `ARCH-01`, and prints the actual `aiwa start` briefing picked up by Model B.
+
 ## 1.3.4 (2027-01-02)
 
 - **Blank-line multiline `access:` & meeting brief hardening:** `wiki_tool.py`, `mobile_server.py`, and `cos/meeting_brief.py` now strip inline and multiline `access:` blocks even across internal blank lines, and `meeting_brief.py` sanitizes `access:` before keyword matching and excerpt extraction.

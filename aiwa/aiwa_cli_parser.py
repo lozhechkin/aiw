@@ -95,6 +95,7 @@ def build_parser(description=None):
     cli.add_argument("--github")
     cli.add_argument("--checkout", type=Path, help="clone or verify the Git checkout outside the workspace")
     cli.add_argument("--claude-md", action="store_true", help="also ensure CLAUDE.md exists in the workspace root")
+    cli.add_argument("--allow-in-git", action="store_true", help="explicitly allow initializing a new workspace inside an existing Git repository")
 
     cli = sub.add_parser("docs-read", help="read a Google Doc and its current revision")
     cli.add_argument("document_id")
@@ -259,6 +260,7 @@ def build_parser(description=None):
     cli.add_argument("--evidence", required=True, help="file path, commit SHA, or check supporting the result")
     cli.add_argument("--next-action", required=True, help="concrete next action for the follow-up chat")
     cli.add_argument("--decision", default="None recorded.", help="decisions recorded for future work")
+    cli.add_argument("--persist-decision", action="store_true", help="also append --decision into PROJECT.md under Decisions and constraints so future sessions recall it")
     cli.add_argument("--blocker", default="None.", help="open questions or blockers")
     cli.add_argument("--task", help="optional task name to update or add in TASKS.md")
     cli.add_argument("--task-status", help="status for --task (default: Done)")

@@ -438,6 +438,45 @@ def project_status_index(root, slugs, observed_date=None, stale_days=status_card
     return index_data, status_cards.render_status_index_markdown(index_data)
 
 
+_IGNORED_UNTRACKED_PARTS = frozenset({
+    "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".venv", "venv", "node_modules", ".DS_Store",
+})
+_IGNORED_UNTRACKED_SUFFIXES = (".pyc", ".pyo", ".pyd")
+_PROJECT_DECISION_PLACEHOLDER = "Record decisions that affect future work, with a date and source where available."
+_EMPTY_DECISION_VALUES = frozenset({"", "none", "none.", "none recorded", "none recorded."})
+
+
+def _extract_project_decisions(project_text):
+    """Extract durable decisions/constraints recorded under `## Decisions and constraints` in PROJECT.md."""
+    lines = project_text.replace("\r\n", "\n").replace("\r", "\n").splitlines()
+    heading_re = re.compile(r"^##\s+Decisions and constraints\s*$", re.IGNORECASE)
+    idx = next((i for i, ln in enumerate(lines) if heading_re.match(ln.strip())), None)
+    if idx is None:
+        return []
+    out = []
+    for ln in lines[idx + 1 :]:
+        if ln.lstrip().startswith("## "):
+            break
+        stripped = ln.strip()
+        if not stripped or stripped == _PROJECT_DECISION_PLACEHOLDER:
+            continue
+        if stripped.startswith(("- ", "* ")):
+            item = stripped[2:].strip()
+            if item and item.lower() not in _EMPTY_DECISION_VALUES:
+                out.append(item)
+    return out
+
+
+def _is_ignored_untracked_artifact(rel_path):
+    clean = rel_path.strip().strip('"').rstrip("/")
+    parts = Path(clean).parts
+    if any(part in _IGNORED_UNTRACKED_PARTS for part in parts):
+        return True
+    if clean.lower().endswith(_IGNORED_UNTRACKED_SUFFIXES):
+        return True
+    return False
+
+
 def _detect_session_staleness(project, handoff, checkout_info):
     warnings = []
     if not handoff.get("Last verified result"):
@@ -478,10 +517,28 @@ def _detect_session_staleness(project, handoff, checkout_info):
                 capture_output=True, text=True, timeout=3, check=False,
             )
             if status_proc.returncode == 0 and status_proc.stdout.strip():
-                warnings.append(
-                    f"Linked Git checkout ({checkout_path}) has uncommitted changes since last HANDOFF.md; "
-                    "verify working tree before trusting the last recorded result."
-                )
+                tracked_dirty = []
+                untracked_dirty = []
+                for line in status_proc.stdout.splitlines():
+                    if len(line) < 4:
+                        continue
+                    code = line[:2]
+                    rel = line[3:].strip()
+                    if code == "??":
+                        if not _is_ignored_untracked_artifact(rel):
+                            untracked_dirty.append(rel)
+                    else:
+                        tracked_dirty.append(rel)
+                if tracked_dirty or untracked_dirty:
+                    parts = []
+                    if tracked_dirty:
+                        parts.append(f"{len(tracked_dirty)} tracked change(s)")
+                    if untracked_dirty:
+                        parts.append(f"{len(untracked_dirty)} untracked file(s)")
+                    warnings.append(
+                        f"Linked Git checkout ({checkout_path}) has uncommitted changes ({', '.join(parts)}) since last HANDOFF.md; "
+                        "verify working tree before trusting the last recorded result."
+                    )
             log_proc = subprocess.run(
                 ["git", "-C", checkout_path, "log", "-1", "--format=%ct"],
                 capture_output=True, text=True, timeout=3, check=False,
@@ -506,6 +563,7 @@ def start_session(root, slug=None):
     project_text = (project / "PROJECT.md").read_text(encoding="utf-8")
     tasks, counts = parse_tasks(project / "TASKS.md")
     handoff = parse_handoff(project / "HANDOFF.md")
+    decisions = _extract_project_decisions(project_text)
     repo_url = project_repository(project)
     recorded = lookup_checkout(root, target_slug)
     if recorded is None:
@@ -520,6 +578,7 @@ def start_session(root, slug=None):
         "project": target_slug,
         "active": target_slug == selected,
         "goal": _extract_project_goal(project_text),
+        "decisions": decisions,
         "repository": repo_url,
         "checkout": checkout_info,
         "staleness": staleness,
@@ -545,6 +604,11 @@ def format_start_text(data):
     lines.append(f"Last verified result: {handoff['Last verified result'] or 'pending'}")
     if handoff["Evidence"]:
         lines.append(f"Evidence: {handoff['Evidence']}")
+    ho_dec = (handoff.get("Decisions") or "").strip()
+    if ho_dec and ho_dec.lower() not in _EMPTY_DECISION_VALUES:
+        lines.append(f"Decisions: {ho_dec}")
+    for constraint in data.get("decisions", ()):
+        lines.append(f"Active constraint: {constraint}")
     if handoff["Open questions or blockers"]:
         lines.append(f"Blockers: {handoff['Open questions or blockers']}")
     lines.append(f"Next action: {handoff['Next action'] or 'none'}")
@@ -780,6 +844,13 @@ def run_demo(keep_dir=None):
         with redirect_stdout(io.StringIO()):
             setup(ws, "demo")
             select_project(ws, "demo")
+        # Replace default template Goal placeholder with a realistic demo goal
+        proj_file = ws / "10 Projects" / "demo" / "PROJECT.md"
+        proj_text = proj_file.read_text(encoding="utf-8").replace(
+            "Describe the outcome this project exists to deliver.",
+            "Cross-model API spec & subscription ledger verification.",
+        )
+        write_verified_text(proj_file, proj_text, overwrite=True)
         task_res = _aw.task_add(
             ws,
             "demo",
@@ -802,7 +873,8 @@ def run_demo(keep_dir=None):
             result="API spec drafted and checked in Model A",
             evidence="10 Projects/demo/TASKS.md",
             next_action="Implement tests in Model B (Claude, Codex, Gemini, or local Ollama)",
-            decision="Plain Markdown handoffs without vendor lock-in.",
+            decision="ARCH-01: Keep core zero-dependency and use integer cents for ledger math.",
+            persist_decision=True,
         )
         start_res = start_session(ws, "demo")
         status_res = workspace_status(ws)
@@ -813,6 +885,9 @@ def run_demo(keep_dir=None):
             "kept": kept,
             "workspace": str(ws) if kept else None,
             "project": "demo",
+            "goal": start_res["goal"],
+            "decisions": start_res["decisions"],
+            "startPreview": format_start_text(start_res),
             "steps": [
                 {"step": "setup", "detail": "Initialized workspace and created project 'demo'"},
                 {"step": "task-add", "detail": task_res["item"]["task"]},
@@ -832,16 +907,20 @@ def run_demo(keep_dir=None):
 
 def format_demo_text(data):
     lines = [
-        "AIWA 10-Second Offline Demo (Model A -> HANDOFF.md -> Model B)",
+        "AIWA 10-Second Offline Demo (Model A -> HANDOFF.md + PROJECT.md -> Model B)",
         "",
         "1. Setup workspace & active project: demo",
         f"2. Recorded task: {data['steps'][1]['detail']}",
         f"3. Saved inbox note: 00 Inbox/{data['steps'][2]['detail']}",
-        f"4. Model A closed session (aiwa close): {data['handoff']['Last verified result']}",
-        f"5. Model B picked up exact state (aiwa start): Next action -> {data['handoff']['Next action']}",
+        f"4. Model A closed session (aiwa close --persist-decision): {data['handoff']['Last verified result']}",
+        "5. Model B picked up exact state (aiwa start):",
+    ]
+    for preview_line in (data.get("startPreview") or "").splitlines():
+        lines.append(f"   | {preview_line}")
+    lines.extend([
         f"6. Workspace check (aiwa status): {data['status']['checkMessage']} ({data['noteCount']} inbox note)",
         "",
-    ]
+    ])
     if data["kept"] and data["workspace"]:
         lines.append(f"Demo workspace kept at: {data['workspace']}")
     else:
