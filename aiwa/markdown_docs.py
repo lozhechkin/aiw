@@ -55,8 +55,8 @@ def extract_project_goal(text):
     return "\n".join(collected).strip()
 
 
-_EVIDENCE_CMD_FAILED_RE = re.compile(r"(?:^|\s|\|\s)\[failed:\s+cmd\s+exit=-?\d+(?:\s+sha256=[0-9a-f]{12})?\]\s*$")
-_EVIDENCE_CMD_PASSED_RE = re.compile(r"(?:^|\s|\|\s)\[verified:\s+cmd\s+exit=0(?:\s+sha256=[0-9a-f]{12})?\]\s*$")
+_EVIDENCE_CMD_FAILED_RE = re.compile(r"(?:^|\s|\|\s)\[failed:\s+cmd\s+exit=-?\d+(?:\s+[a-z0-9_]+=[A-Za-z0-9_.-]+)*\]\s*$")
+_EVIDENCE_CMD_PASSED_RE = re.compile(r"(?:^|\s|\|\s)\[verified:\s+cmd\s+exit=0(?:\s+[a-z0-9_]+=[A-Za-z0-9_.-]+)*\]\s*$")
 _EVIDENCE_CHECKED_RE = re.compile(r"(?:^|\s)\[checked:\s+[^\]]+\](?:\s*\|\s*\[(?:verified|failed):\s+cmd\b[^\]]*\])?\s*$")
 _EVIDENCE_UNVERIFIED_RE = re.compile(r"(?:^|\s)\[unverified:\s+[^\]]+\](?:\s*\|\s*\[(?:verified|failed):\s+cmd\b[^\]]*\])?\s*$")
 
