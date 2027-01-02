@@ -498,6 +498,62 @@ def _plan_project_decision_update(project_text, chosen_date, clean_decision):
     return "\n".join(rebuilt).rstrip("\n") + "\n"
 
 
+def _run_verify_command(root, target_slug, verify_cmd, timeout=60):
+    """Execute an opt-in verification command and return reproducible proof metadata."""
+    import hashlib
+    import shlex
+    import shutil
+    import subprocess
+    import time
+
+    checkout = _resolve_project_checkout(root, target_slug)
+    cwd = checkout if checkout is not None else root
+    argv = shlex.split(verify_cmd)
+    if not argv:
+        raise ValueError("--verify-cmd must not be empty.")
+    head_sha = None
+    if shutil.which("git"):
+        hp = subprocess.run(["git", "-C", str(cwd), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=False)
+        if hp.returncode == 0 and hp.stdout.strip():
+            head_sha = hp.stdout.strip()
+    t0 = time.monotonic()
+    try:
+        proc = subprocess.run(
+            argv,
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            timeout=max(1, int(timeout)),
+            check=False,
+        )
+        duration_ms = int((time.monotonic() - t0) * 1000)
+        combined = (proc.stdout or "") + (proc.stderr or "")
+        digest = hashlib.sha256(combined.encode("utf-8", errors="replace")).hexdigest()
+        return {
+            "ran": True,
+            "ok": proc.returncode == 0,
+            "command": verify_cmd,
+            "cwd": str(cwd),
+            "headSha": head_sha,
+            "exitCode": proc.returncode,
+            "durationMs": duration_ms,
+            "outputSha256": digest,
+        }
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        duration_ms = int((time.monotonic() - t0) * 1000)
+        return {
+            "ran": True,
+            "ok": False,
+            "command": verify_cmd,
+            "cwd": str(cwd),
+            "headSha": head_sha,
+            "exitCode": -1,
+            "durationMs": duration_ms,
+            "outputSha256": hashlib.sha256(str(exc).encode("utf-8", errors="replace")).hexdigest(),
+            "error": str(exc),
+        }
+
+
 def close_session(
     root,
     slug,
@@ -516,6 +572,8 @@ def close_session(
     allow_external_evidence=False,
     dry_run=False,
     persist_decision=False,
+    verify_cmd=None,
+    verify_timeout=60,
 ):
     if task is None and any(
         val is not None for val in (task_status, task_owner, task_evidence, task_next_action)
@@ -545,7 +603,17 @@ def close_session(
     require_file(handoff_file)
     _check_archive_dir_ready(root, target_slug)
     evidence_check = verify_evidence(root, target_slug, clean_evidence)
-    strict_ok = evidence_check["verified"] or (
+    command_verification = None
+    if verify_cmd is not None:
+        if dry_run:
+            command_verification = {"ran": False, "ok": None, "command": verify_cmd}
+        else:
+            command_verification = _run_verify_command(root, target_slug, verify_cmd, timeout=verify_timeout)
+            if strict_evidence and not command_verification["ok"]:
+                raise ValueError(
+                    f"--strict-evidence failed (verify-cmd exit={command_verification['exitCode']}): {verify_cmd}"
+                )
+    strict_ok = (command_verification is not None and command_verification["ok"]) or evidence_check["verified"] or (
         allow_external_evidence and evidence_check["status"] == "external_ref"
     )
     if strict_evidence and not strict_ok:
@@ -617,7 +685,17 @@ def close_session(
             updated_tasks_text = _insert_task_table_row(existing_tasks_text, row_line)
 
     # Plan HANDOFF.md mutation
-    formatted_evidence = format_evidence_line(clean_evidence, evidence_check)
+    if command_verification is not None and command_verification.get("ran"):
+        short_hash = command_verification["outputSha256"][:12]
+        sha_part = f" head={command_verification['headSha']}" if command_verification.get("headSha") else ""
+        cmd_label = (
+            f"[verified: cmd exit=0{sha_part} sha256={short_hash}]"
+            if command_verification["ok"]
+            else f"[failed: cmd exit={command_verification['exitCode']}{sha_part} sha256={short_hash}]"
+        )
+        formatted_evidence = f"{clean_evidence} {cmd_label}"
+    else:
+        formatted_evidence = format_evidence_line(clean_evidence, evidence_check)
     handoff_content = (
         "# Latest handoff\n\n"
         f"- Date: {chosen_date}\n"
@@ -660,6 +738,7 @@ def close_session(
             "handoffUpdated": False,
             "projectUpdated": False,
             "evidenceCheck": evidence_check,
+            "commandVerification": command_verification,
             "task": expected_task_item,
             "tasksFile": str(tasks_file),
             "handoffFile": str(handoff_file),
@@ -700,6 +779,7 @@ def close_session(
         "handoffUpdated": handoff_updated,
         "projectUpdated": project_updated,
         "evidenceCheck": evidence_check,
+        "commandVerification": command_verification,
         "task": expected_task_item,
         "tasksFile": str(tasks_file),
         "handoffFile": str(handoff_file),

@@ -256,6 +256,15 @@ def build_parser(description=None):
     cli.add_argument("--shareable", action="store_true", help="omit machine-local filesystem references and credentialed URLs")
     cli.add_argument("--json", action="store_true")
 
+    cli = sub.add_parser("adopt", help="non-destructively adopt an existing repo into an external workspace")
+    cli.add_argument("repo_path", type=Path, help="path to existing code repository (kept untouched)")
+    cli.add_argument("--workspace", type=Path, help="external workspace root (default: ~/AIWorkspace)")
+    cli.add_argument("--slug", help="optional project slug (derived from folder name by default)")
+    cli.add_argument("--goal", help="optional Goal override for PROJECT.md")
+    cli.add_argument("--constraint", dest="constraints", action="append", help="optional durable constraint to record in PROJECT.md (repeatable)")
+    cli.add_argument("--dry-run", action="store_true", help="preview detected goal, rules, and TODO tasks without writing anything")
+    cli.add_argument("--json", action="store_true")
+
     cli = sub.add_parser("close", help="run verified aiwa-close: update TASKS.md, archive and write HANDOFF.md, and validate workspace")
     cli.add_argument("root", type=Path)
     cli.add_argument("slug", nargs="?", help="optional project slug (defaults to ACTIVE_PROJECT or sole project)")
@@ -271,8 +280,10 @@ def build_parser(description=None):
     cli.add_argument("--task-evidence", help="evidence override for --task (defaults to --evidence)")
     cli.add_argument("--task-next-action", help="next-action override for --task (defaults to --next-action)")
     cli.add_argument("--date", help="ISO date YYYY-MM-DD")
-    cli.add_argument("--strict-evidence", action="store_true", help="fail if --evidence does not resolve to an existing file, directory, or git commit")
+    cli.add_argument("--strict-evidence", action="store_true", help="fail if --evidence does not resolve to an existing file, directory, or git commit (or if --verify-cmd exits non-zero)")
     cli.add_argument("--allow-external-evidence", action="store_true", help="with --strict-evidence, also allow external URLs or PR #N references")
+    cli.add_argument("--verify-cmd", help="optional verification command to execute (runs in linked checkout or workspace root); records exit code, SHA-256 output digest, and HEAD SHA")
+    cli.add_argument("--verify-timeout", type=int, default=60, help="timeout in seconds for --verify-cmd (default: 60)")
     cli.add_argument("--dry-run", action="store_true", help="preview planned TASKS.md / HANDOFF.md updates and evidenceCheck without writing")
     cli.add_argument("--json", action="store_true")
 
