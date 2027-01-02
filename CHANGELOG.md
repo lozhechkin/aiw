@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.3.2 (2027-01-02)
+
+- **Strict fail-closed sensitivity filtering across all wiki readers:** `mobile_server.py`, `cos/meeting_brief.py`, and `guard/search_stage.py` now parse full YAML frontmatter (no 1024-byte truncation), reject unclassified/missing frontmatter, exclude `raw/` and generated `index.md`, and strip `## Backlinks` in mobile snapshots.
+- **Mobile Companion Core `TASKS.md` support:** `_read_open_tasks()` now reads Core 5-column `10 Projects/<slug>/TASKS.md` tables (skipping `Example` and `Done` rows) in addition to root checkboxes.
+- **Atomic exclusive writes & `aiwa status` usability:** `write_verified_text(overwrite=False)` now writes via temp file + `os.fsync` + `os.link`; `aiwa status` falls back to the sole project when `ACTIVE_PROJECT` is unset.
+- **Honest GWS readiness & fixed catalog commands:** `gws_bridge.detect_status()` reports `ok: true` only when standalone OAuth is configured; fixed `corp_edition.py hybrid-check` flags (`--personal-dir`) and Worker credential prerequisites in `catalog/modules.json`.
+
 ## 1.3.1 (2027-01-02)
 
 - **True atomic per-file writes:** `write_verified_text` now writes to a sibling temporary file with `os.fsync` + `os.replace` before readback verification.

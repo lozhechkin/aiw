@@ -29,7 +29,7 @@ from . import status_cards
 from . import skills_bundle
 from . import workspace_ops
 
-VERSION = "1.3.1"
+VERSION = "1.3.2"
 PROJECT_SCHEMA_VERSION = 1
 CHECKOUTS_SCHEMA_VERSION = 1
 
@@ -103,10 +103,21 @@ def write_verified_text(path, content, overwrite=False, *, newline=None):
                 pass
             raise
     else:
-        with path.open("x", encoding="utf-8", newline=newline) as handle:
-            handle.write(content)
-            handle.flush()
-            os.fsync(handle.fileno())
+        if path.exists():
+            raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(path))
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+        tmp_path = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline=newline) as handle:
+                handle.write(content)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.link(tmp_path, path)
+        finally:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
     if path.is_symlink():
         raise ValueError(f"Readback verification failed: {path}")
     with path.open(encoding="utf-8", newline=newline) as handle:
