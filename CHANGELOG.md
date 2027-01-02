@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 1.5.2 (2027-01-02)
+
+- **Safe merge-preserving re-`adopt` (P0-1):** re-running `aiwa adopt` on an already-adopted repository now preserves all existing `TASKS.md` statuses (including `Done`) and workspace-only tasks by default, appends only new `TODO.md` items, and reports `existingTasksPreserved`, `tasksToAdd`, `tasksSkippedExisting`, and `statusConflicts` in both `--dry-run` and apply. Added explicit `--replace-tasks` (which backs up prior `TASKS.md` into `90 Archive/<slug>/TASKS-<date>.md` first).
+- **Project identity / checkout collision guard (P0-2):** `aiwa adopt` (including `--dry-run`) refuses to mix two different repositories sharing the same folder name (e.g. `one/ledger` vs `two/ledger`), failing closed with a suggested distinct `--slug` and persisting a stable `projectId` in `project.json`.
+- **Revert-to-clean staleness detection (P1-1):** `aiwa start` compares the current checkout fingerprint unconditionally against `lastCloseCheckoutFingerprint`, detecting when a previously verified uncommitted fix is reverted to clean `HEAD` (`git restore` / file revert) or when `HEAD` changes.
+- **Unified verification state & no silent `Done` on failed `--verify-cmd` (P1-2):** added structured `verification` (`status`, `verified`, `evidenceStatus`, `commandStatus`) to `start --json`, `summary --json`, and `status-card`; `status-card` Markdown explicitly flags `Last reported result (verification FAILED)` + Evidence; `aiwa close --task` with a failing `--verify-cmd` (when `--task-status` is omitted) defaults to `In Review` instead of silently marking the task `Done`.
+- **Automatic recovery of legacy v1.5.0 glued `TASKS.md` rows (P1-3):** `aiwa upgrade` (with `--dry-run` preview and backup into `90 Archive/<slug>/TASKS-<date>.md`) deterministically splits v1.5.0 glued `||` task rows when unambiguous and validates the repaired workspace.
+
 ## 1.5.1 (2027-01-02)
 
 - **Multi-task `aiwa adopt` fix & `aiwa check` table validation (P0):** fixed missing newline between imported `TASKS.md` rows in `aiwa adopt`, added mandatory round-trip `parse_tasks_text` verification after import, and upgraded `aiwa check` (`_validate_workspace`) to reject malformed task table rows (`len(cells) != 5`).

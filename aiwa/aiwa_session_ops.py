@@ -633,13 +633,18 @@ def close_session(
             matches = [(line_idx, item) for line_idx, item in existing_rows if item["task"] == clean_task]
             if len(matches) > 1:
                 raise ValueError(f"Multiple rows match task in TASKS.md: {clean_task}")
+            default_task_status = (
+                "In Review"
+                if (command_verification is not None and command_verification.get("ran") and not command_verification.get("ok"))
+                else "Done"
+            )
             if matches:
                 line_idx, current = matches[0]
                 expected_task_item = {
                     "task": current["task"],
                     "owner": clean_task_owner if clean_task_owner is not None else current["owner"],
                     "evidence": clean_task_evidence if clean_task_evidence is not None else clean_evidence,
-                    "status": clean_task_status if clean_task_status is not None else "Done",
+                    "status": clean_task_status if clean_task_status is not None else default_task_status,
                     "nextAction": clean_task_next if clean_task_next is not None else clean_next_action,
                 }
                 if _is_placeholder_task_row(
@@ -667,7 +672,7 @@ def close_session(
                     "task": clean_task,
                     "owner": clean_task_owner if clean_task_owner is not None else "AIWA / Owner",
                     "evidence": clean_task_evidence if clean_task_evidence is not None else clean_evidence,
-                    "status": clean_task_status if clean_task_status is not None else "Done",
+                    "status": clean_task_status if clean_task_status is not None else default_task_status,
                     "nextAction": clean_task_next if clean_task_next is not None else clean_next_action,
                 }
                 if _is_placeholder_task_row(
@@ -833,12 +838,58 @@ def _next_agents_backup_path(root, current_content, chosen_date):
         seq += 1
 
 
+def _next_tasks_backup_path(root, slug, current_content, chosen_date):
+    archive_dir = root / "90 Archive" / slug
+    if archive_dir.is_symlink() or (archive_dir.exists() and not archive_dir.is_dir()):
+        raise ValueError(f"Expected a real directory: {archive_dir}")
+    seq = 1
+    while True:
+        suffix = "" if seq == 1 else f"-{seq}"
+        candidate = archive_dir / f"TASKS-{chosen_date}{suffix}.md"
+        if candidate.is_symlink():
+            raise ValueError(f"Expected a regular file: {candidate}")
+        if not candidate.exists():
+            return candidate, True
+        require_file(candidate)
+        if candidate.read_bytes() == current_content.encode("utf-8"):
+            return candidate, False
+        seq += 1
+
+
 def upgrade_workspace(root, dry_run=False, claude_md=False, update_agents=False, date_str=None):
     chosen_date = validate_iso_date(date_str) if date_str is not None else datetime.date.today().isoformat()
-    _validate_workspace(root)
+    _validate_workspace_layout(root)
 
     planned = []
+    repair_payloads = {}
     for project in iter_project_dirs(root):
+        for name in PROJECT_FILES:
+            require_file(project / name)
+        project_repository(project)
+        deploy.read_deploy_record(project)
+
+        # P1-3: Detect & plan recovery for legacy v1.5.0 glued TASKS.md rows before full check
+        tasks_file = project / "TASKS.md"
+        tasks_text = tasks_file.read_text(encoding="utf-8")
+        malformed = markdown_docs.find_malformed_task_rows(tasks_text)
+        if malformed:
+            repaired_text, recovered_rows = markdown_docs.repair_glued_task_rows(tasks_text)
+            if repaired_text is None:
+                details = ", ".join(f"line {ln} ({cols} cols)" for ln, cols in malformed[:3])
+                raise ValueError(
+                    f"Malformed task table row(s) in {tasks_file} cannot be repaired automatically: {details}"
+                )
+            backup_path, backup_needed = _next_tasks_backup_path(root, project.name, tasks_text, chosen_date)
+            planned.append({
+                "action": "repair-malformed-tasks",
+                "project": project.name,
+                "path": str(tasks_file),
+                "rowsRecovered": recovered_rows,
+                "backupPath": str(backup_path),
+                "backupNeeded": backup_needed,
+            })
+            repair_payloads[str(tasks_file)] = (tasks_text, repaired_text, backup_path, backup_needed)
+
         config_file = project / "project.json"
         if not config_file.exists():
             repo_url = project_repository(project)
@@ -848,6 +899,9 @@ def upgrade_workspace(root, dry_run=False, claude_md=False, update_agents=False,
                 "path": str(config_file),
                 "repository": repo_url,
             })
+
+    if not repair_payloads:
+        _validate_workspace(root)
 
     if claude_md:
         claude_file = root / "CLAUDE.md"
@@ -888,7 +942,15 @@ def upgrade_workspace(root, dry_run=False, claude_md=False, update_agents=False,
     applied = []
     for step in planned:
         action = step["action"]
-        if action == "create-project-json":
+        if action == "repair-malformed-tasks":
+            orig_text, repaired_text, backup_path, need_bak = repair_payloads[step["path"]]
+            with _aw.project_write_lock(root, step["project"]):
+                if need_bak:
+                    backup_path.parent.mkdir(parents=True, exist_ok=True)
+                    write_verified_text(backup_path, orig_text, overwrite=False, newline="")
+                write_verified_text(Path(step["path"]), repaired_text, overwrite=True, newline="")
+            applied.append(step)
+        elif action == "create-project-json":
             write_verified_text(
                 Path(step["path"]),
                 format_project_config(step["project"], step["repository"]),

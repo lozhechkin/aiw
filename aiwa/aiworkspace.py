@@ -29,7 +29,7 @@ from . import status_cards
 from . import skills_bundle
 from . import workspace_ops
 
-VERSION = "1.5.1"
+VERSION = "1.5.2"
 PROJECT_SCHEMA_VERSION = 1
 CHECKOUTS_SCHEMA_VERSION = 1
 
@@ -591,7 +591,8 @@ def _validate_workspace(root):
         if malformed:
             details = ", ".join(f"line {ln} ({cols} cols)" for ln, cols in malformed[:3])
             raise ValueError(
-                f"Malformed task table row(s) in {project / 'TASKS.md'} (expected 5 columns): {details}"
+                f"Malformed task table row(s) in {project / 'TASKS.md'} (expected 5 columns): {details}. "
+                f"Run 'aiwa upgrade {root} --dry-run' to preview automatic recovery."
             )
         project_repository(project)
         deploy.read_deploy_record(project)

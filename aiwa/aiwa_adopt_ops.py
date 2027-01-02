@@ -162,6 +162,58 @@ def inspect_existing_repo(repo_dir: Path) -> dict[str, object]:
     }
 
 
+def _backup_tasks_file(ws_root: Path, slug: str, tasks_file: Path) -> Path:
+    archive_dir = ws_root / "90 Archive" / slug
+    if archive_dir.is_symlink() or (archive_dir.exists() and not archive_dir.is_dir()):
+        raise ValueError(f"Expected a real directory: {archive_dir}")
+    archive_dir.mkdir(parents=True, exist_ok=True)
+    today = datetime.date.today().isoformat()
+    seq = 1
+    while True:
+        suffix = "" if seq == 1 else f"-{seq}"
+        candidate = archive_dir / f"TASKS-{today}{suffix}.md"
+        if candidate.is_symlink():
+            raise ValueError(f"Expected a regular file: {candidate}")
+        if not candidate.exists():
+            write_verified_text(candidate, tasks_file.read_text(encoding="utf-8"), overwrite=False, newline="")
+            return candidate
+        seq += 1
+
+
+def _check_existing_project_identity(ws_root: Path, target_slug: str, repo_dir: Path, github_url: str | None):
+    """Fail closed if target_slug in ws_root is already bound to a different repository."""
+    project_dir = ws_root / "10 Projects" / target_slug
+    if not project_dir.is_dir():
+        return
+    bound_paths: list[Path] = []
+    reg_checkout = _aw.lookup_checkout(ws_root, target_slug)
+    if reg_checkout is not None:
+        bound_paths.append(Path(reg_checkout).resolve())
+    cfg = None
+    config_file = project_dir / "project.json"
+    if config_file.is_file() and not config_file.is_symlink():
+        try:
+            cfg = _aw.read_project_config(project_dir, expected_slug=target_slug)
+            local_repo = cfg.get("adoptedLocalRepo")
+            if isinstance(local_repo, str) and local_repo.strip():
+                bound_paths.append(Path(local_repo).expanduser().resolve())
+        except Exception:
+            cfg = None
+    parent_hint = re.sub(r"[^a-z0-9]+", "-", repo_dir.parent.name.lower()).strip("-") or "alt"
+    suggested_slug = f"{parent_hint}-{target_slug}"[:63].rstrip("-")
+    for existing in bound_paths:
+        if existing != repo_dir:
+            raise ValueError(
+                f"Project '{target_slug}' in {ws_root} is already bound to a different repository ({existing}). "
+                f"Refusing to mix project contexts; pass --slug {suggested_slug} to adopt {repo_dir} separately."
+            )
+    if cfg is not None and cfg.get("repository") and github_url and cfg["repository"].rstrip("/") != github_url.rstrip("/"):
+        raise ValueError(
+            f"Project '{target_slug}' in {ws_root} is already linked to {cfg['repository']} "
+            f"(attempted to adopt {github_url}). Pass --slug {suggested_slug} instead."
+        )
+
+
 def adopt_repository(
     repo_path,
     *,
@@ -170,6 +222,7 @@ def adopt_repository(
     dry_run=False,
     goal=None,
     constraints=None,
+    replace_tasks=False,
 ):
     repo_dir = Path(repo_path).expanduser().resolve()
     info = inspect_existing_repo(repo_dir)
@@ -180,6 +233,9 @@ def adopt_repository(
         raise ValueError(
             f"External workspace ({ws_root}) and code repository ({repo_dir}) must not contain each other."
         )
+
+    # P0-2: Guard against slug/identity collision BEFORE dry-run or any write
+    _check_existing_project_identity(ws_root, target_slug, repo_dir, info["github"])
 
     final_goal = goal or info["detectedGoal"] or f"Maintain and evolve {target_slug}."
     final_constraints = list(constraints or [])
@@ -192,6 +248,31 @@ def adopt_repository(
         if not any(note in c for c in final_constraints):
             final_constraints.append(note)
 
+    # P0-1: Inspect existing workspace TASKS.md so re-adopt preserves completed & local tasks by default
+    existing_project_dir = ws_root / "10 Projects" / target_slug
+    existing_tasks: list[dict[str, str]] = []
+    if (existing_project_dir / "TASKS.md").is_file():
+        existing_tasks, _ = markdown_docs.parse_tasks_text(
+            (existing_project_dir / "TASKS.md").read_text(encoding="utf-8")
+        )
+    existing_by_key = {item["task"].strip().lower(): item for item in existing_tasks}
+    tasks_to_add: list[dict[str, str]] = []
+    tasks_skipped_existing: list[str] = []
+    status_conflicts: list[dict[str, str]] = []
+    for item in info["detectedTasks"]:
+        key = item["task"].strip().lower()
+        if key in existing_by_key:
+            tasks_skipped_existing.append(item["task"])
+            cur_status = existing_by_key[key]["status"]
+            if cur_status.lower() != item["status"].lower():
+                status_conflicts.append({
+                    "task": item["task"],
+                    "workspaceStatus": cur_status,
+                    "todoStatus": item["status"],
+                })
+        else:
+            tasks_to_add.append(item)
+
     plan = {
         "ok": True,
         "dryRun": bool(dry_run),
@@ -200,10 +281,16 @@ def adopt_repository(
         "github": info["github"],
         "workspace": str(ws_root),
         "project": target_slug,
+        "reAdopt": bool(existing_project_dir.is_dir()),
+        "replaceTasks": bool(replace_tasks),
         "preservedFiles": info["preservedFiles"],
         "goal": final_goal,
         "constraints": final_constraints,
         "tasksToImport": info["detectedTasks"],
+        "existingTasksPreserved": len(existing_tasks) if not replace_tasks else 0,
+        "tasksToAdd": tasks_to_add,
+        "tasksSkippedExisting": tasks_skipped_existing,
+        "statusConflicts": status_conflicts,
         "repoModified": False,
         "applied": False,
     }
@@ -225,58 +312,98 @@ def adopt_repository(
         )
     project_dir = ws_root / "10 Projects" / target_slug
 
-    # Link local-only Git checkout (no GitHub origin required) in both checkout registry and project.json
+    # Persist stable projectId and local-only Git checkout link in project.json & registry
     if can_link_local:
         record_checkout(ws_root, target_slug, repo_dir)
-        config_file = project_dir / "project.json"
-        if config_file.is_file():
-            existing_cfg = _aw.read_project_config(project_dir)
+    config_file = project_dir / "project.json"
+    if config_file.is_file():
+        import hashlib
+        existing_cfg = _aw.read_project_config(project_dir)
+        cfg_changed = False
+        if can_link_local and existing_cfg.get("adoptedLocalRepo") != str(repo_dir):
             existing_cfg["adoptedLocalRepo"] = str(repo_dir)
+            cfg_changed = True
+        if not existing_cfg.get("projectId"):
+            seed = f"{target_slug}:{info['github'] or str(repo_dir)}"
+            existing_cfg["projectId"] = f"proj-{hashlib.sha256(seed.encode('utf-8')).hexdigest()[:12]}"
+            cfg_changed = True
+        if cfg_changed:
             write_verified_text(
                 config_file,
                 format_project_config(target_slug, existing_cfg.get("repository"), inbox=existing_cfg.get("inbox"), existing=existing_cfg),
                 overwrite=True,
             )
 
-    # Import TODO.md tasks cleanly, replacing the default shipped Example placeholder row,
-    # and verify round-trip parsing so no row can silently vanish.
+    # Import / merge TODO.md tasks safely under project_write_lock with round-trip readback verification
     tasks_imported = 0
-    if info["detectedTasks"]:
-        tasks_file = project_dir / "TASKS.md"
+    tasks_backup_path = None
+    tasks_file = project_dir / "TASKS.md"
+    with _aw.project_write_lock(ws_root, target_slug):
+        cur_text = tasks_file.read_text(encoding="utf-8")
+        cur_items, _ = markdown_docs.parse_tasks_text(cur_text)
         header = (
             "# Tasks\n\n"
             "| Task | Owner | Evidence of completion | Status | Blocker or next action |\n"
             "| --- | --- | --- | --- | --- |\n"
         )
-        rows = [
-            markdown_docs.format_task_row(
-                item["task"],
-                item["owner"],
-                item["evidence"],
-                item["status"],
-                item["nextAction"],
-            )
-            for item in info["detectedTasks"]
-        ]
-        rendered_tasks = header + "\n".join(rows) + "\n"
-        with _aw.project_write_lock(ws_root, target_slug):
-            write_verified_text(tasks_file, rendered_tasks, overwrite=True, newline="")
-            reloaded_text = tasks_file.read_text(encoding="utf-8")
-            malformed = markdown_docs.find_malformed_task_rows(reloaded_text)
-            if malformed:
-                raise ValueError(f"Task import generated malformed Markdown table row(s): {malformed}")
-            parsed_items, _ = markdown_docs.parse_tasks_text(reloaded_text)
-            expected_pairs = [(item["task"], item["status"]) for item in info["detectedTasks"]]
-            actual_pairs = [(item["task"], item["status"]) for item in parsed_items]
-            if actual_pairs != expected_pairs:
-                raise ValueError(
-                    f"Task import readback mismatch: expected {len(expected_pairs)} task(s), parsed {len(actual_pairs)}."
-                )
-        tasks_imported = len(parsed_items)
+        if not cur_items or replace_tasks:
+            if cur_items and replace_tasks:
+                tasks_backup_path = _backup_tasks_file(ws_root, target_slug, tasks_file)
+            if info["detectedTasks"]:
+                rows = [
+                    markdown_docs.format_task_row(
+                        item["task"],
+                        item["owner"],
+                        item["evidence"],
+                        item["status"],
+                        item["nextAction"],
+                    )
+                    for item in info["detectedTasks"]
+                ]
+                rendered_tasks = header + "\n".join(rows) + "\n"
+                write_verified_text(tasks_file, rendered_tasks, overwrite=True, newline="")
+                reloaded_text = tasks_file.read_text(encoding="utf-8")
+                malformed = markdown_docs.find_malformed_task_rows(reloaded_text)
+                if malformed:
+                    raise ValueError(f"Task import generated malformed Markdown table row(s): {malformed}")
+                parsed_items, _ = markdown_docs.parse_tasks_text(reloaded_text)
+                expected_pairs = [(item["task"], item["status"]) for item in info["detectedTasks"]]
+                actual_pairs = [(item["task"], item["status"]) for item in parsed_items]
+                if actual_pairs != expected_pairs:
+                    raise ValueError(
+                        f"Task import readback mismatch: expected {len(expected_pairs)} task(s), parsed {len(actual_pairs)}."
+                    )
+                tasks_imported = len(parsed_items)
+        else:
+            # Safe merge: preserve EVERY existing workspace task & status; append only brand-new TODO tasks
+            cur_keys = {item["task"].strip().lower() for item in cur_items}
+            new_items = [item for item in info["detectedTasks"] if item["task"].strip().lower() not in cur_keys]
+            if new_items:
+                updated_text = cur_text
+                for item in new_items:
+                    row_line = markdown_docs.format_task_row(
+                        item["task"],
+                        item["owner"],
+                        item["evidence"],
+                        item["status"],
+                        item["nextAction"],
+                    )
+                    updated_text = markdown_docs.insert_task_table_row(updated_text, row_line)
+                write_verified_text(tasks_file, updated_text, overwrite=True, newline="")
+                reloaded_text = tasks_file.read_text(encoding="utf-8")
+                if markdown_docs.find_malformed_task_rows(reloaded_text):
+                    raise ValueError("Task merge generated malformed Markdown table row(s).")
+                parsed_items, _ = markdown_docs.parse_tasks_text(reloaded_text)
+                if len(parsed_items) != len(cur_items) + len(new_items):
+                    raise ValueError(
+                        f"Task merge readback mismatch: expected {len(cur_items) + len(new_items)}, parsed {len(parsed_items)}."
+                    )
+                tasks_imported = len(new_items)
 
     plan["applied"] = True
     plan["checkoutLinked"] = checkout_linked
     plan["tasksImported"] = tasks_imported
+    plan["tasksBackup"] = str(tasks_backup_path) if tasks_backup_path else None
     plan["projectDir"] = str(project_dir)
     plan["adoptedAt"] = datetime.date.today().isoformat()
     return plan
@@ -292,14 +419,27 @@ def format_adopt_text(data):
         f"- Preserved in repo (untouched): {', '.join(data['preservedFiles']) if data['preservedFiles'] else 'none'}",
         f"- Goal: {data['goal']}",
         f"- Constraints: {len(data['constraints'])}",
-        f"- Tasks from TODO: {len(data['tasksToImport'])}",
     ]
-    for item in data["tasksToImport"][:8]:
-        lines.append(f"  - [{item['status']}] {item['task']}")
-    if len(data["tasksToImport"]) > 8:
-        lines.append(f"  - ... (+{len(data['tasksToImport']) - 8} more)")
+    if data.get("reAdopt") and not data.get("replaceTasks"):
+        lines.append(
+            f"- Re-adopt merge: preserving {data.get('existingTasksPreserved', 0)} existing workspace task(s), "
+            f"adding {len(data.get('tasksToAdd', []))} new task(s), "
+            f"skipping {len(data.get('tasksSkippedExisting', []))} already tracked"
+        )
+        for conf in data.get("statusConflicts", []):
+            lines.append(
+                f"  - [status preserved] {conf['task']}: workspace={conf['workspaceStatus']} (TODO.md={conf['todoStatus']})"
+            )
+    else:
+        lines.append(f"- Tasks from TODO: {len(data['tasksToImport'])}")
+        for item in data["tasksToImport"][:8]:
+            lines.append(f"  - [{item['status']}] {item['task']}")
+        if len(data["tasksToImport"]) > 8:
+            lines.append(f"  - ... (+{len(data['tasksToImport']) - 8} more)")
+    if data.get("tasksBackup"):
+        lines.append(f"- Prior TASKS.md backup: {data['tasksBackup']}")
     if data.get("dryRun"):
-        lines.append("Next: re-run without --dry-run to create the external workspace without modifying your repo.")
+        lines.append("Next: re-run without --dry-run to apply without modifying your repo.")
     else:
         lines.append(f"Done: repo working tree untouched. Run: aiwa start {data['workspace']} {data['project']}")
     return "\n".join(lines)

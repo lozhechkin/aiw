@@ -112,6 +112,7 @@ def workspace_summary(root, *, selected_slugs=None):
             "deploy": _summarize_deploy_status(project, inspect_local=selected_slugs is None),
             "taskCounts": counts,
             "openTasks": [item for item in tasks if item["status"].lower() != "done"],
+            "verification": _aw.markdown_docs.summarize_handoff_verification(handoff),
             "handoff": handoff,
         })
     return {
@@ -584,13 +585,14 @@ def _detect_session_staleness(project, handoff, checkout_info):
             except Exception:
                 saved_fp = None
         try:
+            current_fp = compute_checkout_dirty_fingerprint(checkout_path)
             status_proc = subprocess.run(
                 ["git", "-C", checkout_path, "status", "--porcelain"],
                 capture_output=True, text=True, timeout=3, check=False,
             )
+            tracked_dirty = []
+            untracked_dirty = []
             if status_proc.returncode == 0 and status_proc.stdout.strip():
-                tracked_dirty = []
-                untracked_dirty = []
                 for line in status_proc.stdout.splitlines():
                     if len(line) < 4:
                         continue
@@ -601,18 +603,28 @@ def _detect_session_staleness(project, handoff, checkout_info):
                             untracked_dirty.append(rel)
                     else:
                         tracked_dirty.append(rel)
-                if tracked_dirty or untracked_dirty:
-                    current_fp = compute_checkout_dirty_fingerprint(checkout_path)
-                    if not (saved_fp and current_fp and saved_fp == current_fp):
-                        parts = []
-                        if tracked_dirty:
-                            parts.append(f"{len(tracked_dirty)} tracked change(s)")
-                        if untracked_dirty:
-                            parts.append(f"{len(untracked_dirty)} untracked file(s)")
-                        warnings.append(
-                            f"Linked Git checkout ({checkout_path}) has uncommitted changes ({', '.join(parts)}) since last HANDOFF.md; "
-                            "verify working tree before trusting the last recorded result."
-                        )
+            if tracked_dirty or untracked_dirty:
+                if not (saved_fp and current_fp and saved_fp == current_fp):
+                    parts = []
+                    if tracked_dirty:
+                        parts.append(f"{len(tracked_dirty)} tracked change(s)")
+                    if untracked_dirty:
+                        parts.append(f"{len(untracked_dirty)} untracked file(s)")
+                    warnings.append(
+                        f"Linked Git checkout ({checkout_path}) has uncommitted changes ({', '.join(parts)}) since last HANDOFF.md; "
+                        "verify working tree before trusting the last recorded result."
+                    )
+            elif saved_fp and current_fp and saved_fp != current_fp:
+                if saved_fp.startswith("dirty:") and current_fp.startswith("clean:"):
+                    warnings.append(
+                        f"Linked Git checkout ({checkout_path}) reverted to clean HEAD since last verified uncommitted HANDOFF.md; "
+                        "re-run verification before trusting the last recorded result."
+                    )
+                else:
+                    warnings.append(
+                        f"Linked Git checkout ({checkout_path}) changed HEAD/state since last HANDOFF.md; "
+                        "verify working tree before trusting the last recorded result."
+                    )
             log_proc = subprocess.run(
                 ["git", "-C", checkout_path, "log", "-1", "--format=%ct"],
                 capture_output=True, text=True, timeout=3, check=False,
@@ -647,6 +659,7 @@ def start_session(root, slug=None):
     else:
         checkout_info = {"status": "invalid", "path": str(recorded)}
     staleness = _detect_session_staleness(project, handoff, checkout_info)
+    verification = _aw.markdown_docs.summarize_handoff_verification(handoff)
     return {
         "workspace": str(root),
         "project": target_slug,
@@ -656,6 +669,7 @@ def start_session(root, slug=None):
         "repository": repo_url,
         "checkout": checkout_info,
         "staleness": staleness,
+        "verification": verification,
         "taskCounts": counts,
         "openTasks": [item for item in tasks if item["status"].lower() != "done"],
         "handoff": handoff,
