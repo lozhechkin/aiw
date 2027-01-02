@@ -162,6 +162,17 @@ def main(argv=None):
             result = run_demo(keep_dir=args.keep)
             print(json.dumps(result, indent=2, ensure_ascii=False) if args.json else format_demo_text(result))
             return 0 if result["ok"] else 1
+        if args.command == "adopt":
+            result = _aw.adopt_repository(
+                args.repo_path,
+                workspace=args.workspace,
+                slug=args.slug,
+                dry_run=args.dry_run,
+                goal=args.goal,
+                constraints=args.constraints,
+            )
+            print(json.dumps(result, indent=2, ensure_ascii=False) if args.json else _aw.format_adopt_text(result))
+            return 0
         root = args.root.expanduser()
         if args.command == "setup":
             setup(
@@ -335,6 +346,8 @@ def main(argv=None):
                 date_str=args.date,
                 strict_evidence=args.strict_evidence,
                 allow_external_evidence=args.allow_external_evidence,
+                verify_cmd=args.verify_cmd,
+                verify_timeout=args.verify_timeout,
                 dry_run=args.dry_run,
             )
             if args.json:
@@ -342,13 +355,21 @@ def main(argv=None):
             else:
                 ev = result["evidenceCheck"]
                 status_tag = f" [evidence: {ev['status']}]"
+                cmd_ver = result.get("commandVerification")
+                cmd_tag = ""
+                if cmd_ver is not None:
+                    cmd_tag = (
+                        f" [cmd: exit={cmd_ver['exitCode']} sha256={cmd_ver['outputSha256'][:12]}]"
+                        if cmd_ver.get("ran")
+                        else " [cmd: skipped (dry-run)]"
+                    )
                 persist_tag = " [decision persisted to PROJECT.md]" if result.get("projectUpdated") else ""
                 if result.get("dryRun"):
-                    print(f"Close dry-run ({result['project']}): would_update_handoff={result['wouldUpdateHandoff']} would_update_task={result['wouldUpdateTask']}{status_tag}")
+                    print(f"Close dry-run ({result['project']}): would_update_handoff={result['wouldUpdateHandoff']} would_update_task={result['wouldUpdateTask']}{status_tag}{cmd_tag}")
                 elif result["updated"]:
-                    print(f"Session closed ({result['project']}): {result['handoffFile']}{status_tag}{persist_tag}")
+                    print(f"Session closed ({result['project']}): {result['handoffFile']}{status_tag}{cmd_tag}{persist_tag}")
                 else:
-                    print(f"Session already closed ({result['project']}): {result['handoffFile']}{status_tag}")
+                    print(f"Session already closed ({result['project']}): {result['handoffFile']}{status_tag}{cmd_tag}")
                 dec_clean = (args.decision or "").strip().lower()
                 if (
                     not args.persist_decision

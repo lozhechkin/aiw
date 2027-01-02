@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 1.5.0 (2027-01-02)
+
+- **Non-destructive existing-repo adoption (`aiwa adopt`):** `aiwa adopt <repo> [--workspace DIR] [--slug SLUG] [--dry-run] [--json]` detects Git origin, `README.md` goal, `TODO.md` tasks, and repo-local `AGENTS.md` / `CLAUDE.md`, creates an external workspace, imports tasks cleanly without placeholder `Example` rows, links the checkout, and leaves the code repo working tree 100% untouched.
+- **Executable evidence verification (`aiwa close --verify-cmd`):** runs an opt-in verification command inside the linked checkout (or workspace root), records exit code, Git HEAD, and stdout/stderr SHA-256 digest in `HANDOFF.md` (`[verified: cmd exit=0 ... sha256=...]`) and `commandVerification` JSON, and rejects closing under `--strict-evidence` when the command exits non-zero.
+
 ## 1.4.1 (2027-01-02)
 
 - **Positional `aiwa doctor <workspace>`:** `doctor` now accepts either a positional workspace path or `--root <workspace>` for consistency with `status`, `check`, `start`, and `close`.

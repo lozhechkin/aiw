@@ -29,7 +29,7 @@ from . import status_cards
 from . import skills_bundle
 from . import workspace_ops
 
-VERSION = "1.4.1"
+VERSION = "1.5.0"
 PROJECT_SCHEMA_VERSION = 1
 CHECKOUTS_SCHEMA_VERSION = 1
 
@@ -661,6 +661,11 @@ from .aiwa_voice_reports import (  # noqa: E402
     review_handoff,
     render_report_markdown,
     scheduled_report,
+)
+from .aiwa_adopt_ops import (  # noqa: E402
+    adopt_repository,
+    format_adopt_text,
+    inspect_existing_repo,
 )
 from .aiwa_cli_main import (  # noqa: E402
     main,
