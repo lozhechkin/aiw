@@ -123,7 +123,6 @@ def _extract_todo_tasks(repo_dir: Path) -> list[dict[str, str]]:
                 status = "Open"
             if len(task_text) < 3:
                 continue
-            task_text = task_text[:140]
             low = task_text.lower()
             if low in seen:
                 continue
@@ -258,12 +257,17 @@ def adopt_repository(
     existing_by_key = {item["task"].strip().lower(): item for item in existing_tasks}
     tasks_to_add: list[dict[str, str]] = []
     tasks_skipped_existing: list[str] = []
+    tasks_replaced: list[str] = []
     status_conflicts: list[dict[str, str]] = []
     for item in info["detectedTasks"]:
         key = item["task"].strip().lower()
         if key in existing_by_key:
-            tasks_skipped_existing.append(item["task"])
             cur_status = existing_by_key[key]["status"]
+            if replace_tasks:
+                tasks_replaced.append(item["task"])
+                tasks_to_add.append(item)
+            else:
+                tasks_skipped_existing.append(item["task"])
             if cur_status.lower() != item["status"].lower():
                 status_conflicts.append({
                     "task": item["task"],
@@ -272,6 +276,11 @@ def adopt_repository(
                 })
         else:
             tasks_to_add.append(item)
+    if replace_tasks:
+        detected_keys = {item["task"].strip().lower() for item in info["detectedTasks"]}
+        for ex in existing_tasks:
+            if ex["task"].strip().lower() not in detected_keys:
+                tasks_replaced.append(ex["task"])
 
     plan = {
         "ok": True,
@@ -290,6 +299,7 @@ def adopt_repository(
         "existingTasksPreserved": len(existing_tasks) if not replace_tasks else 0,
         "tasksToAdd": tasks_to_add,
         "tasksSkippedExisting": tasks_skipped_existing,
+        "tasksReplaced": tasks_replaced,
         "statusConflicts": status_conflicts,
         "repoModified": False,
         "applied": False,
@@ -312,7 +322,7 @@ def adopt_repository(
         )
     project_dir = ws_root / "10 Projects" / target_slug
 
-    # Persist stable projectId and local-only Git checkout link in project.json & registry
+    # Persist stable projectId and canonical source path (Git OR non-Git folder) in project.json & registry
     if can_link_local:
         record_checkout(ws_root, target_slug, repo_dir)
     config_file = project_dir / "project.json"
@@ -320,7 +330,7 @@ def adopt_repository(
         import hashlib
         existing_cfg = _aw.read_project_config(project_dir)
         cfg_changed = False
-        if can_link_local and existing_cfg.get("adoptedLocalRepo") != str(repo_dir):
+        if not can_link_github and existing_cfg.get("adoptedLocalRepo") != str(repo_dir):
             existing_cfg["adoptedLocalRepo"] = str(repo_dir)
             cfg_changed = True
         if not existing_cfg.get("projectId"):
