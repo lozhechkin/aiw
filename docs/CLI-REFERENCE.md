@@ -24,7 +24,8 @@ See [QUICKSTART.md](QUICKSTART.md), [ONBOARDING.md](ONBOARDING.md), [MULTI-HOST-
 | --- | --- | --- |
 | `init` | Writes workspace | Initialize a new or empty AIWA workspace folder |
 | `demo` | Ephemeral temp dir (or `--keep DIR`) | Run a zero-setup 10-second offline walkthrough of the core handoff loop (`setup` → `task-add` → `note` → `close` → `start` → `status`) |
-| `setup` | Writes workspace | Initialize a workspace and create or reuse one project in a single guided step |
+| `setup` | Writes workspace | Initialize a workspace and create or reuse one project in a single guided step (`--goal`, `--constraint`, `--allow-in-git`) |
+| `adopt` | Read-only with `--dry-run`; otherwise writes external workspace | Non-destructively adopt an existing Git repo into an external workspace: detects Git origin, `README.md` goal, `TODO.md` tasks, and preserves repo-local `AGENTS.md` / `CLAUDE.md` untouched |
 | `new` | Writes workspace | Create a project under `10 Projects/<slug>/` without replacing existing files |
 | `check` | Read-only | Validate workspace layout, project metadata, and active-project pointers |
 | `status` | Read-only | Show a concise workspace overview (version, check state, active project, project and inbox note counts, task totals, and latest handoff) with optional `--json` |
@@ -54,7 +55,7 @@ See [RESUMPTION-REHEARSAL.md](RESUMPTION-REHEARSAL.md) and [SCHEDULED-REPORTS.md
 | `note-list` | Read-only | List dated Markdown notes in `00 Inbox` with optional `--project`, `--limit`, and `--json` |
 | `handoff` | Writes workspace | Archive prior meaningful `HANDOFF.md` and record a verified work handoff |
 | `handoff-log` | Read-only | Inspect and filter a project's latest and archived handoffs (`--since`, `--until`, `--query`, `--blockers-only`, `--include-snapshots`, `--limit`, `--shareable`) |
-| `close` | Writes workspace | Run verified `aiwa-close`: update `TASKS.md`, archive and write `HANDOFF.md`, and run `check` |
+| `close` | Writes workspace (runs `--verify-cmd` if passed) | Run verified `aiwa-close`: update `TASKS.md`, optionally run `--verify-cmd` (exit code + SHA-256), optionally persist `--decision` to `PROJECT.md` via `--persist-decision`, archive and write `HANDOFF.md`, and run `check` |
 | `project-archive` | Writes workspace and local checkout registry | Move one project into a dated archive, verify its contents and clear its active and checkout pointers. Use `--dry-run` to preview. |
 | `project-restore` | Read-only with `--list` or `--dry-run`; otherwise writes workspace (and local checkout registry with `--checkout`) | List verified archived project snapshots in `90 Archive/<slug>/` or restore one into `10 Projects/<slug>/` without overwriting active work |
 | `archive-handoff` | Writes workspace | Copy a verified project `HANDOFF.md` into `90 Archive/<slug>/` |
