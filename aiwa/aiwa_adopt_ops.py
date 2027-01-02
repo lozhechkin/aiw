@@ -340,14 +340,20 @@ def adopt_repository(
     tasks_file = project_dir / "TASKS.md"
     with _aw.project_write_lock(ws_root, target_slug):
         cur_text = tasks_file.read_text(encoding="utf-8")
+        pre_malformed = markdown_docs.find_malformed_task_rows(cur_text)
+        if pre_malformed and not replace_tasks:
+            raise ValueError(
+                f"Existing TASKS.md contains malformed task table row(s) {pre_malformed}; "
+                "run `aiwa upgrade` or fix TASKS.md before re-running `aiwa adopt`."
+            )
         cur_items, _ = markdown_docs.parse_tasks_text(cur_text)
         header = (
             "# Tasks\n\n"
             "| Task | Owner | Evidence of completion | Status | Blocker or next action |\n"
             "| --- | --- | --- | --- | --- |\n"
         )
-        if not cur_items or replace_tasks:
-            if cur_items and replace_tasks:
+        if replace_tasks:
+            if cur_text.strip():
                 tasks_backup_path = _backup_tasks_file(ws_root, target_slug, tasks_file)
             if info["detectedTasks"]:
                 rows = [
@@ -375,11 +381,11 @@ def adopt_repository(
                     )
                 tasks_imported = len(parsed_items)
         else:
-            # Safe merge: preserve EVERY existing workspace task & status; append only brand-new TODO tasks
+            # Safe merge: preserve ALL existing tasks, custom notes, and extra sections in TASKS.md
             cur_keys = {item["task"].strip().lower() for item in cur_items}
             new_items = [item for item in info["detectedTasks"] if item["task"].strip().lower() not in cur_keys]
             if new_items:
-                updated_text = cur_text
+                updated_text = markdown_docs.remove_placeholder_task_row(cur_text) if not cur_items else cur_text
                 for item in new_items:
                     row_line = markdown_docs.format_task_row(
                         item["task"],

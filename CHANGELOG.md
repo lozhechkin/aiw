@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 1.5.3 (2027-01-02)
+
+Hardening release fixing all 5 issues caught autonomously by our new Layer 2 Adversarial Execution Breaker (`aiwa-blind-audit break-cli`):
+
+- **Preserve custom sections/notes in `TASKS.md` during re-`adopt` (P0):** `aiwa adopt` (without `--replace-tasks`) now inserts new `TODO.md` rows directly into the existing table (removing only the template `Example` placeholder row) instead of rewriting the whole file, preserving all custom user headings and notes; `--replace-tasks` always backs up any non-empty `TASKS.md` to `90 Archive/`.
+- **Strict detection of pipe-omitted task rows (P0):** `find_malformed_task_rows` now flags broken task table lines attached to a task table (including rows missing a trailing `|`), so `aiwa check` fails closed and `aiwa adopt` refuses to overwrite malformed `TASKS.md` silently.
+- **Untracked nested directory staleness detection (P1):** `compute_checkout_dirty_fingerprint` uses `git status --porcelain=v1 -z --untracked-files=all` and hashes untracked file contents (up to 256 KB), catching post-close edits inside brand-new untracked subdirectories (`src/new.py`).
+- **Honest JSON separation of verified vs reported results (P1):** `parse_handoff_text`, `start --json`, `summary --json`, and `status-card --json` keep `Last verified result` / `lastVerifiedResult` empty/`null` whenever verification failed or was unverified, while preserving the text under `Last reported result` / `lastReportedResult`.
+- **No automatic `verified=true` on `- Last reported result:` handoffs (P1):** `summarize_handoff_verification` returns `verified=false` and `status-card` renders `Last reported result (unverified)` when a handoff uses `- Last reported result:` without a mechanical `[checked:]` / `[verified: cmd exit=0]` tag.
+
 ## 1.5.2 (2027-01-02)
 
 - **Safe merge-preserving re-`adopt` (P0-1):** re-running `aiwa adopt` on an already-adopted repository now preserves all existing `TASKS.md` statuses (including `Done`) and workspace-only tasks by default, appends only new `TODO.md` items, and reports `existingTasksPreserved`, `tasksToAdd`, `tasksSkippedExisting`, and `statusConflicts` in both `--dry-run` and apply. Added explicit `--replace-tasks` (which backs up prior `TASKS.md` into `90 Archive/<slug>/TASKS-<date>.md` first).

@@ -91,7 +91,9 @@ def build_status_card(slug, goal, project_md_text, tasks, task_counts, handoff, 
     """Build a deterministic, shareable status card with zero machine-local paths."""
     links = extract_project_links(project_md_text, repository_url=repository_url)
     last_updated = parse_handoff_date(handoff.get("Date", ""))
-    last_result = (handoff.get("Last verified result") or "").strip()
+    verified_raw = (handoff.get("Last verified result") or "").strip()
+    reported_raw = (handoff.get("Last reported result") or "").strip()
+    last_result = verified_raw or reported_raw
     evidence = (handoff.get("Evidence") or "").strip()
     blocker = (handoff.get("Open questions or blockers") or "").strip()
     next_action = (handoff.get("Next action") or "").strip()
@@ -112,7 +114,7 @@ def build_status_card(slug, goal, project_md_text, tasks, task_counts, handoff, 
         "goal": shareable_text((goal or "").strip()),
         "lastUpdated": last_updated,
         "lastUpdatedStatus": "recorded" if last_updated else "missing",
-        "lastVerifiedResult": shareable_text(last_result) or None,
+        "lastVerifiedResult": (shareable_text(verified_raw) or None) if verification.get("verified") else None,
         "lastReportedResult": shareable_text(last_result) or None,
         "verification": verification,
         "evidence": shareable_text(evidence) or None,
@@ -132,7 +134,7 @@ def build_status_card(slug, goal, project_md_text, tasks, task_counts, handoff, 
 def render_status_card_markdown(card):
     """Render a mobile-scannable Markdown card (no wide tables, no machine-local paths)."""
     updated_label = card["lastUpdated"] if card["lastUpdated"] else "missing (no ISO date recorded)"
-    result_label = card["lastVerifiedResult"] or "Not yet recorded."
+    result_label = card["lastVerifiedResult"] or card.get("lastReportedResult") or "Not yet recorded."
     blocker_label = card["blocker"] or "None recorded."
     next_label = card["nextAction"] or "Not recorded."
     counts = card["taskCounts"]
@@ -140,7 +142,7 @@ def render_status_card_markdown(card):
     v_status = verification.get("status")
     if v_status == "failed":
         result_heading = "Last reported result (verification FAILED)"
-    elif v_status == "unverified":
+    elif not verification.get("verified") and card.get("lastReportedResult"):
         result_heading = "Last reported result (unverified)"
     else:
         result_heading = "Last verified result"
@@ -151,7 +153,7 @@ def render_status_card_markdown(card):
         f"- **Last recorded update:** {updated_label}",
         f"- **{result_heading}:** {result_label}",
     ]
-    if v_status in ("failed", "unverified") and card.get("evidence"):
+    if (v_status == "failed" or not verification.get("verified")) and card.get("evidence"):
         lines.append(f"- **Evidence:** {card['evidence']}")
     lines.extend([
         f"- **Blocker / open question:** {blocker_label}",
@@ -190,7 +192,7 @@ def evaluate_freshness(card, observed_date_str, stale_days=DEFAULT_STALE_DAYS):
     observed_date = datetime.date.fromisoformat(observed_date_str)
     if card["lastUpdated"] is None:
         return "missing", None, "missing update date"
-    if not card["lastVerifiedResult"]:
+    if not (card["lastVerifiedResult"] or card.get("lastReportedResult")):
         project_date = datetime.date.fromisoformat(card["lastUpdated"])
         age = (observed_date - project_date).days
         return "missing", age, "missing verified result"

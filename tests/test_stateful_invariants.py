@@ -124,6 +124,10 @@ class TestStatefulInvariants(unittest.TestCase):
                 "failed",
                 f"[{step_label}] expected verification.commandStatus=='failed', got {start_j.get('verification')}",
             )
+            self.assertFalse(start_j["handoff"].get("Last verified result"), f"[{step_label}] start JSON leaked verified result on failed cmd")
+            self.assertFalse(sum_j["handoff"].get("Last verified result"), f"[{step_label}] summary JSON leaked verified result on failed cmd")
+            card_j = json.loads(_run_cli(["status-card", str(ws), slug, "--json"]).stdout)
+            self.assertIsNone(card_j.get("lastVerifiedResult"), f"[{step_label}] status-card JSON leaked lastVerifiedResult on failed cmd")
             self.assertNotIn("Last verified result:", handoff_txt, f"[{step_label}] HANDOFF mislabels failed verify-cmd")
             self.assertNotIn("Last verified result:", card_txt, f"[{step_label}] status-card mislabels failed verify-cmd")
             self.assertIn("FAILED", card_txt, f"[{step_label}] status-card missing FAILED indicator")
