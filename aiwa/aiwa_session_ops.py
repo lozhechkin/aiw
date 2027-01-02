@@ -334,8 +334,14 @@ def format_handoff_log_text(data):
                 if item["hasBlocker"] and item["blocker"]
                 else ""
             )
+            dec_raw = (item.get("decisions") or "").splitlines()[0].strip() if item.get("decisions") else ""
+            dec_suffix = (
+                f" | decisions={dec_raw}"
+                if dec_raw and dec_raw.lower() not in ("none.", "none", "none recorded.", "none recorded")
+                else ""
+            )
             lines.append(
-                f"- [{date_label}] ({item['source']}: {item['file']}) {result_line} -> next: {next_line}{blocker_suffix}"
+                f"- [{date_label}] ({item['source']}: {item['file']}) {result_line} -> next: {next_line}{dec_suffix}{blocker_suffix}"
             )
     return "\n".join(lines)
 
@@ -457,6 +463,41 @@ def verify_evidence(root, target_slug, evidence_text):
     return {"status": "unverified_ref", "verified": False, "checked": None, "matchedRoot": None}
 
 
+_EMPTY_DECISION_VALUES = frozenset({"", "none", "none.", "none recorded", "none recorded."})
+_PROJECT_DECISION_PLACEHOLDER = "Record decisions that affect future work, with a date and source where available."
+
+
+def _plan_project_decision_update(project_text, chosen_date, clean_decision):
+    if clean_decision.strip().lower() in _EMPTY_DECISION_VALUES:
+        return None
+    normalized = project_text.replace("\r\n", "\n").replace("\r", "\n")
+    # Avoid duplicating an already-recorded decision text
+    for line in normalized.splitlines():
+        if clean_decision in line and line.lstrip().startswith("- "):
+            return None
+    bullet = f"- {chosen_date}: {clean_decision}"
+    heading_re = re.compile(r"^##\s+Decisions and constraints\s*$", re.IGNORECASE)
+    lines = normalized.splitlines()
+    idx = next((i for i, ln in enumerate(lines) if heading_re.match(ln.strip())), None)
+    if idx is None:
+        tail = "\n" if normalized.endswith("\n") else "\n\n"
+        return normalized.rstrip("\n") + "\n\n## Decisions and constraints\n\n" + bullet + "\n"
+    # Find section end
+    end = idx + 1
+    while end < len(lines) and not lines[end].lstrip().startswith("## "):
+        end += 1
+    sec_lines = [ln for ln in lines[idx + 1 : end] if ln.strip() != _PROJECT_DECISION_PLACEHOLDER]
+    while sec_lines and sec_lines[-1].strip() == "":
+        sec_lines.pop()
+    if not sec_lines or sec_lines[0].strip() != "":
+        sec_lines.insert(0, "")
+    sec_lines.append(bullet)
+    if end < len(lines):
+        sec_lines.append("")
+    rebuilt = lines[: idx + 1] + sec_lines + lines[end:]
+    return "\n".join(rebuilt).rstrip("\n") + "\n"
+
+
 def close_session(
     root,
     slug,
@@ -474,6 +515,7 @@ def close_session(
     strict_evidence=False,
     allow_external_evidence=False,
     dry_run=False,
+    persist_decision=False,
 ):
     if task is None and any(
         val is not None for val in (task_status, task_owner, task_evidence, task_next_action)
@@ -598,6 +640,13 @@ def close_session(
             f"- Date: {chosen_date}\n", f"- Date: {prior_valid_date}\n", 1
         )
 
+    project_file = project / "PROJECT.md"
+    require_file(project_file)
+    updated_project_text = None
+    if persist_decision:
+        existing_project_text = project_file.read_text(encoding="utf-8")
+        updated_project_text = _plan_project_decision_update(existing_project_text, chosen_date, clean_decision)
+
     if dry_run:
         return {
             "project": target_slug,
@@ -606,12 +655,15 @@ def close_session(
             "updated": False,
             "wouldUpdateTask": updated_tasks_text is not None,
             "wouldUpdateHandoff": not same_handoff,
+            "wouldUpdateProject": updated_project_text is not None,
             "taskUpdated": False,
             "handoffUpdated": False,
+            "projectUpdated": False,
             "evidenceCheck": evidence_check,
             "task": expected_task_item,
             "tasksFile": str(tasks_file),
             "handoffFile": str(handoff_file),
+            "projectFile": str(project_file),
             "archivedHandoff": None,
         }
 
@@ -634,17 +686,24 @@ def close_session(
         write_verified_text(handoff_file, handoff_content, overwrite=True)
         handoff_updated = True
 
+    project_updated = False
+    if updated_project_text is not None:
+        write_verified_text(project_file, updated_project_text, overwrite=True)
+        project_updated = True
+
     _validate_workspace(root)
     return {
         "project": target_slug,
         "date": prior_valid_date if (same_handoff and date_str is None and prior_valid_date is not None) else chosen_date,
-        "updated": task_updated or handoff_updated,
+        "updated": task_updated or handoff_updated or project_updated,
         "taskUpdated": task_updated,
         "handoffUpdated": handoff_updated,
+        "projectUpdated": project_updated,
         "evidenceCheck": evidence_check,
         "task": expected_task_item,
         "tasksFile": str(tasks_file),
         "handoffFile": str(handoff_file),
+        "projectFile": str(project_file),
         "archivedHandoff": str(archived_path) if archived_path is not None else None,
     }
 

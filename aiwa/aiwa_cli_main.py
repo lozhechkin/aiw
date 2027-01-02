@@ -167,6 +167,7 @@ def main(argv=None):
                 args.github,
                 args.checkout.expanduser() if args.checkout else None,
                 claude_md=args.claude_md,
+                allow_in_git=args.allow_in_git,
             )
             return 0
         if args.command == "init":
@@ -286,6 +287,7 @@ def main(argv=None):
                 evidence=args.evidence,
                 next_action=args.next_action,
                 decision=args.decision,
+                persist_decision=args.persist_decision,
                 blocker=args.blocker,
                 date_str=args.date,
             )
@@ -319,6 +321,7 @@ def main(argv=None):
                 evidence=args.evidence,
                 next_action=args.next_action,
                 decision=args.decision,
+                persist_decision=args.persist_decision,
                 blocker=args.blocker,
                 task=args.task,
                 task_status=args.task_status,
@@ -559,6 +562,8 @@ def main(argv=None):
         else:
             check(root)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        if getattr(args, "json", False):
+            print(json.dumps({"ok": False, "error": str(error)}, indent=2, ensure_ascii=False))
         print(f"AIWorkspace: {error}", file=sys.stderr)
         return 1
     return 0

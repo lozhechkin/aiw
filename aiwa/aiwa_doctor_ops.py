@@ -355,11 +355,23 @@ def doctor(root, workspace_parent, require_git=False, discover_drive=False,
         raise ValueError(" ".join(failures))
 
 
-def setup(root, slug, github=None, destination=None, claude_md=False):
+def setup(root, slug, github=None, destination=None, claude_md=False, allow_in_git=False):
     project_slug(slug)
     if github is not None:
         github_url(github)
     require_directory(root.parent)
+    if (
+        not allow_in_git
+        and not root.is_symlink()
+        and root.is_dir()
+        and (root / ".git").exists()
+        and not (root / "10 Projects").is_dir()
+    ):
+        raise ValueError(
+            f"Refusing to initialize AIWorkspace inside an existing Git repository ({root}). "
+            f"Keep your workspace outside active code repos (e.g. 'aiwa setup ~/AIWorkspace {slug} --github <url> --checkout {root}'), "
+            "or pass --allow-in-git if you intentionally want to version the workspace itself."
+        )
     existing_checkout = False
     if destination is not None:
         if github is None:
@@ -378,7 +390,12 @@ def setup(root, slug, github=None, destination=None, claude_md=False):
             existing_checkout = True
     if not root.is_symlink() and (not root.exists() or (root.is_dir() and not any(root.iterdir()))):
         init(root, claude_md=claude_md)
-    elif not root.is_symlink() and root.is_dir() and (root / "AGENTS.md").is_file() and not (root / "AGENTS.md").is_symlink():
+    elif not root.is_symlink() and root.is_dir() and (
+        ((root / "AGENTS.md").is_file() and not (root / "AGENTS.md").is_symlink())
+        or (allow_in_git and (root / ".git").exists())
+    ):
+        if not (root / "AGENTS.md").exists() and not (root / "AGENTS.md").is_symlink():
+            write_verified_text(root / "AGENTS.md", _aw.template("AGENTS.md"))
         for name in _aw.DIRECTORIES:
             subdir = root / name
             if not subdir.exists() and not subdir.is_symlink():
