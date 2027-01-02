@@ -9,14 +9,14 @@
 </p>
 
 <p align="center">
-  <code>/\\\/\//\</code> · <a href="https://aiwa.build"><strong>aiwa.build</strong></a> · <a href="https://aiwa.build/#scenarios">What You Can Build</a> · <a href="https://aiwa.build/#lego">Stack Builder</a> · <a href="https://aiwa.build/#roadmap">Roadmap</a> · <a href="https://aiwa.build/founder/">Founder's OS</a> · <a href="https://github.com/lozhechkin/aiw/discussions">Discussions</a>
+  <code>/\\\/\//\</code> · <a href="https://aiwa.build"><strong>aiwa.build</strong></a> · <a href="https://aiwa.build/#scenarios">What You Can Build</a> · <a href="https://aiwa.build/modules/#lego">Stack Builder</a> · <a href="https://aiwa.build/modules/#roadmap">Roadmap</a> · <a href="https://aiwa.build/founder/">Founder's OS</a> · <a href="https://github.com/lozhechkin/aiw/discussions">Discussions</a>
 </p>
 
 # AIWA — Build Your Own AI Workspace. Start With One Problem Today.
 
 **Own your AI memory. Swap any model.**
 
-**AIWA** (*AI Workspace AIWA* — a recursive acronym in the GNU tradition, named after **quince** — *айва / Cydonia*) is a free, MIT-licensed, Arduino-style open-source toolkit for building your own personal AI workspace on top of plain **Markdown** and **Git** — with zero external dependencies in the core CLI and zero vendor lock-in.
+**AIWA** (*AI Workspace AIWA* — a recursive acronym in the GNU tradition, named after **quince** — *айва / Cydonia*) is a free, MIT-licensed, modular open-source toolkit for building your own personal AI workspace on top of plain **Markdown** and **Git** — with zero external dependencies in the core CLI and zero vendor lock-in.
 
 - **Start in 2 minutes** with the problem you have today: structured cross-model handoffs (`aiwa close` → `HANDOFF.md` → `aiwa start`) across Claude, Codex, ChatGPT, Gemini, Cursor, and `$0` local Ollama.
 - **Grow only as you need:** snap on independent opt-in modules for local LLM routing, AI subscription & TCO tracking, a Second Brain Wiki, mobile/voice capture, scoped GitHub MCP access, and software-factory discipline.
@@ -39,13 +39,15 @@ Requires only **Python 3.9+** and **Git** (pure standard library — zero extern
 # 0. Try the 10-second offline walkthrough with zero setup (auto-cleans temp files)
 python3 aiworkspace.py demo
 
-# 1. Or create a real workspace directly from a clone (or install `aiwa` via: python3 -m pip install --no-deps .)
+# 1. Clone pinned release & install cleanly (`pipx install .` or `python3 -m pip install --no-deps .`):
+#    git clone --branch v1.3.1 --depth 1 https://github.com/lozhechkin/aiw.git && cd aiw
 python3 aiworkspace.py setup ~/AIWorkspace-demo demo
 
 # 2. End a work block in Model A (records structured TASKS.md + HANDOFF.md)
 python3 aiworkspace.py close ~/AIWorkspace-demo demo \
   --result "API spec drafted and reviewed" \
   --evidence "10 Projects/demo/TASKS.md" \
+  --task "Draft API spec" \
   --next-action "Implement tests in Codex, Gemini, or local Ollama"
 
 # 3. Pick up from the exact verified state in any other model or device
@@ -57,13 +59,13 @@ python3 aiworkspace.py check ~/AIWorkspace-demo
 
 ### 5 daily commands first
 
-`demo` · `setup` · `start` · `close` · `handoff-log` — the remaining commands (`doctor`, `check`, skills bundles, deploy gates, PR queues, etc.) are documented in [docs/CLI-REFERENCE.md](docs/CLI-REFERENCE.md).
+`demo` · `setup` · `status` · `start` · `close` (plus `handoff-log` for history search) — the remaining commands (`doctor`, `check`, skills bundles, deploy gates, PR queues, etc.) are documented in [docs/CLI-REFERENCE.md](docs/CLI-REFERENCE.md).
 
 ## Modular Toolkit & Public Roadmap
 
 | Horizon | Components | Details |
 | --- | --- | --- |
-| **Available today** | **AIWA Core** + 16 DIY modules (`llm-router`, `finops-registry`, `AI Subscription Manager` (Beta), `second-brain-wiki`, `vault-and-secrets-guard` (Beta), `personal-chief-of-staff` (Beta), `voice-to-action` (Beta), `telegram-inbox-worker`, `github-mcp-proxy`, `sync-and-factory`, `integration-hub` (Beta), `dynamic-workflows` (Beta), `mobile-companion` (Beta), `corp-edition` (Beta), `session-hub` (Beta), `gws-bridge` (Beta)) + [`aiwa eval`](docs/EVAL.md) (Beta) | [Modules catalog](modules/README.md) · [`catalog/modules.json`](catalog/modules.json) |
+| **Available today** | **AIWA Core** + 16 DIY modules (`llm-router`, `finops-registry`, `AI Subscription Manager` (Beta), `second-brain-wiki`, `vault-and-secrets-guard` (Beta), `personal-chief-of-staff` (Beta), `voice-to-action` (Beta), `telegram-inbox-worker` (Beta), `github-mcp-proxy` (Beta), `sync-and-factory`, `integration-hub` (Beta), `dynamic-workflows` (Beta), `mobile-companion` (Beta), `corp-edition` (Beta), `session-hub` (Beta), `gws-bridge` (Beta)) + [`aiwa eval`](docs/EVAL.md) (Beta) | [Modules catalog](modules/README.md) · [`catalog/modules.json`](catalog/modules.json) |
 | **Coming next** | *Wave 1 shipped as v1 Beta!* Next wave is open for community voting in [Discussions #105](https://github.com/lozhechkin/aiw/discussions/105) | [Extraction backlog](docs/ROADMAP-MODULES.md) |
 | **On the horizon** | **Multi-Agent Orchestrator**, **Autonomous Product Owner**, **Mission Control (Local Panel)** *(running in founder's workspace)* | [Extraction backlog](docs/ROADMAP-MODULES.md) · [Founder's OS walkthrough](https://aiwa.build/founder/) |
 
@@ -99,10 +101,10 @@ Point any AI assistant at your workspace's `AGENTS.md` and project folder. Use `
 
 ## Package install and reference documentation
 
-Run directly via `python3 aiworkspace.py ...` (zero-install launcher shim), or install the `aiwa` CLI cleanly via `pipx install .` / `python3 -m pip install --no-deps .` (all internal modules now live inside the `aiwa` package — zero flat top-level module pollution in `site-packages`). For signed release archives built with `release-dist`, verify checksums with `release-verify`.
+Run directly via `python3 aiworkspace.py ...` (zero-install launcher shim), or install the `aiwa` CLI cleanly via `pipx install .` / `python3 -m pip install --no-deps .` (all internal modules now live inside the `aiwa` package — zero flat top-level module pollution in `site-packages`). Verify GitHub Release tarball checksums with `sha256sum -c SHA256SUMS.txt` (or build/verify OpenSSH-signed manifests with `aiwa release-manifest` and `aiwa release-verify`). Note: AIWA Core CLI has zero third-party dependencies; optional Cloudflare Worker modules require Node.js/npm and encrypted vault operations require the `age` binary.
 
 - [Modules catalog](modules/README.md) · [Machine-readable catalog](catalog/modules.json) · [Module extraction roadmap](docs/ROADMAP-MODULES.md)
-- [CLI reference (49 commands)](docs/CLI-REFERENCE.md) · [Frozen v1 schemas](docs/SCHEMAS-V1.md) · [Signed release distribution](docs/RELEASE-DISTRIBUTION.md)
+- [CLI reference (53 commands)](docs/CLI-REFERENCE.md) · [Frozen v1 schemas](docs/SCHEMAS-V1.md) · [Signed release distribution](docs/RELEASE-DISTRIBUTION.md)
 - [Portable skills bundles](docs/SKILLS-BUNDLE.md) · [Multi-host sync discovery](docs/MULTI-HOST-SYNC.md) · [Status cards](docs/STATUS-CARDS.md) · [Voice handoffs](docs/VOICE-HANDOFF.md)
 - [Architecture](docs/ARCHITECTURE.md) · [Core v0.1–v1.0 history](docs/ROADMAP.md) · [Release notes](CHANGELOG.md)
 

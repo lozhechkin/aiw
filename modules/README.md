@@ -24,7 +24,7 @@ The machine-readable source of truth for all modules, starter presets, user scen
 | **Mobile Companion Bridge (Beta)** | [`modules/mobile-companion/`](mobile-companion/README.md) | Bring-Your-Own-Server Mobile Protocol v1 bridge with `aiwa://pair` QR onboarding, Inbox capture, offline wiki & plugin manifests | Pure Python 3.9+ stdlib | Running |
 | **Corporate Edition (Beta)** | [`modules/corp-edition/`](corp-edition/README.md) | Individual enterprise mode for internal Corporate LLM Gateways (corp/local/BYOK/ToS-gated personal), MCP class elevation, DLP & Security Sheet | Pure Python 3.9+ stdlib | New (Beta) |
 | **Session Hub & Multi-Backend Chat (Beta)** | [`modules/session-hub/`](session-hub/README.md) | Portable SQLite WAL thread store, backend switcher (Codex, Claude, Gemini, OpenCode, Ollama, SSH), streaming & Stop/Cancel control | Pure Python 3.9+ stdlib + SQLite | Running |
-| **Portable GWS Bridge (Beta)** | [`modules/gws-bridge/`](gws-bridge/README.md) | Provider-independent 3-tier Google Drive/Docs/Gmail/Calendar CLI bridge (`standalone-oauth` -> `gog-cli` -> IDE plugin) | Pure Python 3.9+ stdlib | Running |
+| **Portable GWS Bridge (Beta)** | [`modules/gws-bridge/`](gws-bridge/README.md) | Provider-independent 3-tier Google Gmail, Calendar & Drive (standalone OAuth) CLI bridge (`standalone-oauth` -> `gog-cli` -> IDE plugin) | Pure Python 3.9+ stdlib | Running |
 
 ## Companion Tooling
 
@@ -34,7 +34,7 @@ The machine-readable source of truth for all modules, starter presets, user scen
 
 ## Coming Next & On the Horizon
 
-See [`docs/ROADMAP-MODULES.md`](../docs/ROADMAP-MODULES.md), [Discussions #105](https://github.com/lozhechkin/aiw/discussions/105), and [`https://aiwa.build/#roadmap`](https://aiwa.build/#roadmap) for detailed extraction plans, community voting, and honest maturity statuses:
+See [`docs/ROADMAP-MODULES.md`](../docs/ROADMAP-MODULES.md), [Discussions #105](https://github.com/lozhechkin/aiw/discussions/105), and [`https://aiwa.build/modules/#roadmap`](https://aiwa.build/modules/#roadmap) for detailed extraction plans, community voting, and honest maturity statuses:
 
 - **Coming next:** *All 4 modules from the first extraction wave (`AI Subscription Manager`, `Vault & Secrets Guard`, `Personal AI Chief of Staff`, `Voice to Action`) are now shipped as v1 Beta!* Vote on the next wave in [Discussions #105](https://github.com/lozhechkin/aiw/discussions/105).
 - **On the horizon:** `Multi-Agent Orchestrator`, `Autonomous Product Owner`, and `Mission Control (Local Panel)` *(running in founder's workspace)*.

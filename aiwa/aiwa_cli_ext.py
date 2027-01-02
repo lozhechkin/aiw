@@ -16,7 +16,10 @@ import sys
 import tempfile
 import unicodedata
 
-import aiwa_eval
+try:
+    import aiwa_eval
+except ImportError:
+    aiwa_eval = None
 from . import deploy
 from . import integrations
 from . import markdown_docs

@@ -16,7 +16,10 @@ import sys
 import tempfile
 import unicodedata
 
-import aiwa_eval
+try:
+    import aiwa_eval
+except ImportError:
+    aiwa_eval = None
 from . import deploy
 from . import integrations
 from . import markdown_docs
@@ -117,6 +120,23 @@ def record_handoff(
             "handoff": str(handoff_file),
             "archivedHandoff": None,
             "updated": False,
+        }
+
+    if dry_run:
+        return {
+            "project": target_slug,
+            "date": prior_valid_date if (same_handoff and date_str is None and prior_valid_date is not None) else chosen_date,
+            "dryRun": True,
+            "updated": False,
+            "wouldUpdateTask": updated_tasks_text is not None,
+            "wouldUpdateHandoff": not same_handoff,
+            "taskUpdated": False,
+            "handoffUpdated": False,
+            "evidenceCheck": evidence_check,
+            "task": expected_task_item,
+            "tasksFile": str(tasks_file),
+            "handoffFile": str(handoff_file),
+            "archivedHandoff": None,
         }
 
     archived_path = None
@@ -359,7 +379,7 @@ def format_evidence_line(clean_evidence, evidence_check):
 
 
 def _resolve_project_checkout(root, target_slug):
-    """Return resolved Path to the project's registered Git checkout outside workspace, if valid."""
+    """Return resolved Path to the project's validated registered Git checkout outside workspace."""
     try:
         checkout = _aw.lookup_checkout(root, target_slug)
     except Exception:
@@ -370,65 +390,77 @@ def _resolve_project_checkout(root, target_slug):
         resolved = Path(checkout).resolve()
     except OSError:
         return None
-    if resolved.is_dir():
-        return resolved
-    return None
+    if not resolved.is_dir():
+        return None
+    project_dir = Path(root).resolve() / "10 Projects" / target_slug
+    expected_github = None
+    try:
+        expected_github = project_repository(project_dir, expected_slug=target_slug)
+    except Exception:
+        pass
+    if not _aw.is_valid_checkout(resolved, expected_github=expected_github):
+        return None
+    return resolved
 
 
 def verify_evidence(root, target_slug, evidence_text):
     """Best-effort, read-only verification of --evidence references.
 
-    Checks registered project Git checkout first (which lives outside synced workspace),
-    then workspace root across all canonical DIRECTORIES.
+    Checks the project's validated registered Git checkout FIRST (outside synced workspace),
+    then project directory and workspace root across all canonical DIRECTORIES.
 
     Returns a dict with:
       - status: verified_file | verified_dir | verified_commit | missing_path | external_ref | unverified_ref
       - verified: bool
       - checked: matched relative path, commit SHA, or external ref (or None)
+      - matchedRoot: 'checkout' | 'workspace' | None
     """
     text = evidence_text.strip().strip("`")
     if not text:
-        return {"status": "unverified_ref", "verified": False, "checked": None}
+        return {"status": "unverified_ref", "verified": False, "checked": None, "matchedRoot": None}
 
     if text.startswith(("http://", "https://")) or _EXTERNAL_PR_RE.match(text):
-        return {"status": "external_ref", "verified": False, "checked": text}
+        return {"status": "external_ref", "verified": False, "checked": text, "matchedRoot": None}
 
     root_resolved = Path(root).resolve()
     project_dir = (root_resolved / "10 Projects" / target_slug).resolve()
     checkout_dir = _resolve_project_checkout(root_resolved, target_slug)
 
+    raw_path = text.replace("\\", "/")
+    # 1. Direct existence check (checkout FIRST, then project dir, then workspace root)
+    #    Handles bare filenames (LICENSE, Makefile, src, 20 Library) AND paths with spaces (docs/API spec.md)
+    search_triples = []
+    if checkout_dir is not None:
+        search_triples.append(("checkout", checkout_dir, checkout_dir / raw_path))
+    search_triples.append(("workspace", root_resolved, project_dir / raw_path))
+    search_triples.append(("workspace", root_resolved, root_resolved / raw_path))
+
+    for root_kind, base_dir, cand in search_triples:
+        try:
+            resolved = cand.resolve()
+            rel = resolved.relative_to(base_dir)
+        except (OSError, ValueError):
+            continue
+        if resolved.is_file():
+            return {"status": "verified_file", "verified": True, "checked": str(rel), "matchedRoot": root_kind}
+        if resolved.is_dir():
+            return {"status": "verified_dir", "verified": True, "checked": str(rel), "matchedRoot": root_kind}
+
+    # 2. If not found, check if it looks like a missing path
     ws_prefixes = tuple(f"{d}/" for d in _aw.DIRECTORIES)
     looks_like_path = (
-        (" " not in text)
-        and ("/" in text or "\\" in text or text.lower().endswith(_PATH_EXT_SUFFIXES))
+        ("/" in text or "\\" in text or (" " not in text and text.lower().endswith(_PATH_EXT_SUFFIXES)))
     ) or text.startswith(ws_prefixes)
+    if looks_like_path and not (" " in text and not text.startswith(ws_prefixes) and "/" not in text):
+        return {"status": "missing_path", "verified": False, "checked": raw_path, "matchedRoot": None}
 
-    if looks_like_path:
-        raw_path = text.replace("\\", "/")
-        search_pairs = [
-            (root_resolved, root_resolved / raw_path),
-            (root_resolved, project_dir / raw_path),
-        ]
-        if checkout_dir is not None:
-            search_pairs.append((checkout_dir, checkout_dir / raw_path))
-        for base_dir, cand in search_pairs:
-            try:
-                resolved = cand.resolve()
-                rel = resolved.relative_to(base_dir)
-            except (OSError, ValueError):
-                continue
-            if resolved.is_file():
-                return {"status": "verified_file", "verified": True, "checked": str(rel)}
-            if resolved.is_dir():
-                return {"status": "verified_dir", "verified": True, "checked": str(rel)}
-        return {"status": "missing_path", "verified": False, "checked": raw_path}
-
+    # 3. Git commit SHA check (registered checkout FIRST, then workspace root)
     if _COMMIT_SHA_RE.match(text):
-        git_dirs = []
+        git_pairs = []
         if checkout_dir is not None:
-            git_dirs.append(checkout_dir)
-        git_dirs.append(root_resolved)
-        for git_dir in git_dirs:
+            git_pairs.append(("checkout", checkout_dir))
+        git_pairs.append(("workspace", root_resolved))
+        for root_kind, git_dir in git_pairs:
             proc = subprocess.run(
                 ["git", "-C", str(git_dir), "cat-file", "-e", f"{text}^{{commit}}"],
                 stdout=subprocess.DEVNULL,
@@ -436,10 +468,10 @@ def verify_evidence(root, target_slug, evidence_text):
                 check=False,
             )
             if proc.returncode == 0:
-                return {"status": "verified_commit", "verified": True, "checked": text}
-        return {"status": "unverified_ref", "verified": False, "checked": None}
+                return {"status": "verified_commit", "verified": True, "checked": text, "matchedRoot": root_kind}
+        return {"status": "unverified_ref", "verified": False, "checked": None, "matchedRoot": None}
 
-    return {"status": "unverified_ref", "verified": False, "checked": None}
+    return {"status": "unverified_ref", "verified": False, "checked": None, "matchedRoot": None}
 
 
 def close_session(
@@ -458,6 +490,7 @@ def close_session(
     date_str=None,
     strict_evidence=False,
     allow_external_evidence=False,
+    dry_run=False,
 ):
     if task is None and any(
         val is not None for val in (task_status, task_owner, task_evidence, task_next_action)
@@ -581,6 +614,23 @@ def close_session(
         same_handoff = existing_handoff == handoff_content.replace(
             f"- Date: {chosen_date}\n", f"- Date: {prior_valid_date}\n", 1
         )
+
+    if dry_run:
+        return {
+            "project": target_slug,
+            "date": prior_valid_date if (same_handoff and date_str is None and prior_valid_date is not None) else chosen_date,
+            "dryRun": True,
+            "updated": False,
+            "wouldUpdateTask": updated_tasks_text is not None,
+            "wouldUpdateHandoff": not same_handoff,
+            "taskUpdated": False,
+            "handoffUpdated": False,
+            "evidenceCheck": evidence_check,
+            "task": expected_task_item,
+            "tasksFile": str(tasks_file),
+            "handoffFile": str(handoff_file),
+            "archivedHandoff": None,
+        }
 
     archived_path = None
     if not same_handoff:

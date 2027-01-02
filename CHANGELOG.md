@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 1.3.1 (2027-01-02)
+
+- **True atomic per-file writes:** `write_verified_text` now writes to a sibling temporary file with `os.fsync` + `os.replace` before readback verification.
+- **Checkout-first & validated `--evidence` verification:** `verify_evidence()` now checks the validated project Git checkout (`is_valid_checkout`) FIRST for files, directories, and commits, reports `matchedRoot` (`checkout` | `workspace`), handles bare names (`LICENSE`, `Makefile`, `20 Library`) and paths with spaces, and adds `aiwa close --dry-run`.
+- **Core `TASKS.md` interoperability fixes:** `modules/personal-chief-of-staff/cos/gtd.py` now detects Core's 5-column `Task | Owner | Evidence | Status | Next action` header and skips the `Example` placeholder row; `modules/voice-to-action/vta/writer.py` appends Core-compatible 5-column rows when a task table exists; `modules/mobile-companion/mobile_server.py` excludes `raw/` and skips `confidential`/`secret` pages in wiki snapshots.
+- **Optional `aiwa_eval` decoupling:** Core CLI starts cleanly even if `aiwa_eval` is removed.
+- **Catalog & docs parity:** synced `catalog/modules.json` (`1.4.0`, `v1.3.1`, 21 entries including `aiwa-eval`), fixed broken Session Hub / GWS Bridge / Vault / Corp Edition catalog commands, aligned 53-command count and 5 daily commands (`demo`, `setup`, `status`, `start`, `close`).
+
 ## 1.3.0 (2027-01-02)
 
 - **Clean `aiwa/` Python package:** moved all 24 flat top-level modules (`deploy`, `integrations`, `markdown_docs`, `status_cards`, `workspace_ops`, `release_dist`, `skills_bundle`, etc.) inside the `aiwa/` package while preserving `aiworkspace.py` at repo root as a zero-install launcher shim (`python3 aiworkspace.py ...`). Zero flat-module pollution in `site-packages`.

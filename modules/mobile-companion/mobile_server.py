@@ -359,12 +359,20 @@ class WorkspaceMobileBackend:
                 break
             if path.is_symlink() or not path.is_file():
                 continue
+            rel_parts = path.relative_to(self.wiki_dir).parts
             rel = path.relative_to(self.wiki_dir).as_posix()
-            if any(part.startswith(".") for part in path.relative_to(self.wiki_dir).parts):
+            if any(part.startswith(".") for part in rel_parts):
+                continue
+            # Fail-closed privacy guard: never export raw/ source dumps
+            if rel_parts and rel_parts[0] == "raw":
                 continue
             try:
                 raw = path.read_bytes()[:MAX_PAGE_BYTES].decode("utf-8", errors="replace")
             except OSError:
+                continue
+            # Fail-closed sensitivity check: skip confidential/secret frontmatter pages
+            sens_match = re.search(r"(?mi)^sensitivity:\s*([a-z0-9_-]+)", raw[:1024])
+            if sens_match and sens_match.group(1).lower() not in ("public", "personal"):
                 continue
             clean = strip_wiki_access_fields(raw)
             title = path.stem
