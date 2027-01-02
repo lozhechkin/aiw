@@ -22,15 +22,15 @@ ALLOWED_BY_MAX = {
     "public": frozenset({"public"}),
     "personal": frozenset({"public", "personal"}),
 }
-SKIP_DIRS = frozenset({".git", "node_modules", ".venv", "__pycache__"})
+SKIP_DIRS = frozenset({".git", "node_modules", ".venv", "__pycache__", "raw"})
 FRONTMATTER_RE = re.compile(r"\A---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|\Z)")
 
 
 def _parse_and_strip_frontmatter(text: str) -> tuple[str | None, str, bool]:
-    """Return (sensitivity, cleaned_text_without_access_block, stripped_access_flag)."""
+    """Return (sensitivity, cleaned_text_without_access_block, stripped_access_flag). Fail-closed: missing frontmatter -> None."""
     m = FRONTMATTER_RE.match(text)
     if not m:
-        return "personal", text, False
+        return None, text, False
 
     fm_lines = m.group(1).splitlines()
     sensitivity: str | None = None

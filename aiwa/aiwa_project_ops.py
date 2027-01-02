@@ -630,6 +630,8 @@ def workspace_status(root):
 
     project_dirs = list(iter_project_dirs(root))
     selected = active_project(root)
+    if selected is None and len(project_dirs) == 1:
+        selected = project_dirs[0].name
     inbox_dir = root / "00 Inbox"
     note_count = 0
     if inbox_dir.is_dir():

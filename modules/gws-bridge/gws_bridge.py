@@ -227,12 +227,12 @@ def detect_status(token_path: Path = DEFAULT_TOKEN_PATH) -> dict[str, Any]:
     except GwsBridgeError as exc:
         err = str(exc)[:140]
     gog = bool(shutil.which("gog"))
-    active = "standalone-oauth" if ready else ("gog-cli" if gog else "unconfigured")
+    active = "standalone-oauth" if ready else "unconfigured"
     return {
-        "ok": active != "unconfigured",
+        "ok": active == "standalone-oauth",
         "read_only": True,
         "active_provider": active,
-        "vendor_independent": active in ("standalone-oauth", "gog-cli"),
+        "vendor_independent": active == "standalone-oauth",
         "standalone_oauth": {"ready": ready, "error": err},
         "gog_cli": {"installed": gog},
     }

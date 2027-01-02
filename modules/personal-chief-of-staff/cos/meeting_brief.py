@@ -26,20 +26,23 @@ def _load_safe_wiki_snippets(wiki_dir: Path | None, keywords: set[str]) -> list[
         return []
 
     for path in sorted(wiki_dir.rglob("*.md")):
+        rel_parts = path.relative_to(wiki_dir).parts
+        if rel_parts and (rel_parts[0] == "raw" or path.name.lower() == "index.md"):
+            continue
         st = os.lstat(path)
         if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
             continue
         raw = path.read_text(encoding="utf-8", errors="ignore")
         fm = FRONTMATTER_RE.match(raw)
-        sensitivity = "personal"
+        sensitivity = "unknown"
         body = raw
         if fm:
             body = raw[fm.end() :]
             for line in fm.group(1).splitlines():
-                sm = re.match(r"^sensitivity\s*:\s*(.*)$", line.strip())
+                sm = re.match(r"^\s*sensitivity\s*:\s*(.*)$", line, flags=re.IGNORECASE)
                 if sm:
                     sensitivity = sm.group(1).strip().strip("\"'").lower()
-        # Fail-closed: only public & personal notes may appear in meeting briefs
+        # Strict fail-closed: only explicitly tagged public & personal notes may appear in meeting briefs
         if sensitivity not in ALLOWED_WIKI_TIERS:
             continue
         haystack = (path.stem + " " + body[:500]).lower()

@@ -58,9 +58,18 @@ class MobileCompanionModuleTests(unittest.TestCase):
             plugins.mkdir(parents=True)
             (root / "TASKS.md").write_text("- [ ] Ship mobile companion\n- [x] Done item\n", encoding="utf-8")
             (wiki / "home.md").write_text(
-                "# Home\naccess: pin-123456\n  extra: hidden\nVisible content\n",
+                "---\nsensitivity: personal\n---\n# Home\naccess: pin-123456\n  extra: hidden\nVisible content\n",
                 encoding="utf-8",
             )
+            # Fail-closed security fixtures that MUST all be excluded from mobile snapshots:
+            (wiki / "confidential_late_fm.md").write_text(
+                "---\nnotes: " + ("x" * 1500) + "\nsensitivity: confidential\n---\n# Secret Body\nNEVER_EXPORT\n",
+                encoding="utf-8",
+            )
+            (wiki / "unclassified.md").write_text("# Unclassified\nNO_FRONTMATTER\n", encoding="utf-8")
+            (wiki / "index.md").write_text("# Generated Index\n- confidential_late_fm\n", encoding="utf-8")
+            (wiki / "raw").mkdir()
+            (wiki / "raw" / "source.md").write_text("---\nsensitivity: personal\n---\n# Raw Dump\n", encoding="utf-8")
             (plugins / "manifest.json").write_text(
                 json.dumps({"id": "scratchpad-demo", "title": "Offline Scratchpad", "version": "1.0.0", "offline": True}),
                 encoding="utf-8",

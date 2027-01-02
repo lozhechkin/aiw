@@ -1,6 +1,6 @@
 {
   "schema": "aiwa-modules-catalog-v1",
-  "catalog_version": "1.4.0",
+  "catalog_version": "1.4.1",
   "last_verified": "2027-01-02",
   "repository": "https://github.com/lozhechkin/aiw",
   "site_origin": "https://aiwa.build",
@@ -48,7 +48,7 @@
       "discussions_url": "https://github.com/lozhechkin/aiw/discussions/categories/ideas",
       "issues_url": "https://github.com/lozhechkin/aiw/issues/new?template=feature_request.yml&title=%5BModule%5D+AIWA+Core",
       "install_commands": [
-        "git clone --branch v1.3.1 --depth 1 https://github.com/lozhechkin/aiw.git && cd aiw",
+        "git clone --branch v1.3.2 --depth 1 https://github.com/lozhechkin/aiw.git && cd aiw",
         "python3 aiworkspace.py demo",
         "pipx install .  # or: python3 -m pip install --no-deps .",
         "aiwa setup ~/AIWorkspace demo && aiwa start ~/AIWorkspace demo"
@@ -171,7 +171,7 @@
         "aiwa-core"
       ],
       "runtime_requirements": "Node.js 22+ (for tests/deploy), Wrangler CLI",
-      "infrastructure_requirements": "Cloudflare Workers Free account + Telegram bot token",
+      "infrastructure_requirements": "Cloudflare Workers Free account, Node.js 22.12+, Wrangler, Telegram bot token, and Google OAuth credentials for Drive writeback.",
       "supported_platforms": [
         "Cloudflare Workers",
         "iOS",
@@ -205,7 +205,7 @@
         "aiwa-core"
       ],
       "runtime_requirements": "Node.js 22.12+, TypeScript, Wrangler CLI",
-      "infrastructure_requirements": "Cloudflare Workers Free account + GitHub OAuth / App credentials",
+      "infrastructure_requirements": "Cloudflare Workers Free account, Node.js 22.12+, Wrangler, and a scoped GitHub Personal Access Token (`GITHUB_MCP_PAT`).",
       "supported_platforms": [
         "Cloudflare Workers",
         "macOS",
@@ -251,7 +251,7 @@
       "discussions_url": "https://github.com/lozhechkin/aiw/discussions/categories/ideas",
       "issues_url": "https://github.com/lozhechkin/aiw/issues/new?template=feature_request.yml&title=%5BModule%5D+Sync+and+Factory",
       "install_commands": [
-        "python3 aiworkspace.py skills-bundle --skill-dir modules/sync-and-factory/skills/aiwa-build --output /tmp/aiwa-build-bundle --revision v1.3.1 --json",
+        "python3 aiworkspace.py skills-bundle --skill-dir modules/sync-and-factory/skills/aiwa-build --output /tmp/aiwa-build-bundle --revision v1.3.2 --json",
         "python3 aiworkspace.py skills-verify --bundle /tmp/aiwa-build-bundle --json"
       ],
       "last_verified": "2027-01-02"
@@ -546,8 +546,8 @@
       "discussions_url": "https://github.com/lozhechkin/aiw/discussions/105",
       "issues_url": "https://github.com/lozhechkin/aiw/issues/new?template=feature_request.yml&title=%5BModule%5D+Corporate+Edition",
       "install_commands": [
-        "python3 modules/corp-edition/corp_edition.py init ~/work/aiwa-corp --apply",
-        "python3 modules/corp-edition/corp_edition.py hybrid-check ~/AIWorkspace ~/work/aiwa-corp"
+        "python3 modules/corp-edition/corp_edition.py init ~/work/aiwa-corp  # dry-run preview (add --apply to create)",
+        "python3 modules/corp-edition/corp_edition.py hybrid-check ~/work/aiwa-corp --personal-dir ~/AIWorkspace"
       ],
       "last_verified": "2027-01-02"
     },
@@ -924,6 +924,6 @@
     "proposal_url": "https://github.com/lozhechkin/aiw/discussions/categories/ideas",
     "contributing_url": "https://github.com/lozhechkin/aiw/blob/main/CONTRIBUTING.md"
   },
-  "cli_version": "1.3.1",
-  "cli_tag": "v1.3.1"
+  "cli_version": "1.3.2",
+  "cli_tag": "v1.3.2"
 }

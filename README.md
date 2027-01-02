@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <code>/\\\/\//\</code> · <a href="https://aiwa.build"><strong>aiwa.build</strong></a> · <a href="https://aiwa.build/#scenarios">What You Can Build</a> · <a href="https://aiwa.build/modules/#lego">Stack Builder</a> · <a href="https://aiwa.build/modules/#roadmap">Roadmap</a> · <a href="https://aiwa.build/founder/">Founder's OS</a> · <a href="https://github.com/lozhechkin/aiw/discussions">Discussions</a>
+  <code>/\\\/\//\</code> · <a href="https://aiwa.build"><strong>aiwa.build</strong></a> · <a href="https://aiwa.build/#scenarios">What You Can Build</a> · <a href="https://aiwa.build/modules/">Stack Builder</a> · <a href="https://aiwa.build/modules/#roadmap">Roadmap</a> · <a href="https://aiwa.build/founder/">Founder's OS</a> · <a href="https://github.com/lozhechkin/aiw/discussions">Discussions</a>
 </p>
 
 # AIWA — Build Your Own AI Workspace. Start With One Problem Today.
@@ -40,7 +40,7 @@ Requires only **Python 3.9+** and **Git** (pure standard library — zero extern
 python3 aiworkspace.py demo
 
 # 1. Clone pinned release & install cleanly (`pipx install .` or `python3 -m pip install --no-deps .`):
-#    git clone --branch v1.3.1 --depth 1 https://github.com/lozhechkin/aiw.git && cd aiw
+#    git clone --branch v1.3.2 --depth 1 https://github.com/lozhechkin/aiw.git && cd aiw
 python3 aiworkspace.py setup ~/AIWorkspace-demo demo
 
 # 2. End a work block in Model A (records structured TASKS.md + HANDOFF.md)

@@ -205,32 +205,70 @@ class WorkspaceMobileBackend:
         }
 
     def _read_open_tasks(self) -> list[dict[str, Any]]:
-        tasks_path = self.workspace_root / "TASKS.md"
-        if not _safe_is_file(tasks_path):
-            return []
         decisions: list[dict[str, Any]] = []
-        for idx, line in enumerate(tasks_path.read_text(encoding="utf-8", errors="replace").splitlines(), start=1):
-            m = TASK_LINE_RE.match(line)
-            if not m:
-                continue
-            title = m.group(1).strip()
-            if not title or contains_secret(title):
-                continue
-            decisions.append(
-                {
-                    "id": f"task-{idx}",
-                    "source": "task",
-                    "level": "C",
-                    "project": self.workspace_root.name,
-                    "confidential": False,
-                    "title": title[:180],
-                    "status": "open",
-                    "actions": [
-                        {"id": "done", "label": "DONE", "style": "ok"},
-                        {"id": "defer", "label": "DEFER", "style": "muted"},
-                    ],
-                }
-            )
+        # 1. Read Core 5-column Markdown tables from 10 Projects/<slug>/TASKS.md
+        projects_dir = self.workspace_root / "10 Projects"
+        if _safe_is_dir(projects_dir):
+            for proj in sorted(projects_dir.iterdir()):
+                if not _safe_is_dir(proj):
+                    continue
+                tpath = proj / "TASKS.md"
+                if not _safe_is_file(tpath):
+                    continue
+                for idx, line in enumerate(tpath.read_text(encoding="utf-8", errors="replace").splitlines(), start=1):
+                    s = line.strip()
+                    if not (s.startswith("|") and s.endswith("|")):
+                        continue
+                    cells = [c.strip() for c in s.strip("|").split("|")]
+                    if len(cells) < 4 or all(set(c) <= {"-", ":", " "} for c in cells):
+                        continue
+                    if cells[0].lower() in ("task", "id", "#"):
+                        continue
+                    title, owner, status = cells[0], cells[1], cells[3].lower()
+                    if title.lower() == "example" and owner.lower() in ("owner", "name"):
+                        continue
+                    if status in ("done", "completed", "closed") or contains_secret(title):
+                        continue
+                    decisions.append(
+                        {
+                            "id": f"task-{proj.name}-{idx}",
+                            "source": "task",
+                            "level": "C",
+                            "project": proj.name,
+                            "confidential": False,
+                            "title": title[:180],
+                            "status": status or "open",
+                            "actions": [
+                                {"id": "done", "label": "DONE", "style": "ok"},
+                                {"id": "defer", "label": "DEFER", "style": "muted"},
+                            ],
+                        }
+                    )
+        # 2. Also support root checkbox TASKS.md fallback
+        tasks_path = self.workspace_root / "TASKS.md"
+        if _safe_is_file(tasks_path):
+            for idx, line in enumerate(tasks_path.read_text(encoding="utf-8", errors="replace").splitlines(), start=1):
+                m = TASK_LINE_RE.match(line)
+                if not m:
+                    continue
+                title = m.group(1).strip()
+                if not title or contains_secret(title):
+                    continue
+                decisions.append(
+                    {
+                        "id": f"task-{idx}",
+                        "source": "task",
+                        "level": "C",
+                        "project": self.workspace_root.name,
+                        "confidential": False,
+                        "title": title[:180],
+                        "status": "open",
+                        "actions": [
+                            {"id": "done", "label": "DONE", "style": "ok"},
+                            {"id": "defer", "label": "DEFER", "style": "muted"},
+                        ],
+                    }
+                )
         return decisions[:50]
 
     def _read_recent_inbox(self) -> list[dict[str, Any]]:
@@ -363,18 +401,28 @@ class WorkspaceMobileBackend:
             rel = path.relative_to(self.wiki_dir).as_posix()
             if any(part.startswith(".") for part in rel_parts):
                 continue
-            # Fail-closed privacy guard: never export raw/ source dumps
-            if rel_parts and rel_parts[0] == "raw":
+            # Fail-closed privacy guard: never export raw/ dumps or cross-tier generated index files
+            if rel_parts and (rel_parts[0] == "raw" or path.name.lower() == "index.md" or "index" in rel_parts[:-1]):
                 continue
             try:
                 raw = path.read_bytes()[:MAX_PAGE_BYTES].decode("utf-8", errors="replace")
             except OSError:
                 continue
-            # Fail-closed sensitivity check: skip confidential/secret frontmatter pages
-            sens_match = re.search(r"(?mi)^sensitivity:\s*([a-z0-9_-]+)", raw[:1024])
-            if sens_match and sens_match.group(1).lower() not in ("public", "personal"):
+            # Fail-closed FULL frontmatter sensitivity parsing (never truncated at 1024 bytes; missing/malformed -> skip!)
+            fm_match = re.match(r"\A---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|\Z)", raw)
+            if not fm_match:
                 continue
+            page_sens = None
+            for fm_line in fm_match.group(1).splitlines():
+                sm = re.match(r"^\s*sensitivity\s*:\s*(.*?)\s*$", fm_line, flags=re.IGNORECASE)
+                if sm:
+                    page_sens = sm.group(1).strip().strip("\"'").lower()
+                    break
+            if page_sens not in ("public", "personal"):
+                continue
+            # Strip access blocks AND generated Backlinks sections (which could reference restricted titles)
             clean = strip_wiki_access_fields(raw)
+            clean = re.sub(r"(?ms)^##\s+Backlinks\b.*$", "", clean).rstrip() + "\n"
             title = path.stem
             for ln in clean.splitlines():
                 if ln.startswith("# "):
@@ -487,8 +535,8 @@ def run_demo() -> int:
         root = Path(td) / "demo-ws"
         wiki = root / "wiki"
         wiki.mkdir(parents=True)
-        (root / "TASKS.md").write_text("- [ ] Review weekly AI subscriptions\n- [ ] Publish v1.1 release notes\n", encoding="utf-8")
-        (wiki / "index.md").write_text("# Demo Wiki\n\naccess: should-be-stripped\n\nOffline note body.\n", encoding="utf-8")
+        (root / "TASKS.md").write_text("- [ ] Review weekly AI subscriptions\n- [ ] Publish v1.3 release notes\n", encoding="utf-8")
+        (wiki / "welcome.md").write_text("---\nsensitivity: personal\n---\n# Demo Wiki\n\naccess: should-be-stripped\n\nOffline note body.\n", encoding="utf-8")
         tok = ensure_token_file(Path(td) / "mobile-token")
         be = WorkspaceMobileBackend(root, token=tok, wiki_dir=wiki)
         _, caps = be.get_capabilities()
