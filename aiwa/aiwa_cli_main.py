@@ -170,6 +170,7 @@ def main(argv=None):
                 dry_run=args.dry_run,
                 goal=args.goal,
                 constraints=args.constraints,
+                replace_tasks=args.replace_tasks,
             )
             print(json.dumps(result, indent=2, ensure_ascii=False) if args.json else _aw.format_adopt_text(result))
             return 0

@@ -263,6 +263,7 @@ def build_parser(description=None):
     cli.add_argument("--goal", help="optional Goal override for PROJECT.md")
     cli.add_argument("--constraint", dest="constraints", action="append", help="optional durable constraint to record in PROJECT.md (repeatable)")
     cli.add_argument("--dry-run", action="store_true", help="preview detected goal, rules, and TODO tasks without writing anything")
+    cli.add_argument("--replace-tasks", action="store_true", help="explicitly replace existing TASKS.md rows from TODO.md (backs up prior TASKS.md into 90 Archive first)")
     cli.add_argument("--json", action="store_true")
 
     cli = sub.add_parser("close", help="run verified aiwa-close: update TASKS.md, archive and write HANDOFF.md, and validate workspace")

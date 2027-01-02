@@ -105,12 +105,16 @@ def build_status_card(slug, goal, project_md_text, tasks, task_counts, handoff, 
         for item in tasks
         if item["status"].lower() != "done"
     ]
+    from . import markdown_docs
+    verification = markdown_docs.summarize_handoff_verification(handoff)
     return {
         "project": slug,
         "goal": shareable_text((goal or "").strip()),
         "lastUpdated": last_updated,
         "lastUpdatedStatus": "recorded" if last_updated else "missing",
         "lastVerifiedResult": shareable_text(last_result) or None,
+        "lastReportedResult": shareable_text(last_result) or None,
+        "verification": verification,
         "evidence": shareable_text(evidence) or None,
         "blocker": shareable_text(blocker) or None,
         "nextAction": shareable_text(next_action) or None,
@@ -132,16 +136,28 @@ def render_status_card_markdown(card):
     blocker_label = card["blocker"] or "None recorded."
     next_label = card["nextAction"] or "Not recorded."
     counts = card["taskCounts"]
+    verification = card.get("verification") or {}
+    v_status = verification.get("status")
+    if v_status == "failed":
+        result_heading = "Last reported result (verification FAILED)"
+    elif v_status == "unverified":
+        result_heading = "Last reported result (unverified)"
+    else:
+        result_heading = "Last verified result"
 
     lines = [
         f"# {card['project']} — Status card",
         "",
         f"- **Last recorded update:** {updated_label}",
-        f"- **Last verified result:** {result_label}",
+        f"- **{result_heading}:** {result_label}",
+    ]
+    if v_status in ("failed", "unverified") and card.get("evidence"):
+        lines.append(f"- **Evidence:** {card['evidence']}")
+    lines.extend([
         f"- **Blocker / open question:** {blocker_label}",
         f"- **Next action:** {next_label}",
         f"- **Open work:** {len(card['openWork'])} active (open={counts['open']}, in_progress={counts['in_progress']}, in_review={counts['in_review']}, done={counts['done']})",
-    ]
+    ])
     if card["goal"]:
         lines.extend(["", "## Goal", "", card["goal"]])
 

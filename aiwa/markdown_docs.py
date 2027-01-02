@@ -310,6 +310,117 @@ def find_malformed_task_rows(text):
     return malformed
 
 
+def repair_glued_task_rows(text):
+    """Deterministically recover v1.5.0 glued `||` task rows in TASKS.md when unambiguous.
+
+    Returns (repaired_text, rows_recovered) or (None, 0) if no unambiguous glued rows exist.
+    """
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    lines = normalized.splitlines()
+    rebuilt = []
+    recovered = 0
+    changed = False
+    in_task_table = False
+    saw_delim = False
+    for line in lines:
+        stripped = line.strip()
+        cells = split_markdown_table_row(stripped) if stripped.startswith("|") else None
+        if cells is None:
+            in_task_table = False
+            saw_delim = False
+            rebuilt.append(line)
+            continue
+        if not in_task_table:
+            if is_task_table_header(cells):
+                in_task_table = True
+                saw_delim = False
+            rebuilt.append(line)
+            continue
+        if not saw_delim:
+            if is_table_delimiter_row(cells, 5):
+                saw_delim = True
+            else:
+                in_task_table = False
+            rebuilt.append(line)
+            continue
+        if len(cells) == 5:
+            rebuilt.append(line)
+            continue
+        # Candidate glued row from v1.5.0 adopt (`| ... || ... |`): split strictly on `||`
+        if "||" not in stripped:
+            return None, 0
+        parts = stripped.split("||")
+        fixed_rows = []
+        for idx, part in enumerate(parts):
+            seg = part.strip()
+            if not seg.startswith("|"):
+                seg = "|" + seg
+            if not seg.endswith("|"):
+                seg = seg + "|"
+            seg_cells = split_markdown_table_row(seg)
+            if seg_cells is None or len(seg_cells) != 5:
+                return None, 0
+            fixed_rows.append(format_task_row(*seg_cells))
+        rebuilt.extend(fixed_rows)
+        recovered += len(fixed_rows)
+        changed = True
+    if not changed:
+        return None, 0
+    repaired = "\n".join(rebuilt) + "\n"
+    if find_malformed_task_rows(repaired):
+        return None, 0
+    return repaired, recovered
+
+
+def summarize_handoff_verification(handoff):
+    """Build a single canonical verification status dict from a parsed HANDOFF.md mapping."""
+    result_text = (handoff.get("Last verified result") or "").strip()
+    evidence = (handoff.get("Evidence") or "").strip()
+    if not result_text:
+        return {
+            "status": "pending",
+            "verified": False,
+            "evidenceStatus": None,
+            "commandStatus": None,
+        }
+    cmd_failed = "[failed: cmd" in evidence
+    cmd_passed = "[verified: cmd exit=0" in evidence
+    ev_unverified = "[unverified:" in evidence
+    ev_checked = "[checked:" in evidence
+
+    command_status = "failed" if cmd_failed else ("passed" if cmd_passed else None)
+    if ev_unverified:
+        ev_status = "unverified"
+    elif ev_checked:
+        ev_status = "checked"
+    elif evidence:
+        ev_status = "untagged"
+    else:
+        ev_status = "missing"
+
+    if cmd_failed:
+        status = "failed"
+        verified = False
+    elif ev_unverified:
+        status = "unverified"
+        verified = False
+    elif cmd_passed:
+        status = "command_passed"
+        verified = True
+    elif ev_checked:
+        status = "evidence_located"
+        verified = True
+    else:
+        status = "reported"
+        verified = bool(evidence) and not ev_unverified
+    return {
+        "status": status,
+        "verified": verified,
+        "evidenceStatus": ev_status,
+        "commandStatus": command_status,
+    }
+
+
 def parse_tasks_text(text):
     items = []
     counts = {bucket: 0 for bucket in TASK_STATUS_BUCKETS}
