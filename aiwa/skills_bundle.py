@@ -193,7 +193,7 @@ def _directory_lock(dir_path):
         finally:
             os.close(fd)
     else:
-        from aiworkspace import checkout_registry_lock
+        from .aiworkspace import checkout_registry_lock
 
         resolved = dir_path.resolve()
         with checkout_registry_lock(resolved.parent / f".{resolved.name}.aiwa-skills.lock"):
@@ -528,7 +528,7 @@ def verify_skills_bundle_report(bundle_dir, *, expected_digest=None, expected_re
 
 sys.modules.setdefault("skills_bundle", sys.modules[__name__])
 
-from skills_bundle_install import (  # noqa: E402
+from .skills_bundle_install import (  # noqa: E402
     _read_install_state,
     _plan_skills_install,
     install_skills_bundle,

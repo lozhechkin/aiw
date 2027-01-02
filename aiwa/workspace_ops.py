@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import deploy
-import markdown_docs
+from . import deploy
+from . import markdown_docs
 import json
 import os
 from pathlib import Path

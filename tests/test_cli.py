@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import aiworkspace
+from aiwa import aiworkspace
 
 CLI = Path(__file__).resolve().parents[1] / "aiworkspace.py"
 
@@ -34,7 +34,7 @@ class WorkspaceTest(unittest.TestCase):
         )
 
     def test_version(self):
-        self.assertEqual(self.call("--version").stdout.strip(), "1.2.0")
+        self.assertEqual(self.call("--version").stdout.strip(), "1.3.0")
 
     def test_setup_can_resume_without_overwriting(self):
         self.root.mkdir()

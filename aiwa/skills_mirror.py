@@ -12,10 +12,10 @@ import sys
 import tempfile
 import unicodedata
 
-import aiworkspace
-import integrations
-import markdown_docs
-import skills_bundle
+from . import aiworkspace
+from . import integrations
+from . import markdown_docs
+from . import skills_bundle
 
 MIRROR_INDEX_SCHEMA_VERSION = 1
 FIXTURE_STATE_SCHEMA_VERSION = 1
@@ -778,7 +778,8 @@ def parse_index_document(index_text):
 
 
 sys.modules.setdefault("skills_mirror", sys.modules[__name__])
-from skills_mirror_ops import (  # noqa: E402
+sys.modules.setdefault("aiwa.skills_mirror", sys.modules[__name__])
+from .skills_mirror_ops import (  # noqa: E402
     _reconstruct_single_file_mirror,
     _verify_index_and_parts,
     read_skills_mirror,

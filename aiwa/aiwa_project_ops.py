@@ -5,12 +5,12 @@ from pathlib import Path
 import re
 import tempfile
 
-import deploy
-import status_cards
-import workspace_ops
+from . import deploy
+from . import status_cards
+from . import workspace_ops
 
-import aiworkspace as _aw
-from aiworkspace import (
+from . import aiworkspace as _aw
+from .aiworkspace import (
     PROJECT_FILES,
     VERSION,
     _extract_project_goal,

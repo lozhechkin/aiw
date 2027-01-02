@@ -9,8 +9,8 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-import aiworkspace
-import integrations
+from aiwa import aiworkspace
+from aiwa import integrations
 
 
 REQ_HEAD = "a" * 40

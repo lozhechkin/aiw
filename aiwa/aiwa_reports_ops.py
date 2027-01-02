@@ -17,16 +17,16 @@ import tempfile
 import unicodedata
 
 import aiwa_eval
-import deploy
-import integrations
-import markdown_docs
-import release_dist
-import status_cards
-import skills_bundle
-import workspace_ops
+from . import deploy
+from . import integrations
+from . import markdown_docs
+from . import release_dist
+from . import status_cards
+from . import skills_bundle
+from . import workspace_ops
 
-import aiworkspace as _aw
-from aiworkspace import (
+from . import aiworkspace as _aw
+from .aiworkspace import (
     HANDOFF_KEYS,
     PROJECT_FILES,
     SLUG,

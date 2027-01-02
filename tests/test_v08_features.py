@@ -392,7 +392,7 @@ class V08FeaturesTests(unittest.TestCase):
             self.assertEqual(v08_report["milestoneRollup"]["dependencyCycles"], [])
 
             # Scoped --include-github queries only authorized project repositories, never secret-repo
-            import aiworkspace
+            from aiwa import aiworkspace
 
             queried_repos: list[dict] = []
 
@@ -444,7 +444,7 @@ class V08FeaturesTests(unittest.TestCase):
             self.assertIn("[credentialed URL omitted]", gh_md)
 
     def test_scoped_stage_uses_record_without_hashing_local_target(self):
-        import aiworkspace
+        from aiwa import aiworkspace
         from unittest.mock import patch
         stage = {"targetDir": "example-build", "date": "2026-12-09",
                  "buildDigest": "0" * 64, "localVerified": True, "urlVerified": False}
@@ -720,8 +720,8 @@ class V08FeaturesTests(unittest.TestCase):
                     self.assertNotIn(str(base), content, msg=f"Temp root path leaked into {shared_file}")
 
     def test_preview_verify_uses_recorded_manifest_and_mocked_transport_only(self):
-        import deploy
-        import workspace_ops
+        from aiwa import deploy
+        from aiwa import workspace_ops
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             project = root / "10 Projects" / "demo"

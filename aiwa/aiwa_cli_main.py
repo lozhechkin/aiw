@@ -17,18 +17,18 @@ import tempfile
 import unicodedata
 
 import aiwa_eval
-import deploy
-import integrations
-import markdown_docs
-import release_dist
-import status_cards
-import skills_bundle
-import workspace_ops
+from . import deploy
+from . import integrations
+from . import markdown_docs
+from . import release_dist
+from . import status_cards
+from . import skills_bundle
+from . import workspace_ops
 
-import aiworkspace as _aw
-from aiwa_cli_parser import build_parser
-from aiwa_cli_ext import dispatch_ext_command
-from aiworkspace import (
+from . import aiworkspace as _aw
+from .aiwa_cli_parser import build_parser
+from .aiwa_cli_ext import dispatch_ext_command
+from .aiworkspace import (
     VERSION,
     archive_handoff,
     archive_project,
@@ -324,13 +324,22 @@ def main(argv=None):
                 task_next_action=args.task_next_action,
                 date_str=args.date,
                 strict_evidence=args.strict_evidence,
+                allow_external_evidence=args.allow_external_evidence,
             )
             if args.json:
                 print(json.dumps(result, indent=2, ensure_ascii=False))
-            elif result["updated"]:
-                print(f"Session closed ({result['project']}): {result['handoffFile']}")
             else:
-                print(f"Session already closed ({result['project']}): {result['handoffFile']}")
+                ev = result["evidenceCheck"]
+                status_tag = f" [evidence: {ev['status']}]"
+                if result["updated"]:
+                    print(f"Session closed ({result['project']}): {result['handoffFile']}{status_tag}")
+                else:
+                    print(f"Session already closed ({result['project']}): {result['handoffFile']}{status_tag}")
+                if ev["status"] == "missing_path":
+                    print(
+                        f"Warning: --evidence path not found ({ev['checked']}); pass --strict-evidence to fail on missing paths.",
+                        file=sys.stderr,
+                    )
         elif args.command == "upgrade":
             result = upgrade_workspace(
                 root,

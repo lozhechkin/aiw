@@ -8,8 +8,8 @@ import unicodedata
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-import integrations as _integrations
-from integrations import (
+from . import integrations as _integrations
+from .integrations import (
     COMMIT_SHA_RE,
     GITHUB_LOGIN_RE,
     OWNER_REPO_RE,

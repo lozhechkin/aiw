@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.3.0 (2027-01-02)
+
+- **Clean `aiwa/` Python package:** moved all 24 flat top-level modules (`deploy`, `integrations`, `markdown_docs`, `status_cards`, `workspace_ops`, `release_dist`, `skills_bundle`, etc.) inside the `aiwa/` package while preserving `aiworkspace.py` at repo root as a zero-install launcher shim (`python3 aiworkspace.py ...`). Zero flat-module pollution in `site-packages`.
+- **Real `--evidence` verification in `aiwa close`:** checks local files (`verified_file`), directories (`verified_dir`), and Git commits inside the project's registered checkout outside the workspace first (`verified_commit`), recognizes all 6 canonical workspace folders (`00 Inbox/`..`99 System/`), marks URLs/`PR #N` as `external_ref`, writes the check status directly into `HANDOFF.md` (`[checked: ...]` / `[unverified: ...]`) and plain-text CLI output, and adds `--strict-evidence` + `--allow-external-evidence`.
 - Removed off-topic `chess-offline` and `travel-card-offline` mobile-companion examples, keeping `focus-scratchpad-offline` as the single workspace plugin example (PR #134).
 - Added explicit **Product Scope & Non-Goals** charter (`CONTRIBUTING.md`, `modules/README.md`), automated CI example budget & off-topic guard (`tests/test_public_hygiene.py`), and **Pre-Release Scope Audit** checklist (`docs/RELEASE-DISTRIBUTION.md`).
 

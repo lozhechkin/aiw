@@ -17,16 +17,16 @@ import tempfile
 import unicodedata
 
 import aiwa_eval
-import deploy
-import integrations
-import markdown_docs
-import release_dist
-import status_cards
-import skills_bundle
-import workspace_ops
+from . import deploy
+from . import integrations
+from . import markdown_docs
+from . import release_dist
+from . import status_cards
+from . import skills_bundle
+from . import workspace_ops
 
-import aiworkspace as _aw
-from aiworkspace import (
+from . import aiworkspace as _aw
+from .aiworkspace import (
     HANDOFF_KEYS,
     PROJECT_FILES,
     _check_archive_dir_ready,
@@ -59,7 +59,7 @@ from aiworkspace import (
 )
 
 
-from aiwa_task_ops import (
+from .aiwa_task_ops import (
     task_list,
     format_task_list_text,
     task_add,
@@ -338,57 +338,106 @@ def format_handoff_log_text(data):
 
 
 _COMMIT_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+_EXTERNAL_PR_RE = re.compile(r"^PR\s*#\d+$", re.IGNORECASE)
 _PATH_EXT_SUFFIXES = (".md", ".py", ".json", ".yaml", ".yml", ".txt", ".toml", ".sh", ".js", ".ts", ".html", ".css")
+
+_EVIDENCE_LABELS = {
+    "verified_file": "[checked: file exists]",
+    "verified_dir": "[checked: directory exists]",
+    "verified_commit": "[checked: git commit exists]",
+    "missing_path": "[unverified: path not found]",
+    "external_ref": "[unverified: external ref]",
+    "unverified_ref": "[unverified: freeform text]",
+}
+
+
+def format_evidence_line(clean_evidence, evidence_check):
+    label = _EVIDENCE_LABELS.get(evidence_check["status"], "[unverified]")
+    if clean_evidence.endswith(label):
+        return clean_evidence
+    return f"{clean_evidence} {label}"
+
+
+def _resolve_project_checkout(root, target_slug):
+    """Return resolved Path to the project's registered Git checkout outside workspace, if valid."""
+    try:
+        checkout = _aw.lookup_checkout(root, target_slug)
+    except Exception:
+        return None
+    if checkout is None:
+        return None
+    try:
+        resolved = Path(checkout).resolve()
+    except OSError:
+        return None
+    if resolved.is_dir():
+        return resolved
+    return None
 
 
 def verify_evidence(root, target_slug, evidence_text):
     """Best-effort, read-only verification of --evidence references.
 
+    Checks registered project Git checkout first (which lives outside synced workspace),
+    then workspace root across all canonical DIRECTORIES.
+
     Returns a dict with:
-      - status: verified_file | missing_path | verified_commit | unverified_ref
+      - status: verified_file | verified_dir | verified_commit | missing_path | external_ref | unverified_ref
       - verified: bool
-      - checked: matched path or SHA (or None for freeform refs)
+      - checked: matched relative path, commit SHA, or external ref (or None)
     """
     text = evidence_text.strip().strip("`")
     if not text:
         return {"status": "unverified_ref", "verified": False, "checked": None}
 
+    if text.startswith(("http://", "https://")) or _EXTERNAL_PR_RE.match(text):
+        return {"status": "external_ref", "verified": False, "checked": text}
+
     root_resolved = Path(root).resolve()
     project_dir = (root_resolved / "10 Projects" / target_slug).resolve()
+    checkout_dir = _resolve_project_checkout(root_resolved, target_slug)
 
+    ws_prefixes = tuple(f"{d}/" for d in _aw.DIRECTORIES)
     looks_like_path = (
-        (" " not in text and not text.startswith(("http://", "https://")))
+        (" " not in text)
         and ("/" in text or "\\" in text or text.lower().endswith(_PATH_EXT_SUFFIXES))
-    ) or (
-        text.startswith("10 Projects/") or text.startswith("90 Archive/") or text.startswith("00 Inbox/")
-    )
+    ) or text.startswith(ws_prefixes)
+
     if looks_like_path:
         raw_path = text.replace("\\", "/")
-        candidates = [root_resolved / raw_path, project_dir / raw_path]
-        for cand in candidates:
+        search_pairs = [
+            (root_resolved, root_resolved / raw_path),
+            (root_resolved, project_dir / raw_path),
+        ]
+        if checkout_dir is not None:
+            search_pairs.append((checkout_dir, checkout_dir / raw_path))
+        for base_dir, cand in search_pairs:
             try:
                 resolved = cand.resolve()
-                resolved.relative_to(root_resolved)
+                rel = resolved.relative_to(base_dir)
             except (OSError, ValueError):
                 continue
-            if resolved.exists():
-                return {
-                    "status": "verified_file",
-                    "verified": True,
-                    "checked": str(resolved.relative_to(root_resolved)),
-                }
+            if resolved.is_file():
+                return {"status": "verified_file", "verified": True, "checked": str(rel)}
+            if resolved.is_dir():
+                return {"status": "verified_dir", "verified": True, "checked": str(rel)}
         return {"status": "missing_path", "verified": False, "checked": raw_path}
 
     if _COMMIT_SHA_RE.match(text):
-        proc = subprocess.run(
-            ["git", "-C", str(root_resolved), "cat-file", "-e", f"{text}^{{commit}}"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-        if proc.returncode == 0:
-            return {"status": "verified_commit", "verified": True, "checked": text}
-        return {"status": "unverified_ref", "verified": False, "checked": text}
+        git_dirs = []
+        if checkout_dir is not None:
+            git_dirs.append(checkout_dir)
+        git_dirs.append(root_resolved)
+        for git_dir in git_dirs:
+            proc = subprocess.run(
+                ["git", "-C", str(git_dir), "cat-file", "-e", f"{text}^{{commit}}"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            if proc.returncode == 0:
+                return {"status": "verified_commit", "verified": True, "checked": text}
+        return {"status": "unverified_ref", "verified": False, "checked": None}
 
     return {"status": "unverified_ref", "verified": False, "checked": None}
 
@@ -408,6 +457,7 @@ def close_session(
     task_next_action=None,
     date_str=None,
     strict_evidence=False,
+    allow_external_evidence=False,
 ):
     if task is None and any(
         val is not None for val in (task_status, task_owner, task_evidence, task_next_action)
@@ -437,7 +487,10 @@ def close_session(
     require_file(handoff_file)
     _check_archive_dir_ready(root, target_slug)
     evidence_check = verify_evidence(root, target_slug, clean_evidence)
-    if strict_evidence and not evidence_check["verified"]:
+    strict_ok = evidence_check["verified"] or (
+        allow_external_evidence and evidence_check["status"] == "external_ref"
+    )
+    if strict_evidence and not strict_ok:
         raise ValueError(
             f"--strict-evidence failed ({evidence_check['status']}): {clean_evidence}"
         )
@@ -506,11 +559,12 @@ def close_session(
             updated_tasks_text = _insert_task_table_row(existing_tasks_text, row_line)
 
     # Plan HANDOFF.md mutation
+    formatted_evidence = format_evidence_line(clean_evidence, evidence_check)
     handoff_content = (
         "# Latest handoff\n\n"
         f"- Date: {chosen_date}\n"
         f"- Last verified result: {clean_result}\n"
-        f"- Evidence: {clean_evidence}\n"
+        f"- Evidence: {formatted_evidence}\n"
         f"- Decisions: {clean_decision}\n"
         f"- Open questions or blockers: {clean_blocker}\n"
         f"- Next action: {clean_next_action}\n\n"

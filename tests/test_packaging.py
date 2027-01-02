@@ -11,8 +11,8 @@ except ModuleNotFoundError:  # pragma: no cover - Python < 3.11
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-import aiworkspace
-import markdown_docs
+from aiwa import aiworkspace
+from aiwa import markdown_docs
 
 
 class ModularityAndPackagingTests(unittest.TestCase):
@@ -45,7 +45,7 @@ class ModularityAndPackagingTests(unittest.TestCase):
             local = base / "templates"
             local.mkdir()
             packaged = base / "aiwa_templates"
-            with patch.object(aiworkspace, "__file__", str(base / "aiworkspace.py")):
+            with patch.object(aiworkspace, "__file__", str(base / "aiwa" / "aiworkspace.py")):
                 self.assertEqual(aiworkspace._resolve_templates_dir(), local)
                 packaged.mkdir()
                 self.assertEqual(aiworkspace._resolve_templates_dir(), packaged)
@@ -57,14 +57,12 @@ class ModularityAndPackagingTests(unittest.TestCase):
             return
         data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
         self.assertEqual(data["project"]["name"], "aiwa")
-        self.assertEqual(data["project"]["scripts"]["aiwa"], "aiworkspace:main")
-        self.assertEqual(data["tool"]["setuptools"]["dynamic"]["version"]["attr"], "aiworkspace.VERSION")
-        self.assertIn("release_dist", data["tool"]["setuptools"]["py-modules"])
-        self.assertIn("status_cards", data["tool"]["setuptools"]["py-modules"])
-        self.assertIn("skills_bundle", data["tool"]["setuptools"]["py-modules"])
-        self.assertIn("skills_mirror", data["tool"]["setuptools"]["py-modules"])
-        for mod in data["tool"]["setuptools"]["py-modules"]:
-            self.assertTrue((ROOT / f"{mod}.py").is_file(), f"Missing module {mod}.py")
+        self.assertEqual(data["project"]["scripts"]["aiwa"], "aiwa.aiworkspace:main")
+        self.assertEqual(data["tool"]["setuptools"]["dynamic"]["version"]["attr"], "aiwa.VERSION")
+        self.assertNotIn("py-modules", data["tool"]["setuptools"])
+        self.assertIn("aiwa", data["tool"]["setuptools"]["packages"])
+        for mod in ("release_dist", "status_cards", "skills_bundle", "skills_mirror"):
+            self.assertTrue((ROOT / "aiwa" / f"{mod}.py").is_file(), f"Missing module aiwa/{mod}.py")
         self.assertEqual(data["tool"]["setuptools"]["package-dir"]["aiwa_templates"], "templates")
         self.assertTrue((ROOT / "templates" / "AGENTS.md").is_file())
 

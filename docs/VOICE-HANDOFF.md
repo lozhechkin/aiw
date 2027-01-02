@@ -91,7 +91,7 @@ python3 aiworkspace.py voice-handoff "$workspace" "$project" \
 python3 - "$workspace" "$voice_id" <<'PYTHON'
 from pathlib import Path
 import sys
-from aiworkspace import parse_tasks
+from aiwa.aiworkspace import parse_tasks
 
 workspace, voice_id = sys.argv[1:]
 prefix = f"Voice handoff `{voice_id}`: "
