@@ -18,7 +18,7 @@
 
 **AIWA** (*AI Workspace AIWA* — a recursive acronym in the GNU tradition, named after **quince** — *айва / Cydonia*) is a free, MIT-licensed, modular open-source toolkit for building your own personal AI workspace on top of plain **Markdown** and **Git** — with zero external dependencies in the core CLI and zero vendor lock-in.
 
-- **Start in 2 minutes** with the problem you have today: structured cross-model handoffs (`aiwa close` → `HANDOFF.md` → `aiwa start`) across Claude, Codex, ChatGPT, Gemini, Cursor, and `$0` local Ollama.
+- **Start in ~5 minutes** with the problem you have today: structured cross-model handoffs (`aiwa close` → `HANDOFF.md` → `aiwa start`) across Claude, Codex, ChatGPT, Gemini, Cursor, and `$0` local Ollama.
 - **Grow only as you need:** snap on independent opt-in modules for local LLM routing, AI subscription & TCO tracking, a Second Brain Wiki, mobile/voice capture, scoped GitHub MCP access, and software-factory discipline.
 - **Honest separation of layers:** AIWA Core stays a single zero-dependency Python 3.9+ stdlib CLI. Everything else is optional and documented in the machine-readable [`catalog/modules.json`](catalog/modules.json).
 
@@ -104,7 +104,7 @@ Point any AI assistant at your workspace's `AGENTS.md` and project folder. Use `
 Run directly via `python3 aiworkspace.py ...` (zero-install launcher shim), or install the `aiwa` CLI cleanly via `pipx install .` / `python3 -m pip install --no-deps .` (all internal modules now live inside the `aiwa` package — zero flat top-level module pollution in `site-packages`). Verify GitHub Release tarball checksums with `sha256sum -c SHA256SUMS.txt` (or build/verify OpenSSH-signed manifests with `aiwa release-manifest` and `aiwa release-verify`). Note: AIWA Core CLI has zero third-party dependencies; optional Cloudflare Worker modules require Node.js/npm and encrypted vault operations require the `age` binary.
 
 - [Modules catalog](modules/README.md) · [Machine-readable catalog](catalog/modules.json) · [Module extraction roadmap](docs/ROADMAP-MODULES.md)
-- [CLI reference (53 commands)](docs/CLI-REFERENCE.md) · [Frozen v1 schemas](docs/SCHEMAS-V1.md) · [Signed release distribution](docs/RELEASE-DISTRIBUTION.md)
+- [CLI reference (54 commands)](docs/CLI-REFERENCE.md) · [Frozen v1 schemas](docs/SCHEMAS-V1.md) · [Signed release distribution](docs/RELEASE-DISTRIBUTION.md)
 - [Portable skills bundles](docs/SKILLS-BUNDLE.md) · [Multi-host sync discovery](docs/MULTI-HOST-SYNC.md) · [Status cards](docs/STATUS-CARDS.md) · [Voice handoffs](docs/VOICE-HANDOFF.md)
 - [Architecture](docs/ARCHITECTURE.md) · [Core v0.1–v1.0 history](docs/ROADMAP.md) · [Release notes](CHANGELOG.md)
 
