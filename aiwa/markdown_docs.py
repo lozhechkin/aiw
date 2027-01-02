@@ -331,6 +331,40 @@ def has_valid_task_table(text):
     )
 
 
+def has_valid_or_legacy_task_table(text):
+    """Accept canonical 5-column task tables or legacy v0.5 5-column Markdown tables with valid delimiter rows."""
+    if has_valid_task_table(text):
+        return True
+    return any(
+        len(table) >= 2
+        and len(table[0]) == 5
+        and " ".join(table[0][0].lower().split()) == "task"
+        and is_table_delimiter_row(table[1], 5)
+        for table in iter_markdown_tables(text)
+    )
+
+
+def repair_missing_task_table_separator(text):
+    """Insert a missing 5-column delimiter row directly beneath a recognized task table header.
+
+    Returns (repaired_text, True) if unambiguous recovery succeeded, else (None, False).
+    """
+    if has_valid_task_table(text):
+        return None, False
+    lines = text.splitlines(keepends=True)
+    for table, start_line, _end_line in iter_markdown_tables_with_spans(text):
+        if table and is_task_table_header(table[0]):
+            if len(table) < 2 or not is_table_delimiter_row(table[1], 5):
+                newline = "\r\n" if lines[start_line].endswith("\r\n") else "\n"
+                if not lines[start_line].endswith(("\n", "\r")):
+                    lines[start_line] = lines[start_line] + newline
+                lines.insert(start_line + 1, "| --- | --- | --- | --- | --- |" + newline)
+                repaired = "".join(lines)
+                if has_valid_task_table(repaired):
+                    return repaired, True
+    return None, False
+
+
 def find_malformed_task_rows(text):
     """Return list of (1-based line_no, cell_count) for rows in a TASKS.md task table without 5 cells or broken delimiters."""
     malformed = []

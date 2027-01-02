@@ -29,7 +29,7 @@ from . import status_cards
 from . import skills_bundle
 from . import workspace_ops
 
-VERSION = "1.5.5"
+VERSION = "1.5.6"
 PROJECT_SCHEMA_VERSION = 1
 CHECKOUTS_SCHEMA_VERSION = 1
 
@@ -585,6 +585,35 @@ def is_valid_checkout(destination, expected_github=None):
     return True
 
 
+def _persist_checkout_root_commits(project_dir, checkout_path):
+    """Persist Git root commit SHAs into project.json when binding/cloning a checkout."""
+    roots = get_git_root_commits(checkout_path)
+    if not roots:
+        return
+    config_file = Path(project_dir) / "project.json"
+    if not config_file.is_file() or config_file.is_symlink():
+        return
+    try:
+        existing_cfg = read_project_config(Path(project_dir))
+    except Exception:
+        return
+    if existing_cfg.get("repoRootCommits") == roots:
+        return
+    updated_cfg = dict(existing_cfg)
+    updated_cfg["repoRootCommits"] = roots
+    slug = updated_cfg.get("slug") or Path(project_dir).name
+    write_verified_text(
+        config_file,
+        format_project_config(
+            slug,
+            updated_cfg.get("repository"),
+            inbox=updated_cfg.get("inbox"),
+            existing=updated_cfg,
+        ),
+        overwrite=True,
+    )
+
+
 def clone_project(root, slug, destination):
     project = projects_directory(root) / project_slug(slug)
     require_directory(project)
@@ -596,6 +625,7 @@ def clone_project(root, slug, destination):
         raise ValueError("Keep Git clones outside the synced workspace.")
     subprocess.run(["git", "clone", "--", url, str(destination)], check=True)
     record_checkout(root, slug, destination)
+    _persist_checkout_root_commits(project, destination)
     print(f"Repository cloned: {destination}")
 
 
@@ -629,6 +659,11 @@ def _validate_workspace(root):
         for name in PROJECT_FILES:
             require_file(project / name)
         tasks_text = (project / "TASKS.md").read_text(encoding="utf-8")
+        if not markdown_docs.has_valid_or_legacy_task_table(tasks_text):
+            raise ValueError(
+                f"Missing valid task table (header + separator row) in {project / 'TASKS.md'}. "
+                f"Run 'aiwa upgrade {root} --dry-run' to preview automatic recovery."
+            )
         malformed = markdown_docs.find_malformed_task_rows(tasks_text)
         if malformed:
             details = ", ".join(f"line {ln} ({cols} cols)" for ln, cols in malformed[:3])

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 1.5.6 (2027-01-02)
+
+Hardening release closing all 3 bugs caught autonomously by Execution Breaker Round 3 (`aiwa-blind-audit break-cli` v2.2 with Scenario 7):
+
+- **Persist `repoRootCommits` in `setup --github` & `clone` (P0):** `clone_project` and `setup_workspace` now record Git root commit SHAs in `project.json` and check identity on reuse, so replacing a cloned checkout with an unrelated Git repository carrying the exact same `origin` URL fails closed across `setup`, `start`, and `close --strict-evidence --verify-cmd`.
+- **Block unborn/non-git repos on re-`adopt` (P0):** `_check_existing_project_identity` now delegates directly to `check_checkout_identity`, rejecting unborn (`git init`, 0 commits) or non-git directories at the old checkout path instead of importing foreign tasks.
+- **Enforce & recover missing `TASKS.md` table separator (P1):** `_validate_workspace` (`aiwa check`) now checks `has_valid_task_table` in addition to `find_malformed_task_rows`, and `aiwa upgrade` deterministically restores a missing Markdown delimiter row with an archive backup.
+
 ## 1.5.5 (2027-01-02)
 
 Core identity, relocation, and verification-trust release addressing all P0/P1 findings from the 1.5.2 external audit:

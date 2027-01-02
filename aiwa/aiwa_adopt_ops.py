@@ -211,16 +211,13 @@ def _check_existing_project_identity(ws_root: Path, target_slug: str, repo_dir: 
             f"Project '{target_slug}' in {ws_root} is already linked to {cfg['repository']} "
             f"(attempted to adopt {github_url}). Pass --slug {suggested_slug} instead."
         )
-    # P0-2 (v1.5.5): Guard against an unrelated Git repository recreated at the exact same directory path
-    if cfg is not None:
-        saved_roots = cfg.get("repoRootCommits")
-        if isinstance(saved_roots, list) and saved_roots:
-            current_roots = _aw.get_git_root_commits(repo_dir)
-            if current_roots and not (set(saved_roots) & set(current_roots)):
-                raise ValueError(
-                    f"Repository at {repo_dir} has unrelated Git history compared to project '{target_slug}' "
-                    f"in {ws_root}. Refusing to mix project contexts; pass --slug {suggested_slug} to adopt separately."
-                )
+    # P0-2 (v1.5.5 / v1.5.6): Guard against unrelated, unborn, or non-git repository at the same directory path
+    ok_id, reason_id, _roots = _aw.check_checkout_identity(project_dir, repo_dir)
+    if not ok_id:
+        raise ValueError(
+            f"Repository at {repo_dir} failed Git identity check ({reason_id}) compared to project '{target_slug}' "
+            f"in {ws_root}. Refusing to mix project contexts; pass --slug {suggested_slug} to adopt separately."
+        )
 
 
 def adopt_repository(
