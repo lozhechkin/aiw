@@ -70,26 +70,41 @@ class SecurityAndHelpRegressionTests(unittest.TestCase):
                 "---\nmetadata:\n  sensitivity: public\nsensitivity: secret\n---\n# Secret Before\nTOP_SECRET_2\n",
                 encoding="utf-8",
             )
-            # Multiline access block on a public page
+            # Multiline access block WITH an internal blank line on a personal page + inline access on meeting note
             (wiki / "wiki" / "pub.md").write_text(
-                "---\ntitle: Public Note\nsensitivity: public\n---\n# Public Note\nSafe body.\naccess:\n  - PRIVATE_PIN_999\nVisible tail.\n",
+                "---\ntitle: Public Note\nsensitivity: personal\naccess:\n  first: QA_ONE\n\n  second: QA_TWO\n---\n# Public Note\nSafe body.\naccess:\n  - PRIVATE_PIN_999\n\n  - SECOND_PIN_888\nVisible tail.\n",
+                encoding="utf-8",
+            )
+            (wiki / "wiki" / "brief_access.md").write_text(
+                "---\ntitle: Brief Access\nsensitivity: personal\n---\naccess: QA_ONLY\n\n  nested: 445566\n# Real Summary\nQuarterly launch checklist.\n",
                 encoding="utf-8",
             )
 
-            sliced = wiki_tool.build_agent_slice(wiki, max_sensitivity="public")
+            sliced = wiki_tool.build_agent_slice(wiki, max_sensitivity="personal")
             self.assertNotIn("TOP_SECRET_1", sliced)
             self.assertNotIn("TOP_SECRET_2", sliced)
             self.assertNotIn("PRIVATE_PIN_999", sliced)
+            self.assertNotIn("SECOND_PIN_888", sliced)
+            self.assertNotIn("QA_ONLY", sliced)
+            self.assertNotIn("445566", sliced)
             self.assertIn("Safe body.", sliced)
             self.assertIn("Visible tail.", sliced)
 
             be = mobile.WorkspaceMobileBackend(base, token="t" * 32, wiki_dir=wiki / "wiki")
             _, snap = be.get_wiki_snapshot()
-            exported_paths = [p["path"] for p in snap["pages"]]
-            self.assertEqual(exported_paths, ["pub.md"])
+            exported_paths = sorted(p["path"] for p in snap["pages"])
+            self.assertEqual(exported_paths, ["brief_access.md", "pub.md"])
+            snap_blob = str(snap)
+            for forbidden in ("QA_ONE", "QA_TWO", "PRIVATE_PIN_999", "SECOND_PIN_888", "QA_ONLY", "445566"):
+                self.assertNotIn(forbidden, snap_blob)
 
-            briefs = meeting_brief._load_safe_wiki_snippets(wiki / "wiki", {"secret", "public", "safe"})
+            briefs_secret_kw = meeting_brief._load_safe_wiki_snippets(wiki / "wiki", {"445566", "qa_only"})
+            self.assertEqual(briefs_secret_kw, [])
+            briefs = meeting_brief._load_safe_wiki_snippets(wiki / "wiki", {"secret", "public", "safe", "quarterly"})
             self.assertTrue(all("secret_" not in b["file"] for b in briefs))
+            for b in briefs:
+                self.assertNotIn("QA_ONLY", b["excerpt"])
+                self.assertNotIn("445566", b["excerpt"])
 
     def test_eval_strips_non_loopback_ollama_host(self):
         import aiwa_eval.harness as harness
@@ -218,7 +233,7 @@ class SecurityAndHelpRegressionTests(unittest.TestCase):
             subprocess.run(["git", "-C", str(checkout), "init", "-q"], check=True)
             subprocess.run(["git", "-C", str(checkout), "config", "user.email", "test@example.com"], check=True)
             subprocess.run(["git", "-C", str(checkout), "config", "user.name", "Test"], check=True)
-            subprocess.run(["git", "-C", str(checkout), "remote", "add", "origin", "https://github.com/example/demo"], check=True)
+            subprocess.run(["git", "-C", str(checkout), "remote", "add", "origin", "https://github.com/example/demo.git"], check=True)
             (checkout / "app.py").write_text("print('ok')\n", encoding="utf-8")
             subprocess.run(["git", "-C", str(checkout), "add", "app.py"], check=True)
             subprocess.run(["git", "-C", str(checkout), "commit", "-q", "-m", "init"], check=True)

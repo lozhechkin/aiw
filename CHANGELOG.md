@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 1.3.4 (2027-01-02)
+
+- **Blank-line multiline `access:` & meeting brief hardening:** `wiki_tool.py`, `mobile_server.py`, and `cos/meeting_brief.py` now strip inline and multiline `access:` blocks even across internal blank lines, and `meeting_brief.py` sanitizes `access:` before keyword matching and excerpt extraction.
+- **Git origin `.git` suffix normalization:** `is_valid_checkout()` accepts equivalent `https://github.com/<owner>/<repo>.git` remotes when matching `--github https://github.com/<owner>/<repo>` during `aiwa setup --checkout`.
+- **Track A CLI guidance in `templates/AGENTS.md`:** `aiwa-start`, `aiwa-note`, and `aiwa-close` explicitly instruct agents with shell access to invoke `aiwa start` / `aiwa close` so evidence checks, staleness warnings, and archival run deterministically.
+
 ## 1.3.3 (2027-01-02)
 
 - **Security hardening (top-level sensitivity & multiline `access:`):** `wiki_tool.py`, `cos/meeting_brief.py`, and `mobile_server.py` now parse strictly zero-indented top-level `sensitivity:` keys (blocking nested metadata spoofing) and strip complete multiline `access:` blocks in agent context slices.

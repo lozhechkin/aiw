@@ -29,7 +29,7 @@ from . import status_cards
 from . import skills_bundle
 from . import workspace_ops
 
-VERSION = "1.3.3"
+VERSION = "1.3.4"
 PROJECT_SCHEMA_VERSION = 1
 CHECKOUTS_SCHEMA_VERSION = 1
 
@@ -481,7 +481,13 @@ def is_valid_checkout(destination, expected_github=None):
             ["git", "-C", str(destination), "config", "--local", "--get-all", "remote.origin.url"],
             capture_output=True, text=True,
         )
-        if remote.returncode or remote.stdout.splitlines() != [expected_github]:
+        def _norm_git_url(url: str) -> str:
+            u = url.strip().rstrip("/")
+            if u.endswith(".git"):
+                u = u[:-4]
+            return u
+        origins = remote.stdout.splitlines()
+        if remote.returncode or len(origins) != 1 or _norm_git_url(origins[0]) != _norm_git_url(expected_github):
             return False
     return True
 

@@ -57,17 +57,24 @@ def contains_secret(text: str) -> bool:
 
 
 def strip_wiki_access_fields(md_text: str) -> str:
-    """Remove `access:` metadata lines and secret-like lines before offline mobile sync."""
+    """Remove `access:` metadata lines (including multiline blocks across blank lines) and secret-like lines."""
     out_lines: list[str] = []
-    in_access_block = False
+    skip_access_indent: int | None = None
     for line in (md_text or "").splitlines():
-        if ACCESS_FIELD_RE.match(line):
-            in_access_block = True
-            continue
-        if in_access_block:
-            if line.startswith((" ", "\t", "-")):
+        stripped = line.strip()
+        indent = len(line) - len(line.lstrip(" \t"))
+        if skip_access_indent is not None:
+            if stripped == "":
                 continue
-            in_access_block = False
+            if stripped == "---":
+                skip_access_indent = None
+            elif indent > skip_access_indent or stripped.startswith("- "):
+                continue
+            else:
+                skip_access_indent = None
+        if ACCESS_FIELD_RE.match(line):
+            skip_access_indent = indent
+            continue
         if contains_secret(line):
             out_lines.append("[REDACTED]")
             continue

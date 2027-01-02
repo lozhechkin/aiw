@@ -293,12 +293,12 @@ def build_agent_slice(wiki_root: Path, max_sensitivity: str = "personal") -> str
             indent = len(line) - len(line.lstrip(" \t"))
             if skip_access_indent is not None:
                 if stripped == "":
-                    skip_access_indent = None
-                    clean_lines.append(line)
                     continue
                 if indent > skip_access_indent or stripped.startswith("- "):
                     continue
                 skip_access_indent = None
+                if clean_lines and clean_lines[-1] != "":
+                    clean_lines.append("")
             if stripped.lower().startswith("access:"):
                 skip_access_indent = indent
                 continue
