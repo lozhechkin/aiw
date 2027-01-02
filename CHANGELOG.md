@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 1.5.4 (2027-01-02)
+
+Hardening release fixing all 6 edge-case bugs caught autonomously by Round 2 of our Layer 2 Adversarial Execution Breaker (`aiwa-blind-audit break-cli`):
+
+- **Preserve user-edited `Example` rows on re-`adopt` (P0):** `is_placeholder_task_row` now checks all 5 columns (including the untouched template `Blocker or next action`), so editing column 5 of the starter row is never treated as a removable placeholder.
+- **No lossy 140-char truncation on `TODO.md` task import (P1):** `_extract_todo_tasks` keeps full normalized single-line task titles so long tasks sharing a common prefix never collide.
+- **Honest `--replace-tasks --dry-run` plan (P1):** dry-run now lists replaced items in `tasksReplaced` and leaves `tasksSkippedExisting` empty when `--replace-tasks` is set.
+- **Non-Git folder slug-collision protection (P1):** `aiwa adopt` persists `adoptedLocalRepo` for non-Git directories too, blocking two distinct folders sharing the same basename (`one/app` vs `two/app`).
+- **Regex-anchored evidence verification parsing (P1):** `_extract_evidence_flags` matches only structured CLI suffix tags (`[failed: cmd exit=...]`, `[verified: cmd exit=0...]`), preventing literal filenames like `[failed: cmd].txt` from spoofing verification status.
+- **Detect task rows missing leading `|` (P1):** `find_malformed_task_rows` flags broken pipe-delimited rows lacking a leading `|` directly attached to the task table so `aiwa check` never silently hides subsequent rows.
+
 ## 1.5.3 (2027-01-02)
 
 Hardening release fixing all 5 issues caught autonomously by our new Layer 2 Adversarial Execution Breaker (`aiwa-blind-audit break-cli`):

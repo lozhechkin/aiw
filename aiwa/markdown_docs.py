@@ -55,6 +55,22 @@ def extract_project_goal(text):
     return "\n".join(collected).strip()
 
 
+_EVIDENCE_CMD_FAILED_RE = re.compile(r"(?:^|\s|\|\s)\[failed:\s+cmd\s+exit=-?\d+(?:\s+sha256=[0-9a-f]{12})?\]\s*$")
+_EVIDENCE_CMD_PASSED_RE = re.compile(r"(?:^|\s|\|\s)\[verified:\s+cmd\s+exit=0(?:\s+sha256=[0-9a-f]{12})?\]\s*$")
+_EVIDENCE_CHECKED_RE = re.compile(r"(?:^|\s)\[checked:\s+[^\]]+\](?:\s*\|\s*\[(?:verified|failed):\s+cmd\b[^\]]*\])?\s*$")
+_EVIDENCE_UNVERIFIED_RE = re.compile(r"(?:^|\s)\[unverified:\s+[^\]]+\](?:\s*\|\s*\[(?:verified|failed):\s+cmd\b[^\]]*\])?\s*$")
+
+
+def _extract_evidence_flags(evidence):
+    """Parse ONLY structured CLI verification suffix tags, never matching arbitrary filenames."""
+    ev = (evidence or "").strip()
+    cmd_failed = bool(_EVIDENCE_CMD_FAILED_RE.search(ev))
+    cmd_passed = bool(_EVIDENCE_CMD_PASSED_RE.search(ev))
+    ev_unverified = bool(_EVIDENCE_UNVERIFIED_RE.search(ev))
+    ev_checked = bool(_EVIDENCE_CHECKED_RE.search(ev))
+    return cmd_failed, cmd_passed, ev_unverified, ev_checked
+
+
 def parse_handoff_text(text):
     fields = {key: "" for key in HANDOFF_KEYS}
     fields["Last reported result"] = ""
@@ -81,8 +97,8 @@ def parse_handoff_text(text):
                 fields[current] = f"{fields[current]}\n{extra}".strip()
         elif raw_line.strip():
             current = None
-    evidence = fields.get("Evidence", "")
-    if ("[failed: cmd" in evidence or "[unverified:" in evidence) and fields["Last verified result"]:
+    cmd_failed, _cmd_passed, ev_unverified, _ev_checked = _extract_evidence_flags(fields.get("Evidence", ""))
+    if (cmd_failed or ev_unverified) and fields["Last verified result"]:
         if not fields["Last reported result"]:
             fields["Last reported result"] = fields["Last verified result"]
         fields["Last verified result"] = ""
@@ -217,13 +233,24 @@ def format_task_row(task, owner, evidence, status, next_action):
     )
 
 
-def is_placeholder_task_row(task, owner, evidence, status):
-    return (
+PLACEHOLDER_NEXT_ACTIONS = frozenset({
+    "Define the first small task",
+    "Define the first small task.",
+})
+
+
+def is_placeholder_task_row(task, owner, evidence, status, next_action=None):
+    base = (
         task == "Example"
         and owner == "Owner"
         and evidence == "One verified result file"
         and status == "Open"
     )
+    if not base:
+        return False
+    if next_action is None:
+        return True
+    return next_action.strip() in PLACEHOLDER_NEXT_ACTIONS
 
 
 def iter_task_rows_with_lines(text):
@@ -235,7 +262,7 @@ def iter_task_rows_with_lines(text):
             if len(cells) != 5:
                 continue
             task, owner, evidence, status, next_action = cells
-            if is_placeholder_task_row(task, owner, evidence, status):
+            if is_placeholder_task_row(task, owner, evidence, status, next_action):
                 continue
             rows.append((
                 start_line + 2 + offset,
@@ -305,7 +332,7 @@ def has_valid_task_table(text):
 
 
 def find_malformed_task_rows(text):
-    """Return list of (1-based line_no, cell_count) for rows in a TASKS.md task table without 5 cells or missing trailing pipe."""
+    """Return list of (1-based line_no, cell_count) for rows in a TASKS.md task table without 5 cells or broken delimiters."""
     malformed = []
     lines = text.splitlines()
     for table, start_line, end_line in iter_markdown_tables_with_spans(text):
@@ -314,26 +341,29 @@ def find_malformed_task_rows(text):
         for offset, cells in enumerate(table[2:]):
             if len(cells) != 5:
                 malformed.append((start_line + 2 + offset + 1, len(cells)))
-        # Catch trailing pipe-omitted or broken table lines immediately attached to the task table
+        # Catch broken table lines immediately attached to the task table (missing trailing or leading pipe)
         scan_idx = end_line + 1
         while scan_idx < len(lines):
             candidate = re.sub(r"^ {0,3}", "", lines[scan_idx]).strip()
-            if not candidate or not candidate.startswith("|"):
+            if not candidate or candidate.startswith("#"):
                 break
-            if split_markdown_table_row(candidate) is None:
-                malformed.append((scan_idx + 1, 0))
-            scan_idx += 1
+            if candidate.startswith("|") or candidate.count("|") >= 2:
+                if split_markdown_table_row(candidate) is None:
+                    malformed.append((scan_idx + 1, 0))
+                scan_idx += 1
+                continue
+            break
     return malformed
 
 
 def remove_placeholder_task_row(text):
-    """Remove only the template Example placeholder row from TASKS.md while preserving all other text & sections."""
+    """Remove only an unedited template Example placeholder row from TASKS.md while preserving all other text & sections."""
     lines = text.splitlines(keepends=True)
     for table, start_line, _ in iter_markdown_tables_with_spans(text):
         if len(table) < 2 or not is_task_table_header(table[0]) or not is_table_delimiter_row(table[1], 5):
             continue
         for offset, cells in enumerate(table[2:]):
-            if len(cells) == 5 and is_placeholder_task_row(cells[0], cells[1], cells[2], cells[3]):
+            if len(cells) == 5 and is_placeholder_task_row(cells[0], cells[1], cells[2], cells[3], cells[4]):
                 del lines[start_line + 2 + offset]
                 return "".join(lines)
     return text
@@ -414,10 +444,7 @@ def summarize_handoff_verification(handoff):
             "evidenceStatus": None,
             "commandStatus": None,
         }
-    cmd_failed = "[failed: cmd" in evidence
-    cmd_passed = "[verified: cmd exit=0" in evidence
-    ev_unverified = "[unverified:" in evidence
-    ev_checked = "[checked:" in evidence
+    cmd_failed, cmd_passed, ev_unverified, ev_checked = _extract_evidence_flags(evidence)
 
     command_status = "failed" if cmd_failed else ("passed" if cmd_passed else None)
     if ev_unverified:
