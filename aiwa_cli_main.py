@@ -323,6 +323,7 @@ def main(argv=None):
                 task_evidence=args.task_evidence,
                 task_next_action=args.task_next_action,
                 date_str=args.date,
+                strict_evidence=args.strict_evidence,
             )
             if args.json:
                 print(json.dumps(result, indent=2, ensure_ascii=False))

@@ -337,6 +337,62 @@ def format_handoff_log_text(data):
     return "\n".join(lines)
 
 
+_COMMIT_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+_PATH_EXT_SUFFIXES = (".md", ".py", ".json", ".yaml", ".yml", ".txt", ".toml", ".sh", ".js", ".ts", ".html", ".css")
+
+
+def verify_evidence(root, target_slug, evidence_text):
+    """Best-effort, read-only verification of --evidence references.
+
+    Returns a dict with:
+      - status: verified_file | missing_path | verified_commit | unverified_ref
+      - verified: bool
+      - checked: matched path or SHA (or None for freeform refs)
+    """
+    text = evidence_text.strip().strip("`")
+    if not text:
+        return {"status": "unverified_ref", "verified": False, "checked": None}
+
+    root_resolved = Path(root).resolve()
+    project_dir = (root_resolved / "10 Projects" / target_slug).resolve()
+
+    looks_like_path = (
+        (" " not in text and not text.startswith(("http://", "https://")))
+        and ("/" in text or "\\" in text or text.lower().endswith(_PATH_EXT_SUFFIXES))
+    ) or (
+        text.startswith("10 Projects/") or text.startswith("90 Archive/") or text.startswith("00 Inbox/")
+    )
+    if looks_like_path:
+        raw_path = text.replace("\\", "/")
+        candidates = [root_resolved / raw_path, project_dir / raw_path]
+        for cand in candidates:
+            try:
+                resolved = cand.resolve()
+                resolved.relative_to(root_resolved)
+            except (OSError, ValueError):
+                continue
+            if resolved.exists():
+                return {
+                    "status": "verified_file",
+                    "verified": True,
+                    "checked": str(resolved.relative_to(root_resolved)),
+                }
+        return {"status": "missing_path", "verified": False, "checked": raw_path}
+
+    if _COMMIT_SHA_RE.match(text):
+        proc = subprocess.run(
+            ["git", "-C", str(root_resolved), "cat-file", "-e", f"{text}^{{commit}}"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        if proc.returncode == 0:
+            return {"status": "verified_commit", "verified": True, "checked": text}
+        return {"status": "unverified_ref", "verified": False, "checked": text}
+
+    return {"status": "unverified_ref", "verified": False, "checked": None}
+
+
 def close_session(
     root,
     slug,
@@ -351,6 +407,7 @@ def close_session(
     task_evidence=None,
     task_next_action=None,
     date_str=None,
+    strict_evidence=False,
 ):
     if task is None and any(
         val is not None for val in (task_status, task_owner, task_evidence, task_next_action)
@@ -379,6 +436,11 @@ def close_session(
     require_file(tasks_file)
     require_file(handoff_file)
     _check_archive_dir_ready(root, target_slug)
+    evidence_check = verify_evidence(root, target_slug, clean_evidence)
+    if strict_evidence and not evidence_check["verified"]:
+        raise ValueError(
+            f"--strict-evidence failed ({evidence_check['status']}): {clean_evidence}"
+        )
 
     # Plan TASKS.md mutation before archiving or mutating either file
     updated_tasks_text = None
@@ -492,6 +554,7 @@ def close_session(
         "updated": task_updated or handoff_updated,
         "taskUpdated": task_updated,
         "handoffUpdated": handoff_updated,
+        "evidenceCheck": evidence_check,
         "task": expected_task_item,
         "tasksFile": str(tasks_file),
         "handoffFile": str(handoff_file),

@@ -53,7 +53,11 @@ python3 aiworkspace.py start ~/AIWorkspace-demo demo
 python3 aiworkspace.py check ~/AIWorkspace-demo
 ```
 
-> **Honest note on handoffs:** AIWA does not magically copy hidden vendor chat logs across providers. Instead, `aiwa close` records a concise, diffable, evidence-backed checkpoint (`PROJECT.md`, `TASKS.md`, `HANDOFF.md`) so the next model starts with verified facts, decisions, and the exact next action.
+> **Honest note on handoffs & evidence:** AIWA does not copy hidden vendor chat logs across providers. Instead, `aiwa close` records a concise, diffable checkpoint (`PROJECT.md`, `TASKS.md`, `HANDOFF.md`), archives the previous handoff in `90 Archive/`, and checks readback integrity. Local file paths and commit SHAs passed to `--evidence` are inspected (`evidenceCheck` in `--json`; add `--strict-evidence` to fail on unverified or missing paths).
+
+### 5 daily commands first
+
+`demo` · `setup` · `start` · `close` · `handoff-log` — the remaining commands (`doctor`, `check`, skills bundles, deploy gates, PR queues, etc.) are documented in [docs/CLI-REFERENCE.md](docs/CLI-REFERENCE.md).
 
 ## Modular Toolkit & Public Roadmap
 
@@ -95,7 +99,7 @@ Point any AI assistant at your workspace's `AGENTS.md` and project folder. Use `
 
 ## Package install and reference documentation
 
-Run directly via `python3 aiworkspace.py ...` or install the `aiwa` CLI locally (`python3 -m pip install --no-deps .`, or verify signed release archives with `release-verify`).
+Run directly via `python3 aiworkspace.py ...` (zero-install mode), or install the `aiwa` CLI inside an isolated environment (`pipx install .` or a `venv` with `python3 -m pip install --no-deps .`). *Note:* current packaging installs flat top-level Python modules; prefer `pipx`/`venv` over global site-packages. For signed release archives built with `release-dist`, verify checksums with `release-verify` (GitHub Release source tags do not yet attach prebuilt tarballs).
 
 - [Modules catalog](modules/README.md) · [Machine-readable catalog](catalog/modules.json) · [Module extraction roadmap](docs/ROADMAP-MODULES.md)
 - [CLI reference (49 commands)](docs/CLI-REFERENCE.md) · [Frozen v1 schemas](docs/SCHEMAS-V1.md) · [Signed release distribution](docs/RELEASE-DISTRIBUTION.md)
