@@ -491,24 +491,32 @@ def compute_checkout_dirty_fingerprint(checkout_path):
             capture_output=True, text=True, timeout=3, check=False,
         )
         status_proc = subprocess.run(
-            ["git", "-C", str(cp), "status", "--porcelain"],
+            ["git", "-C", str(cp), "status", "--porcelain=v1", "-z", "--untracked-files=all"],
             capture_output=True, text=True, timeout=3, check=False,
         )
         if status_proc.returncode != 0:
             return None
         dirty_lines = []
         untracked_paths = []
-        for line in status_proc.stdout.splitlines():
-            if len(line) < 4:
+        entries = status_proc.stdout.split("\0")
+        idx = 0
+        while idx < len(entries):
+            entry = entries[idx]
+            idx += 1
+            if len(entry) < 4:
                 continue
-            code = line[:2]
-            rel = line[3:].strip()
+            code = entry[:2]
+            rel = entry[3:]
+            if code[0] in ("R", "C") or code[1] in ("R", "C"):
+                # Rename/copy in -z format is followed by an extra NUL-terminated original path
+                if idx < len(entries):
+                    idx += 1
             if code == "??":
                 if not _is_ignored_untracked_artifact(rel):
-                    dirty_lines.append(line)
-                    untracked_paths.append(rel.strip('"'))
+                    dirty_lines.append(f"?? {rel}")
+                    untracked_paths.append(rel)
             else:
-                dirty_lines.append(line)
+                dirty_lines.append(f"{code} {rel}")
         if not dirty_lines:
             return f"clean:{head_proc.stdout.strip()}"
         diff_wt = subprocess.run(
@@ -531,7 +539,9 @@ def compute_checkout_dirty_fingerprint(checkout_path):
             try:
                 if cand.is_file() and not cand.is_symlink():
                     st = cand.stat()
-                    h.update(f"\x01{rel}:{st.st_size}:{st.st_mtime_ns}".encode("utf-8", errors="replace"))
+                    h.update(f"\x01{rel}:{st.st_size}:{st.st_mtime_ns}:".encode("utf-8", errors="replace"))
+                    with cand.open("rb") as fh:
+                        h.update(fh.read(262144))
             except OSError:
                 continue
         return f"dirty:{h.hexdigest()[:24]}"
@@ -541,7 +551,7 @@ def compute_checkout_dirty_fingerprint(checkout_path):
 
 def _detect_session_staleness(project, handoff, checkout_info):
     warnings = []
-    if not handoff.get("Last verified result"):
+    if not (handoff.get("Last verified result") or handoff.get("Last reported result")):
         return {"stale": False, "warnings": warnings}
     handoff_file = project / "HANDOFF.md"
     try:
@@ -691,10 +701,10 @@ def format_start_text(data):
     elif data["checkout"]["status"] == "verified" and data["checkout"].get("path"):
         lines.append(f"Checkout: {data['checkout']['path']} (local git, verified)")
     handoff = data["handoff"]
-    ev_str = handoff.get("Evidence") or ""
-    result_unverified = ("[unverified:" in ev_str) or ("[failed:" in ev_str)
-    result_label = "Last reported result" if result_unverified else "Last verified result"
-    lines.append(f"{result_label}: {handoff['Last verified result'] or 'pending'}")
+    verification = data.get("verification") or _aw.markdown_docs.summarize_handoff_verification(handoff)
+    result_text = (handoff.get("Last verified result") or handoff.get("Last reported result") or "").strip()
+    result_label = "Last verified result" if verification.get("verified") else "Last reported result"
+    lines.append(f"{result_label}: {result_text or 'pending'}")
     if handoff["Evidence"]:
         lines.append(f"Evidence: {handoff['Evidence']}")
     ho_dec = (handoff.get("Decisions") or "").strip()

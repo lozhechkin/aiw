@@ -57,12 +57,13 @@ def extract_project_goal(text):
 
 def parse_handoff_text(text):
     fields = {key: "" for key in HANDOFF_KEYS}
+    fields["Last reported result"] = ""
     current = None
     for raw_line in text.splitlines():
         matched_key = None
         if raw_line.startswith("- Last reported result:"):
-            matched_key = "Last verified result"
-            fields["Last verified result"] = raw_line[len("- Last reported result:"):].strip()
+            matched_key = "Last reported result"
+            fields["Last reported result"] = raw_line[len("- Last reported result:"):].strip()
             current = matched_key
         else:
             for key in HANDOFF_KEYS:
@@ -80,6 +81,11 @@ def parse_handoff_text(text):
                 fields[current] = f"{fields[current]}\n{extra}".strip()
         elif raw_line.strip():
             current = None
+    evidence = fields.get("Evidence", "")
+    if ("[failed: cmd" in evidence or "[unverified:" in evidence) and fields["Last verified result"]:
+        if not fields["Last reported result"]:
+            fields["Last reported result"] = fields["Last verified result"]
+        fields["Last verified result"] = ""
     return fields
 
 
@@ -299,15 +305,38 @@ def has_valid_task_table(text):
 
 
 def find_malformed_task_rows(text):
-    """Return list of (1-based line_no, cell_count) for rows in a TASKS.md task table without 5 cells."""
+    """Return list of (1-based line_no, cell_count) for rows in a TASKS.md task table without 5 cells or missing trailing pipe."""
     malformed = []
-    for table, start_line, _ in iter_markdown_tables_with_spans(text):
+    lines = text.splitlines()
+    for table, start_line, end_line in iter_markdown_tables_with_spans(text):
         if len(table) < 2 or not is_task_table_header(table[0]) or not is_table_delimiter_row(table[1], 5):
             continue
         for offset, cells in enumerate(table[2:]):
             if len(cells) != 5:
                 malformed.append((start_line + 2 + offset + 1, len(cells)))
+        # Catch trailing pipe-omitted or broken table lines immediately attached to the task table
+        scan_idx = end_line + 1
+        while scan_idx < len(lines):
+            candidate = re.sub(r"^ {0,3}", "", lines[scan_idx]).strip()
+            if not candidate or not candidate.startswith("|"):
+                break
+            if split_markdown_table_row(candidate) is None:
+                malformed.append((scan_idx + 1, 0))
+            scan_idx += 1
     return malformed
+
+
+def remove_placeholder_task_row(text):
+    """Remove only the template Example placeholder row from TASKS.md while preserving all other text & sections."""
+    lines = text.splitlines(keepends=True)
+    for table, start_line, _ in iter_markdown_tables_with_spans(text):
+        if len(table) < 2 or not is_task_table_header(table[0]) or not is_table_delimiter_row(table[1], 5):
+            continue
+        for offset, cells in enumerate(table[2:]):
+            if len(cells) == 5 and is_placeholder_task_row(cells[0], cells[1], cells[2], cells[3]):
+                del lines[start_line + 2 + offset]
+                return "".join(lines)
+    return text
 
 
 def repair_glued_task_rows(text):
@@ -374,7 +403,9 @@ def repair_glued_task_rows(text):
 
 def summarize_handoff_verification(handoff):
     """Build a single canonical verification status dict from a parsed HANDOFF.md mapping."""
-    result_text = (handoff.get("Last verified result") or "").strip()
+    verified_text = (handoff.get("Last verified result") or "").strip()
+    reported_text = (handoff.get("Last reported result") or "").strip()
+    result_text = verified_text or reported_text
     evidence = (handoff.get("Evidence") or "").strip()
     if not result_text:
         return {
@@ -410,6 +441,9 @@ def summarize_handoff_verification(handoff):
     elif ev_checked:
         status = "evidence_located"
         verified = True
+    elif reported_text and not verified_text:
+        status = "reported"
+        verified = False
     else:
         status = "reported"
         verified = bool(evidence) and not ev_unverified
