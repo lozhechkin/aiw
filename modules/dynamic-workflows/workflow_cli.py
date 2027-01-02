@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import stat
 import sys
+import tempfile
 
 sys.dont_write_bytecode = True
 _HERE = Path(__file__).resolve().parent
@@ -45,7 +46,7 @@ def _load_json(path_str: str) -> object:
 
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="aiwa-workflow", description="Portable Multi-Provider Dynamic Workflows CLI (Public Beta)")
-    p.add_argument("--db", required=True, help="Path to 0600 SQLite workflow state DB")
+    p.add_argument("--db", default="", help="Path to 0600 SQLite workflow state DB (optional for 'demo' — uses an auto-cleaned temp DB)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     s_plan = sub.add_parser("plan", help="Plan a Shadow (default) or Opt-in workflow DAG")
@@ -77,8 +78,16 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
+    tmp_ctx = None
     try:
-        eng = PortableWorkflowEngine(WorkflowStore(args.db))
+        db_path = args.db
+        if not db_path:
+            if args.cmd == "demo":
+                tmp_ctx = tempfile.TemporaryDirectory(prefix="aiwa-workflow-demo-")
+                db_path = str(Path(tmp_ctx.name) / "workflows.db")
+            else:
+                raise ValueError("--db is required for non-demo commands.")
+        eng = PortableWorkflowEngine(WorkflowStore(db_path))
         if args.cmd == "plan":
             steps = _load_json(args.steps_json) if args.steps_json else None
             quotas = _load_json(args.quotas_json) if args.quotas_json else None
@@ -106,6 +115,9 @@ def main(argv: list[str] | None = None) -> int:
     except (KeyError, ValueError, PermissionError, OSError) as exc:
         print(json.dumps({"ok": False, "error": redact_secrets(str(exc))}), file=sys.stderr)
         return 1
+    finally:
+        if tmp_ctx is not None:
+            tmp_ctx.cleanup()
 
 
 if __name__ == "__main__":

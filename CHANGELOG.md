@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 1.4.1 (2027-01-02)
+
+- **Positional `aiwa doctor <workspace>`:** `doctor` now accepts either a positional workspace path or `--root <workspace>` for consistency with `status`, `check`, `start`, and `close`.
+- **`aiwa setup --goal` & `--constraint`:** populate `PROJECT.md` goal and initial durable constraints right at setup time so the first `aiwa start` contains actionable work instead of template placeholders.
+- **Ergonomic `aiwa task-add`:** `--evidence` is now optional for non-Done (`Open` / `In progress` / `In review`) tasks (defaulting to `Pending`), while still required when marking a task `Done`.
+- **Decision scope tip on `aiwa close`:** prints `[decision persisted to PROJECT.md]` when `--persist-decision` is used, or a 1-line tip when `--decision` is session-scoped.
+- **Zero-argument `workflow_cli.py demo`:** uses an auto-cleaned temporary SQLite DB when `--db` is omitted for `demo`.
+
 ## 1.4.0 (2027-01-02)
 
 - **First-class durable decisions (`--persist-decision`):** `aiwa close --persist-decision` idempotently records dated decisions under `## Decisions and constraints` in `PROJECT.md`; `aiwa start` surfaces both the latest handoff `Decisions:` and all active `PROJECT.md` constraints across unlimited subsequent sessions (even when later sessions close without `--decision`), and `aiwa handoff-log` displays recorded decisions in default text output.

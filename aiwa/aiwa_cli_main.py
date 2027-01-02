@@ -134,12 +134,15 @@ def main(argv=None):
             print(json.dumps(result, indent=2) if args.json else f"Verified preview for {args.project}: {result['buildDigest']}")
             return 0
         if args.command == "doctor":
+            if args.root and args.workspace_pos and args.root.expanduser() != args.workspace_pos.expanduser():
+                raise ValueError("Pass either a positional workspace path or --root, not two different paths.")
+            doc_root = args.root or args.workspace_pos
             if args.check_remote and not args.github and not (args.json or args.hints):
                 raise ValueError("--check-remote requires --github.")
             if args.sync_providers and not args.sync_search_root and not (args.json or args.hints):
                 raise ValueError("--sync-provider requires --sync-search-root.")
             report = doctor(
-                args.root.expanduser() if args.root else None,
+                doc_root.expanduser() if doc_root else None,
                 args.workspace_parent.expanduser() if args.workspace_parent else None,
                 require_git=args.require_git,
                 discover_drive=args.discover_drive,
@@ -168,6 +171,8 @@ def main(argv=None):
                 args.checkout.expanduser() if args.checkout else None,
                 claude_md=args.claude_md,
                 allow_in_git=args.allow_in_git,
+                goal=args.goal,
+                constraints=args.constraints,
             )
             return 0
         if args.command == "init":
@@ -337,12 +342,23 @@ def main(argv=None):
             else:
                 ev = result["evidenceCheck"]
                 status_tag = f" [evidence: {ev['status']}]"
+                persist_tag = " [decision persisted to PROJECT.md]" if result.get("projectUpdated") else ""
                 if result.get("dryRun"):
                     print(f"Close dry-run ({result['project']}): would_update_handoff={result['wouldUpdateHandoff']} would_update_task={result['wouldUpdateTask']}{status_tag}")
                 elif result["updated"]:
-                    print(f"Session closed ({result['project']}): {result['handoffFile']}{status_tag}")
+                    print(f"Session closed ({result['project']}): {result['handoffFile']}{status_tag}{persist_tag}")
                 else:
                     print(f"Session already closed ({result['project']}): {result['handoffFile']}{status_tag}")
+                dec_clean = (args.decision or "").strip().lower()
+                if (
+                    not args.persist_decision
+                    and not result.get("dryRun")
+                    and dec_clean not in ("", "none", "none.", "none recorded", "none recorded.")
+                ):
+                    print(
+                        "Tip: --decision was recorded in HANDOFF.md for the next session; "
+                        "pass --persist-decision to also keep it permanently in PROJECT.md."
+                    )
                 if ev["status"] == "missing_path":
                     print(
                         f"Warning: --evidence path not found ({ev['checked']}); pass --strict-evidence to fail on missing paths.",

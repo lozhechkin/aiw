@@ -355,7 +355,7 @@ def doctor(root, workspace_parent, require_git=False, discover_drive=False,
         raise ValueError(" ".join(failures))
 
 
-def setup(root, slug, github=None, destination=None, claude_md=False, allow_in_git=False):
+def setup(root, slug, github=None, destination=None, claude_md=False, allow_in_git=False, goal=None, constraints=None):
     project_slug(slug)
     if github is not None:
         github_url(github)
@@ -425,6 +425,26 @@ def setup(root, slug, github=None, destination=None, claude_md=False, allow_in_g
                 format_project_config(slug, target_repo, inbox=existing_inbox, existing=existing_cfg),
                 overwrite=True,
             )
+    if goal is not None or constraints:
+        import datetime
+        from . import aiwa_session_ops as _so
+        proj_file = project / "PROJECT.md"
+        proj_text = proj_file.read_text(encoding="utf-8")
+        new_text = proj_text
+        if goal is not None:
+            clean_goal = _aw._validate_single_line_text(goal, "--goal")
+            placeholder = "Describe the outcome this project exists to deliver."
+            if placeholder in new_text:
+                new_text = new_text.replace(placeholder, clean_goal, 1)
+        if constraints:
+            today = datetime.date.today().isoformat()
+            for raw_c in constraints:
+                clean_c = _aw._validate_single_line_text(raw_c, "--constraint")
+                planned = _so._plan_project_decision_update(new_text, today, clean_c)
+                if planned is not None:
+                    new_text = planned
+        if new_text != proj_text:
+            write_verified_text(proj_file, new_text, overwrite=True)
     if destination is not None:
         if existing_checkout:
             record_checkout(root, slug, destination)
