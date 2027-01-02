@@ -576,11 +576,11 @@ def _run_verify_command(root, target_slug, verify_cmd, timeout=60):
     argv = shlex.split(verify_cmd)
     if not argv:
         raise ValueError("--verify-cmd must not be empty.")
-    head_sha = None
-    if shutil.which("git"):
-        hp = subprocess.run(["git", "-C", str(cwd), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=False)
-        if hp.returncode == 0 and hp.stdout.strip():
-            head_sha = hp.stdout.strip()
+    from .aiwa_project_ops import compute_checkout_dirty_fingerprint, compute_checkout_tracked_fingerprint
+    pre_head_full = _aw.get_git_head_sha(cwd)
+    head_sha = pre_head_full[:7] if pre_head_full else None
+    pre_tracked_fp = compute_checkout_tracked_fingerprint(cwd) if checkout is not None else None
+    pre_dirty_fp = compute_checkout_dirty_fingerprint(cwd) if checkout is not None else None
     t0 = time.monotonic()
     try:
         proc = subprocess.run(
@@ -594,13 +594,43 @@ def _run_verify_command(root, target_slug, verify_cmd, timeout=60):
         duration_ms = int((time.monotonic() - t0) * 1000)
         combined = (proc.stdout or "") + (proc.stderr or "")
         digest = hashlib.sha256(combined.encode("utf-8", errors="replace")).hexdigest()
+        post_head_full = _aw.get_git_head_sha(cwd)
+        post_tracked_fp = compute_checkout_tracked_fingerprint(cwd) if checkout is not None else None
+        mutated_during_cmd = bool(
+            (pre_head_full and post_head_full and pre_head_full != post_head_full)
+            or (pre_tracked_fp and post_tracked_fp and pre_tracked_fp != post_tracked_fp)
+        )
+        if mutated_during_cmd:
+            return {
+                "ran": True,
+                "ok": False,
+                "invalidated": True,
+                "status": "verification_invalidated",
+                "command": verify_cmd,
+                "cwd": str(cwd),
+                "verificationRoot": verification_root,
+                "headSha": head_sha,
+                "headBefore": pre_head_full[:7] if pre_head_full else None,
+                "headAfter": post_head_full[:7] if post_head_full else None,
+                "preCheckoutFingerprint": pre_dirty_fp,
+                "exitCode": proc.returncode,
+                "durationMs": duration_ms,
+                "outputSha256": digest,
+                "error": (
+                    "Checkout HEAD or tracked files changed while --verify-cmd was running; "
+                    "verification invalidated — re-run verification on a stable working tree."
+                ),
+            }
         return {
             "ran": True,
             "ok": proc.returncode == 0,
+            "invalidated": False,
+            "status": "passed" if proc.returncode == 0 else "failed",
             "command": verify_cmd,
             "cwd": str(cwd),
             "verificationRoot": verification_root,
             "headSha": head_sha,
+            "preCheckoutFingerprint": pre_dirty_fp,
             "exitCode": proc.returncode,
             "durationMs": duration_ms,
             "outputSha256": digest,
@@ -610,6 +640,8 @@ def _run_verify_command(root, target_slug, verify_cmd, timeout=60):
         return {
             "ran": True,
             "ok": False,
+            "invalidated": False,
+            "status": "failed",
             "command": verify_cmd,
             "cwd": str(cwd),
             "verificationRoot": verification_root,
@@ -677,6 +709,10 @@ def close_session(
         else:
             command_verification = _run_verify_command(root, target_slug, verify_cmd, timeout=verify_timeout)
             if strict_evidence and not command_verification["ok"]:
+                if command_verification.get("invalidated"):
+                    raise ValueError(
+                        f"--strict-evidence failed (verification_invalidated): {command_verification.get('error')}"
+                    )
                 raise ValueError(
                     f"--strict-evidence failed (verify-cmd exit={command_verification['exitCode']}): {verify_cmd}"
                 )
@@ -697,6 +733,13 @@ def close_session(
                 existing_tasks_text = handle.read()
             existing_rows = _iter_task_rows_with_lines(existing_tasks_text)
             matches = [(line_idx, item) for line_idx, item in existing_rows if item["task"] == clean_task]
+            if not matches:
+                clean_lower = clean_task.strip().lower()
+                matches = [
+                    (line_idx, item)
+                    for line_idx, item in existing_rows
+                    if item["task"].strip().lower() == clean_lower
+                ]
             if len(matches) > 1:
                 raise ValueError(f"Multiple rows match task in TASKS.md: {clean_task}")
             default_task_status = (
@@ -762,11 +805,12 @@ def close_session(
         if command_verification is not None and command_verification.get("ran"):
             short_hash = command_verification["outputSha256"][:12]
             sha_part = f" head={command_verification['headSha']}" if command_verification.get("headSha") else ""
-            cmd_label = (
-                f"[verified: cmd exit=0{sha_part} sha256={short_hash}]"
-                if command_verification["ok"]
-                else f"[failed: cmd exit={command_verification['exitCode']}{sha_part} sha256={short_hash}]"
-            )
+            if command_verification.get("invalidated"):
+                cmd_label = f"[failed: cmd exit=invalidated{sha_part} sha256={short_hash}]"
+            elif command_verification["ok"]:
+                cmd_label = f"[verified: cmd exit=0{sha_part} sha256={short_hash}]"
+            else:
+                cmd_label = f"[failed: cmd exit={command_verification['exitCode']}{sha_part} sha256={short_hash}]"
             formatted_evidence = f"{ev_formatted} | {cmd_label}"
         else:
             formatted_evidence = ev_formatted
@@ -856,16 +900,26 @@ def close_session(
         if checkout_dir is not None and config_file.is_file() and not config_file.is_symlink():
             try:
                 from .aiwa_project_ops import compute_checkout_dirty_fingerprint
-                fp = compute_checkout_dirty_fingerprint(checkout_dir)
-                if fp:
-                    cfg = _aw.read_project_config(project, expected_slug=target_slug)
-                    if cfg.get("lastCloseCheckoutFingerprint") != fp:
-                        cfg["lastCloseCheckoutFingerprint"] = fp
-                        write_verified_text(
-                            config_file,
-                            format_project_config(target_slug, cfg.get("repository"), inbox=cfg.get("inbox"), existing=cfg),
-                            overwrite=True,
-                        )
+                fp = (
+                    command_verification.get("preCheckoutFingerprint")
+                    if isinstance(command_verification, dict) and command_verification.get("preCheckoutFingerprint")
+                    else compute_checkout_dirty_fingerprint(checkout_dir)
+                )
+                cfg = _aw.read_project_config(project, expected_slug=target_slug)
+                cfg_changed = False
+                if fp and cfg.get("lastCloseCheckoutFingerprint") != fp:
+                    cfg["lastCloseCheckoutFingerprint"] = fp
+                    cfg_changed = True
+                anchor = _aw.get_git_head_sha(checkout_dir)
+                if anchor and cfg.get("repoAnchorCommit") != anchor:
+                    cfg["repoAnchorCommit"] = anchor
+                    cfg_changed = True
+                if cfg_changed:
+                    write_verified_text(
+                        config_file,
+                        format_project_config(target_slug, cfg.get("repository"), inbox=cfg.get("inbox"), existing=cfg),
+                        overwrite=True,
+                    )
             except Exception:
                 pass
 
@@ -1012,6 +1066,32 @@ def upgrade_workspace(root, dry_run=False, claude_md=False, update_agents=False,
                 "path": str(config_file),
                 "repository": repo_url,
             })
+        else:
+            # P0-1 (v1.5.7): Migrate legacy pre-1.5.5 projects missing repoRootCommits
+            try:
+                existing_cfg = _aw.read_project_config(project, expected_slug=project.name)
+            except Exception:
+                existing_cfg = None
+            if isinstance(existing_cfg, dict) and not (
+                isinstance(existing_cfg.get("repoRootCommits"), list) and existing_cfg["repoRootCommits"]
+            ):
+                recorded_chk = _aw.lookup_checkout(root, project.name)
+                repo_url = project_repository(project)
+                if recorded_chk is not None and _aw.is_valid_checkout(recorded_chk, repo_url):
+                    ok_id, reason_id, roots = _aw.check_checkout_identity(project, recorded_chk)
+                    if not ok_id:
+                        raise ValueError(
+                            f"Checkout identity mismatch during upgrade for '{project.name}' ({reason_id}): {recorded_chk}"
+                        )
+                    if roots:
+                        planned.append({
+                            "action": "migrate-checkout-identity",
+                            "project": project.name,
+                            "path": str(config_file),
+                            "checkoutPath": str(recorded_chk),
+                            "rootCount": len(roots),
+                            "isShallow": _aw.is_shallow_git_repo(recorded_chk),
+                        })
 
     if not repair_payloads:
         _validate_workspace(root)
@@ -1072,6 +1152,10 @@ def upgrade_workspace(root, dry_run=False, claude_md=False, update_agents=False,
                 Path(step["path"]),
                 format_project_config(step["project"], step["repository"]),
             )
+            applied.append(step)
+        elif action == "migrate-checkout-identity":
+            proj_dir = Path(step["path"]).parent
+            _aw._persist_checkout_root_commits(proj_dir, Path(step["checkoutPath"]))
             applied.append(step)
         elif action == "create-claude-md":
             write_verified_text(Path(step["path"]), template("CLAUDE.md"))

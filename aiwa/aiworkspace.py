@@ -29,7 +29,7 @@ from . import status_cards
 from . import skills_bundle
 from . import workspace_ops
 
-VERSION = "1.5.6"
+VERSION = "1.5.7"
 PROJECT_SCHEMA_VERSION = 1
 CHECKOUTS_SCHEMA_VERSION = 1
 
@@ -534,10 +534,95 @@ def get_git_root_commits(destination):
     return roots
 
 
-def check_checkout_identity(project_dir, checkout_path):
+def is_shallow_git_repo(checkout_path):
+    """Return True if checkout_path is a shallow Git repository."""
+    if not shutil.which("git"):
+        return False
+    p = Path(checkout_path)
+    if not p.is_dir() or p.is_symlink():
+        return False
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(p), "rev-parse", "--is-shallow-repository"],
+            capture_output=True, text=True, timeout=5, check=False,
+        )
+        return proc.returncode == 0 and proc.stdout.strip().lower() == "true"
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def get_git_head_sha(checkout_path):
+    """Return full 40-hex HEAD commit SHA for checkout_path, or None."""
+    if not shutil.which("git"):
+        return None
+    p = Path(checkout_path)
+    if not p.is_dir() or p.is_symlink():
+        return None
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(p), "rev-parse", "--verify", "HEAD^{commit}"],
+            capture_output=True, text=True, timeout=5, check=False,
+        )
+        sha = proc.stdout.strip()
+        if proc.returncode == 0 and len(sha) == 40:
+            return sha
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return None
+
+
+def _git_has_commit(checkout_path, sha):
+    """Return True if commit SHA (short or full hex) exists in checkout_path's Git object database."""
+    if not sha or not shutil.which("git"):
+        return False
+    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", str(sha)):
+        return False
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(checkout_path), "cat-file", "-e", f"{sha}^{{commit}}"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False,
+        )
+        return proc.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def _extract_known_project_commits(project_dir, cfg=None):
+    """Extract previously observed Git commit SHAs from project.json and HANDOFF.md for continuity checks."""
+    commits = []
+    if isinstance(cfg, dict):
+        anchor = cfg.get("repoAnchorCommit")
+        if isinstance(anchor, str) and re.fullmatch(r"[0-9a-fA-F]{7,40}", anchor.strip()):
+            commits.append(anchor.strip())
+        fp = cfg.get("lastCloseCheckoutFingerprint")
+        if isinstance(fp, str) and fp.startswith("clean:"):
+            cand = fp.split(":", 1)[1].strip()
+            if re.fullmatch(r"[0-9a-fA-F]{7,40}", cand):
+                commits.append(cand)
+    handoff_file = Path(project_dir) / "HANDOFF.md"
+    if handoff_file.is_file() and not handoff_file.is_symlink():
+        try:
+            text = handoff_file.read_text(encoding="utf-8")
+            for m in re.finditer(r"\bhead=([0-9a-fA-F]{7,40})\b", text):
+                commits.append(m.group(1))
+        except OSError:
+            pass
+    # Deduplicate preserving order
+    seen = set()
+    out = []
+    for c in commits:
+        if c not in seen:
+            seen.add(c)
+            out.append(c)
+    return out
+
+
+def check_checkout_identity(project_dir, checkout_path, *, reference_checkout=None):
     """Verify that checkout_path belongs to the same Git repository history recorded in project.json.
 
-    Returns (ok, reason, current_roots). When no repoRootCommits were recorded yet, returns (True, 'unrecorded', current_roots).
+    Handles full clones, deepened shallow clones (`git fetch --unshallow`), and shallow clones
+    sharing a verified commit with the recorded project identity.
+    Returns (ok, reason, current_roots).
     """
     current_roots = get_git_root_commits(checkout_path)
     config_file = Path(project_dir) / "project.json"
@@ -548,12 +633,34 @@ def check_checkout_identity(project_dir, checkout_path):
     except Exception:
         return True, "unreadable_config", current_roots
     saved_roots = cfg.get("repoRootCommits")
+    known_commits = _extract_known_project_commits(project_dir, cfg)
+    if reference_checkout is not None:
+        ref_head = get_git_head_sha(reference_checkout)
+        if ref_head and ref_head not in known_commits:
+            known_commits.append(ref_head)
+
     if not isinstance(saved_roots, list) or not saved_roots:
+        # Legacy project (e.g. 1.5.2) without repoRootCommits: still verify against prior known commits if present
+        if not current_roots:
+            return False, "unborn_or_not_git", current_roots
+        if known_commits and not any(_git_has_commit(checkout_path, sha) for sha in known_commits):
+            return False, "unrelated_git_history", current_roots
         return True, "unrecorded", current_roots
+
     if not current_roots:
         return False, "unborn_or_not_git", current_roots
     if set(saved_roots) & set(current_roots):
         return True, "compatible", current_roots
+    # Shallow -> full (`git fetch --unshallow`): previously recorded shallow root commit is now an ancestor/commit in repo
+    if any(_git_has_commit(checkout_path, sha) for sha in saved_roots):
+        return True, "compatible_deepened", current_roots
+    # Full -> shallow clone of the exact same repo (same HEAD / known commit present in shallow history)
+    if is_shallow_git_repo(checkout_path):
+        cand_head = get_git_head_sha(checkout_path)
+        if any(_git_has_commit(checkout_path, sha) for sha in known_commits):
+            return True, "compatible_shallow", current_roots
+        if reference_checkout is not None and cand_head and _git_has_commit(reference_checkout, cand_head):
+            return True, "compatible_shallow", current_roots
     return False, "unrelated_git_history", current_roots
 
 
@@ -586,7 +693,7 @@ def is_valid_checkout(destination, expected_github=None):
 
 
 def _persist_checkout_root_commits(project_dir, checkout_path):
-    """Persist Git root commit SHAs into project.json when binding/cloning a checkout."""
+    """Persist Git root commit SHAs, shallow flag, and anchor HEAD into project.json when binding/cloning a checkout."""
     roots = get_git_root_commits(checkout_path)
     if not roots:
         return
@@ -597,10 +704,19 @@ def _persist_checkout_root_commits(project_dir, checkout_path):
         existing_cfg = read_project_config(Path(project_dir))
     except Exception:
         return
-    if existing_cfg.get("repoRootCommits") == roots:
+    shallow = is_shallow_git_repo(checkout_path)
+    anchor = get_git_head_sha(checkout_path)
+    if (
+        existing_cfg.get("repoRootCommits") == roots
+        and existing_cfg.get("repoIsShallow") == shallow
+        and (not anchor or existing_cfg.get("repoAnchorCommit") == anchor)
+    ):
         return
     updated_cfg = dict(existing_cfg)
     updated_cfg["repoRootCommits"] = roots
+    updated_cfg["repoIsShallow"] = shallow
+    if anchor:
+        updated_cfg["repoAnchorCommit"] = anchor
     slug = updated_cfg.get("slug") or Path(project_dir).name
     write_verified_text(
         config_file,
@@ -624,6 +740,13 @@ def clone_project(root, slug, destination):
     if destination.resolve().is_relative_to(root.resolve()):
         raise ValueError("Keep Git clones outside the synced workspace.")
     subprocess.run(["git", "clone", "--", url, str(destination)], check=True)
+    ok_id, reason_id, _roots = check_checkout_identity(project, destination)
+    if not ok_id:
+        raise ValueError(
+            f"Cloned repository at {destination} failed Git identity check ({reason_id}) for project '{slug}'. "
+            "Existing checkout binding and repoRootCommits were preserved. "
+            f"Use 'aiwa checkout-rebind {root} {slug} {destination} --force' only if intentionally replacing the repository."
+        )
     record_checkout(root, slug, destination)
     _persist_checkout_root_commits(project, destination)
     print(f"Repository cloned: {destination}")
