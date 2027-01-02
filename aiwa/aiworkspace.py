@@ -641,10 +641,9 @@ def check_checkout_identity(project_dir, checkout_path, *, reference_checkout=No
 
     if not isinstance(saved_roots, list) or not saved_roots:
         # Legacy project (e.g. 1.5.2) without repoRootCommits: still verify against prior known commits if present
-        if not current_roots:
-            return False, "unborn_or_not_git", current_roots
-        if known_commits and not any(_git_has_commit(checkout_path, sha) for sha in known_commits):
-            return False, "unrelated_git_history", current_roots
+        if known_commits:
+            if not current_roots or not any(_git_has_commit(checkout_path, sha) for sha in known_commits):
+                return False, "unrelated_git_history", current_roots
         return True, "unrecorded", current_roots
 
     if not current_roots:
