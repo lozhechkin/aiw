@@ -393,17 +393,58 @@ def _resolve_project_checkout(root, target_slug):
     return resolved
 
 
+def _inspect_bound_checkout(root, target_slug):
+    """Classify the project's checkout binding: ('unbound'|'verified'|'missing'|'identity_mismatch', path_or_None, expected_hint)."""
+    root_resolved = Path(root).resolve()
+    project_dir = (root_resolved / "10 Projects" / target_slug).resolve()
+    repo_url = _aw.project_repository(project_dir)
+    cfg = None
+    if (project_dir / "project.json").is_file() and not (project_dir / "project.json").is_symlink():
+        try:
+            cfg = _aw.read_project_config(project_dir, expected_slug=target_slug)
+        except Exception:
+            cfg = None
+    recorded = _aw.lookup_checkout(root_resolved, target_slug)
+    adopted_local = None
+    if isinstance(cfg, dict) and isinstance(cfg.get("adoptedLocalRepo"), str) and cfg["adoptedLocalRepo"].strip():
+        adopted_local = Path(cfg["adoptedLocalRepo"]).expanduser()
+    has_git_identity = isinstance(cfg, dict) and isinstance(cfg.get("repoRootCommits"), list) and bool(cfg["repoRootCommits"])
+    candidate = recorded or adopted_local
+
+    # Project never had any checkout or Git repo bound -> unbound (workspace root is valid)
+    if candidate is None and not repo_url and not has_git_identity:
+        return "unbound", None, None
+
+    if candidate is None:
+        return "missing", None, repo_url or "(unregistered checkout)"
+
+    try:
+        resolved_cand = candidate.resolve()
+    except OSError:
+        return "missing", None, str(candidate)
+
+    if not resolved_cand.is_dir():
+        return "missing", None, str(candidate)
+
+    if repo_url is not None or has_git_identity or (resolved_cand / ".git").exists():
+        if not _aw.is_valid_checkout(resolved_cand, expected_github=repo_url):
+            return "missing", None, str(candidate)
+        ok_id, _reason, _roots = _aw.check_checkout_identity(project_dir, resolved_cand)
+        if not ok_id:
+            return "identity_mismatch", resolved_cand, str(resolved_cand)
+        return "verified", resolved_cand, str(resolved_cand)
+
+    # Non-Git adopted local folder that still exists
+    return "verified", resolved_cand, str(resolved_cand)
+
+
 def verify_evidence(root, target_slug, evidence_text):
     """Best-effort, read-only verification of --evidence references.
 
     Checks the project's validated registered Git checkout FIRST (outside synced workspace),
     then project directory and workspace root across all canonical DIRECTORIES.
-
-    Returns a dict with:
-      - status: verified_file | verified_dir | verified_commit | missing_path | external_ref | unverified_ref
-      - verified: bool
-      - checked: matched relative path, commit SHA, or external ref (or None)
-      - matchedRoot: 'checkout' | 'workspace' | None
+    If the project has a bound checkout that is missing or has an identity mismatch,
+    checkout-relative paths DO NOT silently fall back to the workspace root.
     """
     text = evidence_text.strip().strip("`")
     if not text:
@@ -414,13 +455,21 @@ def verify_evidence(root, target_slug, evidence_text):
 
     root_resolved = Path(root).resolve()
     project_dir = (root_resolved / "10 Projects" / target_slug).resolve()
-    checkout_dir = _resolve_project_checkout(root_resolved, target_slug)
+    binding_status, checkout_dir, expected_hint = _inspect_bound_checkout(root_resolved, target_slug)
 
     raw_path = text.replace("\\", "/")
+    ws_prefixes = tuple(f"{d}/" for d in _aw.DIRECTORIES)
+    explicit_workspace_path = raw_path.startswith(ws_prefixes) or raw_path in ("AGENTS.md", "CLAUDE.md")
+
+    # P0-1 / P0-2: If bound checkout is missing or replaced by an unrelated repo, never silently
+    # resolve repo-relative paths like `tests/` or `check.py` against the workspace root!
+    if binding_status in ("missing", "identity_mismatch") and not explicit_workspace_path:
+        fail_status = "checkout_unavailable" if binding_status == "missing" else "checkout_identity_mismatch"
+        return {"status": fail_status, "verified": False, "checked": expected_hint, "matchedRoot": None}
+
     # 1. Direct existence check (checkout FIRST, then project dir, then workspace root)
-    #    Handles bare filenames (LICENSE, Makefile, src, 20 Library) AND paths with spaces (docs/API spec.md)
     search_triples = []
-    if checkout_dir is not None:
+    if checkout_dir is not None and binding_status == "verified":
         search_triples.append(("checkout", checkout_dir, checkout_dir / raw_path))
     search_triples.append(("workspace", root_resolved, project_dir / raw_path))
     search_triples.append(("workspace", root_resolved, root_resolved / raw_path))
@@ -500,15 +549,30 @@ def _plan_project_decision_update(project_text, chosen_date, clean_decision):
 
 
 def _run_verify_command(root, target_slug, verify_cmd, timeout=60):
-    """Execute an opt-in verification command and return reproducible proof metadata."""
+    """Execute an opt-in verification command and return reproducible proof metadata.
+
+    Fails closed if the project has a bound checkout that is currently unavailable or
+    replaced by an unrelated Git repository — never silently falls back to cwd=workspace.
+    """
     import hashlib
     import shlex
     import shutil
     import subprocess
     import time
 
-    checkout = _resolve_project_checkout(root, target_slug)
+    binding_status, checkout, expected_hint = _inspect_bound_checkout(root, target_slug)
+    if binding_status == "missing":
+        raise ValueError(
+            f"Verification blocked: linked Git checkout is unavailable (expected: {expected_hint}). "
+            "The verification command was not executed. Reconnect with 'aiwa checkout-rebind' first."
+        )
+    if binding_status == "identity_mismatch":
+        raise ValueError(
+            f"Verification blocked: repository at {expected_hint} has unrelated Git history (identity mismatch). "
+            "The verification command was not executed."
+        )
     cwd = checkout if checkout is not None else root
+    verification_root = "checkout" if checkout is not None else "workspace"
     argv = shlex.split(verify_cmd)
     if not argv:
         raise ValueError("--verify-cmd must not be empty.")
@@ -535,6 +599,7 @@ def _run_verify_command(root, target_slug, verify_cmd, timeout=60):
             "ok": proc.returncode == 0,
             "command": verify_cmd,
             "cwd": str(cwd),
+            "verificationRoot": verification_root,
             "headSha": head_sha,
             "exitCode": proc.returncode,
             "durationMs": duration_ms,
@@ -547,6 +612,7 @@ def _run_verify_command(root, target_slug, verify_cmd, timeout=60):
             "ok": False,
             "command": verify_cmd,
             "cwd": str(cwd),
+            "verificationRoot": verification_root,
             "headSha": head_sha,
             "exitCode": -1,
             "durationMs": duration_ms,
@@ -856,12 +922,13 @@ def _next_tasks_backup_path(root, slug, current_content, chosen_date):
         seq += 1
 
 
-def upgrade_workspace(root, dry_run=False, claude_md=False, update_agents=False, date_str=None):
+def upgrade_workspace(root, dry_run=False, claude_md=False, update_agents=False, date_str=None, dedupe_tasks=False):
     chosen_date = validate_iso_date(date_str) if date_str is not None else datetime.date.today().isoformat()
     _validate_workspace_layout(root)
 
     planned = []
     repair_payloads = {}
+    duplicate_diagnostics = []
     for project in iter_project_dirs(root):
         for name in PROJECT_FILES:
             require_file(project / name)
@@ -871,6 +938,7 @@ def upgrade_workspace(root, dry_run=False, claude_md=False, update_agents=False,
         # P1-3: Detect & plan recovery for legacy v1.5.0 glued TASKS.md rows before full check
         tasks_file = project / "TASKS.md"
         tasks_text = tasks_file.read_text(encoding="utf-8")
+        effective_tasks_text = tasks_text
         malformed = markdown_docs.find_malformed_task_rows(tasks_text)
         if malformed:
             repaired_text, recovered_rows = markdown_docs.repair_glued_task_rows(tasks_text)
@@ -889,6 +957,29 @@ def upgrade_workspace(root, dry_run=False, claude_md=False, update_agents=False,
                 "backupNeeded": backup_needed,
             })
             repair_payloads[str(tasks_file)] = (tasks_text, repaired_text, backup_path, backup_needed)
+            effective_tasks_text = repaired_text
+
+        # P1-3 (v1.5.5): Detect logical duplicate task rows (e.g. Open + Done after splitting glued v1.5.0 rows)
+        dups = markdown_docs.find_duplicate_tasks(effective_tasks_text)
+        if dups:
+            duplicate_diagnostics.append({"project": project.name, "duplicates": dups})
+            if dedupe_tasks:
+                deduped_text, dropped_count = markdown_docs.dedupe_task_rows(effective_tasks_text)
+                if deduped_text is not None and dropped_count > 0:
+                    if str(tasks_file) in repair_payloads:
+                        orig_t, _prev_r, bak_p, need_b = repair_payloads[str(tasks_file)]
+                        repair_payloads[str(tasks_file)] = (orig_t, deduped_text, bak_p, need_b)
+                    else:
+                        bak_p, need_b = _next_tasks_backup_path(root, project.name, tasks_text, chosen_date)
+                        repair_payloads[str(tasks_file)] = (tasks_text, deduped_text, bak_p, need_b)
+                    planned.append({
+                        "action": "dedupe-duplicate-tasks",
+                        "project": project.name,
+                        "path": str(tasks_file),
+                        "rowsRemoved": dropped_count,
+                        "backupPath": str(repair_payloads[str(tasks_file)][2]),
+                        "backupNeeded": repair_payloads[str(tasks_file)][3],
+                    })
 
         config_file = project / "project.json"
         if not config_file.exists():
@@ -937,18 +1028,22 @@ def upgrade_workspace(root, dry_run=False, claude_md=False, update_agents=False,
             "updated": False,
             "plannedActions": planned,
             "appliedActions": [],
+            "duplicateTasks": duplicate_diagnostics,
         }
 
     applied = []
+    written_tasks_files = set()
     for step in planned:
         action = step["action"]
-        if action == "repair-malformed-tasks":
-            orig_text, repaired_text, backup_path, need_bak = repair_payloads[step["path"]]
-            with _aw.project_write_lock(root, step["project"]):
-                if need_bak:
-                    backup_path.parent.mkdir(parents=True, exist_ok=True)
-                    write_verified_text(backup_path, orig_text, overwrite=False, newline="")
-                write_verified_text(Path(step["path"]), repaired_text, overwrite=True, newline="")
+        if action in ("repair-malformed-tasks", "dedupe-duplicate-tasks"):
+            if step["path"] not in written_tasks_files:
+                orig_text, repaired_text, backup_path, need_bak = repair_payloads[step["path"]]
+                with _aw.project_write_lock(root, step["project"]):
+                    if need_bak:
+                        backup_path.parent.mkdir(parents=True, exist_ok=True)
+                        write_verified_text(backup_path, orig_text, overwrite=False, newline="")
+                    write_verified_text(Path(step["path"]), repaired_text, overwrite=True, newline="")
+                written_tasks_files.add(step["path"])
             applied.append(step)
         elif action == "create-project-json":
             write_verified_text(
@@ -973,4 +1068,5 @@ def upgrade_workspace(root, dry_run=False, claude_md=False, update_agents=False,
         "updated": bool(applied),
         "plannedActions": planned,
         "appliedActions": applied,
+        "duplicateTasks": [] if dedupe_tasks else duplicate_diagnostics,
     }

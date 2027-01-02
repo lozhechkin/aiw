@@ -149,6 +149,12 @@ class TestStatefulInvariants(unittest.TestCase):
             expect_stale,
             f"[{step_label}] stale mismatch: expected {expect_stale}, got {staleness.get('stale')} warnings={staleness.get('warnings')}",
         )
+        card_staleness = json.loads(_run_cli(["status-card", str(ws), slug, "--json"]).stdout).get("staleness") or {}
+        self.assertEqual(
+            bool(card_staleness.get("stale")),
+            expect_stale,
+            f"[{step_label}] status-card stale mismatch: expected {expect_stale}, got {card_staleness}",
+        )
 
     def test_seeded_adversarial_lifecycle_state_machine(self) -> None:
         """Run 2 deterministic seeds x 14 stateful transitions and verify all invariants after every step."""

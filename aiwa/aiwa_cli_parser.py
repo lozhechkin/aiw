@@ -53,6 +53,14 @@ def build_parser(description=None):
         if command == "archive-handoff":
             cli.add_argument("--date", help="ISO date YYYY-MM-DD for the archive filename")
 
+    cli = sub.add_parser("checkout-rebind", help="safely rebind a moved Git checkout to an existing project while preserving tasks & history")
+    cli.add_argument("root", type=Path)
+    cli.add_argument("slug", help="project slug inside 10 Projects")
+    cli.add_argument("checkout", type=Path, help="new local Git checkout directory outside the workspace")
+    cli.add_argument("--dry-run", action="store_true", help="preview rebind compatibility without writing")
+    cli.add_argument("--force", action="store_true", help="override unrelated Git history guard (explicit opt-in)")
+    cli.add_argument("--json", action="store_true")
+
     cli = sub.add_parser("doctor", help="diagnose local setup without writing")
     cli.add_argument("workspace_pos", nargs="?", type=Path, help="optional positional workspace path (equivalent to --root)")
     cli.add_argument("--root", type=Path)
@@ -183,6 +191,7 @@ def build_parser(description=None):
     cli.add_argument("--json", action="store_true")
 
     cli = sub.add_parser("demo", help="run a zero-setup 10-second offline walkthrough of the core handoff loop")
+    cli.add_argument("--scenario", choices=("core", "billing"), default="core", help="demo scenario: 'core' (default) or 'billing' (real Git repo + 3 unittest tests)")
     cli.add_argument("--keep", type=Path, help="optional new directory path to keep the generated demo workspace")
     cli.add_argument("--json", action="store_true")
 
@@ -293,6 +302,7 @@ def build_parser(description=None):
     cli.add_argument("--dry-run", action="store_true", help="report planned upgrades without modifying any files")
     cli.add_argument("--claude-md", action="store_true", help="create CLAUDE.md if absent")
     cli.add_argument("--update-agents", action="store_true", help="back up existing AGENTS.md to 90 Archive and update to shipped template")
+    cli.add_argument("--dedupe-tasks", action="store_true", help="deduplicate identical task titles in TASKS.md keeping the highest-progress row (backed up in 90 Archive)")
     cli.add_argument("--date", help="ISO date YYYY-MM-DD for AGENTS.md backup filename")
     cli.add_argument("--json", action="store_true")
 

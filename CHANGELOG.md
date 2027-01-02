@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 1.5.5 (2027-01-02)
+
+Core identity, relocation, and verification-trust release addressing all P0/P1 findings from the 1.5.2 external audit:
+
+- **Fail-closed verification when linked checkout disappears (P0-1):** `aiwa close --verify-cmd` and `--strict-evidence` refuse to silently fall back to `cwd=workspace` when a project's bound checkout is missing or invalid (`verificationRoot` recorded explicitly).
+- **Git repository identity guard (`repoRootCommits`, P0-2):** `aiwa adopt` records root commit SHAs in `project.json`; replacing a checkout at the same directory path with an unrelated Git repository triggers `checkout.status="identity_mismatch"`, `staleness.stale=true`, blocks `adopt`, and blocks `--verify-cmd`.
+- **Safe checkout relocation (`aiwa checkout-rebind`, P1-1):** explicit `aiwa checkout-rebind <ws> <slug> <new_checkout> [--dry-run] [--force]` verifies Git history compatibility and updates the machine-local binding without touching tasks, decisions, or handoffs.
+- **Unified code staleness across `status-card` & `status-index` (P1-2):** `status-card` and `status-index` now report `staleness` / `codeState` alongside handoff age (`freshness`), flagging `Current checkout: Changed after verification — reverification required` whenever code changed after verification.
+- **Legacy duplicate-task detection & `--dedupe-tasks` (P1-3):** `aiwa upgrade` reports `duplicateTasks` (including `Open` + `Done` conflicts left after splitting v1.5.0 glued rows) and supports opt-in `--dedupe-tasks` with `--dry-run` preview and archive backup.
+- **Real-bug 3-test demo (`aiwa demo --scenario billing`):** self-contained offline walkthrough creating a local Git repo with a real bug (`119 USD != 20 USD`), 3 `unittest` tests, `adopt`, failing run, `ARCH-02` handoff, fresh `start`, 4-line fix, and strict `3/3` verification.
+- **Symlink-safe concurrent test (`tests/test_v151_retest_regressions.py`):** resolves canonical temp dir (`Path(tempfile.gettempdir()).resolve()`) and asserts `handoff-log` exit code `0`.
+
 ## 1.5.4 (2027-01-02)
 
 Hardening release fixing all 6 edge-case bugs caught autonomously by Round 2 of our Layer 2 Adversarial Execution Breaker (`aiwa-blind-audit break-cli`):

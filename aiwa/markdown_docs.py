@@ -431,6 +431,49 @@ def repair_glued_task_rows(text):
     return repaired, recovered
 
 
+def find_duplicate_tasks(text):
+    """Return list of duplicate task groups (normalized title appearing >1 time in TASKS.md)."""
+    grouped = {}
+    for line_idx, item in iter_task_rows_with_lines(text):
+        key = item["task"].strip().lower()
+        grouped.setdefault(key, []).append({"line": line_idx + 1, **item})
+    duplicates = []
+    for key, entries in grouped.items():
+        if len(entries) > 1:
+            statuses = [e["status"] for e in entries]
+            duplicates.append({
+                "task": entries[0]["task"],
+                "count": len(entries),
+                "statuses": statuses,
+                "hasStatusConflict": len({s.lower() for s in statuses}) > 1,
+                "rows": entries,
+            })
+    return duplicates
+
+
+_STATUS_RANK = {"done": 4, "in_review": 3, "in_progress": 2, "open": 1, "other": 0}
+
+
+def dedupe_task_rows(text):
+    """Deterministically deduplicate identical task titles keeping the highest-progress row (Done > In Review > In Progress > Open)."""
+    dups = find_duplicate_tasks(text)
+    if not dups:
+        return None, 0
+    lines_to_drop = set()
+    for grp in dups:
+        rows = grp["rows"]
+        # Pick highest-progress status; break ties by latest line (most recent close/update)
+        best = max(rows, key=lambda r: (_STATUS_RANK.get(classify_task_status(r["status"]), 0), r["line"]))
+        for r in rows:
+            if r["line"] != best["line"]:
+                lines_to_drop.add(r["line"] - 1)
+    if not lines_to_drop:
+        return None, 0
+    raw_lines = text.splitlines(keepends=True)
+    rebuilt = "".join(ln for idx, ln in enumerate(raw_lines) if idx not in lines_to_drop)
+    return rebuilt, len(lines_to_drop)
+
+
 def summarize_handoff_verification(handoff):
     """Build a single canonical verification status dict from a parsed HANDOFF.md mapping."""
     verified_text = (handoff.get("Last verified result") or "").strip()

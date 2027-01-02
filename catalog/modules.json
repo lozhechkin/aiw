@@ -48,7 +48,7 @@
       "discussions_url": "https://github.com/lozhechkin/aiw/discussions/categories/ideas",
       "issues_url": "https://github.com/lozhechkin/aiw/issues/new?template=feature_request.yml&title=%5BModule%5D+AIWA+Core",
       "install_commands": [
-        "git clone --branch v1.5.4 --depth 1 https://github.com/lozhechkin/aiw.git && cd aiw",
+        "git clone --branch v1.5.5 --depth 1 https://github.com/lozhechkin/aiw.git && cd aiw",
         "python3 aiworkspace.py demo",
         "pipx install .  # or: python3 -m pip install --no-deps .",
         "aiwa setup ~/AIWorkspace demo && aiwa start ~/AIWorkspace demo"
@@ -251,7 +251,7 @@
       "discussions_url": "https://github.com/lozhechkin/aiw/discussions/categories/ideas",
       "issues_url": "https://github.com/lozhechkin/aiw/issues/new?template=feature_request.yml&title=%5BModule%5D+Sync+and+Factory",
       "install_commands": [
-        "python3 aiworkspace.py skills-bundle --skill-dir modules/sync-and-factory/skills/aiwa-build --output /tmp/aiwa-build-bundle --revision v1.5.4 --json",
+        "python3 aiworkspace.py skills-bundle --skill-dir modules/sync-and-factory/skills/aiwa-build --output /tmp/aiwa-build-bundle --revision v1.5.5 --json",
         "python3 aiworkspace.py skills-verify --bundle /tmp/aiwa-build-bundle --json"
       ],
       "last_verified": "2027-01-02"
@@ -924,6 +924,6 @@
     "proposal_url": "https://github.com/lozhechkin/aiw/discussions/categories/ideas",
     "contributing_url": "https://github.com/lozhechkin/aiw/blob/main/CONTRIBUTING.md"
   },
-  "cli_version": "1.5.4",
-  "cli_tag": "v1.5.4"
+  "cli_version": "1.5.5",
+  "cli_tag": "v1.5.5"
 }
